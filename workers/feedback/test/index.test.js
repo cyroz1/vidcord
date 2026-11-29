@@ -248,12 +248,11 @@ test("FeedbackQuota admits sends up to the hourly ceiling, then refuses", async 
   const store = new Map();
   const state = {
     storage: {
-      transactionSync(callback) {
-        callback({
-          get: (key) => store.get(key),
-          put: (key, value) => store.set(key, value),
-          delete: (key) => store.delete(key),
-        });
+      transactionSync: (callback) => callback(),
+      kv: {
+        get: (key) => store.get(key),
+        put: (key, value) => store.set(key, value),
+        delete: (key) => store.delete(key),
       },
     },
   };

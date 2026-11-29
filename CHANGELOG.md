@@ -24,7 +24,11 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
   available. The editor names the current step and shows elapsed time while measuring progress.
 - Long H.264 trims seek directly to the selected range, and phones spend less time rerunning
   exports that already fit the target. Encoder startup streams decompression to reduce memory use.
-- The editor recovers from stalled output reads and lossless trims.
+- The editor recovers from stalled codec checks, output reads, and lossless trims.
+
+### Feedback
+
+- Feedback submissions work with the aggregate send quota enabled.
 
 ## v7.8
 

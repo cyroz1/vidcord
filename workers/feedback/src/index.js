@@ -64,20 +64,19 @@ export class FeedbackQuota {
       `hour:${new Date(now - 7_200_000).toISOString().slice(0, 13)}`,
       `day:${new Date(now - 86_400_000).toISOString().slice(0, 10)}`,
     ];
-    let outcome;
-    this.state.storage.transactionSync((txn) => {
-      const hourCount = txn.get(hourKey) ?? 0;
-      const dayCount = txn.get(dayKey) ?? 0;
+    const { storage } = this.state;
+    const outcome = storage.transactionSync(() => {
+      const hourCount = storage.kv.get(hourKey) ?? 0;
+      const dayCount = storage.kv.get(dayKey) ?? 0;
       if (hourCount >= GLOBAL_SENDS_PER_HOUR || dayCount >= GLOBAL_SENDS_PER_DAY) {
-        outcome = { allowed: false, hourCount, dayCount };
-        return;
+        return { allowed: false, hourCount, dayCount };
       }
-      txn.put(hourKey, hourCount + 1);
-      txn.put(dayKey, dayCount + 1);
+      storage.kv.put(hourKey, hourCount + 1);
+      storage.kv.put(dayKey, dayCount + 1);
       for (const key of staleKeys) {
-        if (key !== hourKey && key !== dayKey) txn.delete(key);
+        storage.kv.delete(key);
       }
-      outcome = { allowed: true, hourCount: hourCount + 1, dayCount: dayCount + 1 };
+      return { allowed: true, hourCount: hourCount + 1, dayCount: dayCount + 1 };
     });
     return new Response(JSON.stringify(outcome), {
       headers: { "content-type": "application/json" },

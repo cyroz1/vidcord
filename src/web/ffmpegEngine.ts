@@ -541,7 +541,13 @@ export class BrowserFfmpegEngine {
         ensureActive();
         return null;
       } finally {
-        await this.withStallWatchdog(() => ffmpeg.deleteFile(probeName)).catch(() => false);
+        if (this.ffmpeg === ffmpeg) {
+          await this.withStallWatchdog(() => ffmpeg.deleteFile(probeName)).catch(
+            (error: unknown) => {
+              if (isEncoderStallError(error)) throw error;
+            }
+          );
+        }
       }
     };
 

@@ -159,6 +159,22 @@ describe("browser encoder lifecycle", () => {
     await session.dispose();
   });
 
+  it("reports a stalled codec cleanup so the export can retry with a new worker", async () => {
+    vi.useFakeTimers();
+    const session = await engine.createSession(file);
+    const ffmpeg = currentFfmpeg();
+    vi.mocked(ffmpeg.readFile).mockResolvedValueOnce("h264\n");
+    vi.mocked(ffmpeg.deleteFile).mockImplementationOnce(() => new Promise(() => {}));
+
+    const result = expect(session.readVideoCodec?.()).rejects.toSatisfy(isEncoderStallError);
+    await vi.advanceTimersByTimeAsync(240_000);
+    await result;
+    expect(engine.isLoaded).toBe(false);
+
+    const replacement = await engine.createSession(file);
+    await replacement.dispose();
+  });
+
   it("uses structured reports when available and identifies the output transfer", async () => {
     const session = await engine.createSession(file);
     const ffmpeg = currentFfmpeg();
