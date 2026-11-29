@@ -1507,17 +1507,16 @@ export default function WebEditor({
           >
             <summary>Input codec compatibility</summary>
             <div className="web-input-compatibility-panel">
-              <strong>Playback support on this device</strong>
+              <strong>Browser export support</strong>
               <p>
-                These checks use common codec profiles. Exact support depends on the file’s profile,
-                container, and audio tracks. Browser export uses a separate encoder. Use the desktop
-                app to re-encode AV1, even when playback is supported.
+                Supported means this browser reports playback support and vidcord can convert the
+                listed profile to H.264 video or AAC audio. Use the desktop app to re-encode AV1.
               </p>
               <dl>
-                {inputCompatibility.map(({ label, reportedSupported }) => (
+                {inputCompatibility.map(({ label, status }) => (
                   <div key={label}>
                     <dt>{label}</dt>
-                    <dd>{reportedSupported ? "Support reported" : "Support not reported"}</dd>
+                    <dd>{status}</dd>
                   </div>
                 ))}
               </dl>

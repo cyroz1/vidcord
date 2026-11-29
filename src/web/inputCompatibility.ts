@@ -1,27 +1,35 @@
-// Each entry is a representative codec profile in a specific container.
-// canPlayType reports the current browser's playback support, which may
-// depend on the OS and installed decoders.
+// Each entry describes a common profile. Export support is based on actual
+// transcodes with the bundled WASM core (H.264 video or AAC audio). Recheck
+// these entries when replacing the core. Its native AV1 decoder cannot
+// produce frames in WASM, even when the browser provides AV1 playback.
 const INPUT_FORMATS = [
-  { label: "H.264 in MP4", types: ['video/mp4; codecs="avc1.42E01E"'] },
+  { label: "H.264 in MP4", canReencode: true, types: ['video/mp4; codecs="avc1.42E01E"'] },
   {
     label: "HEVC (H.265) in MP4",
+    canReencode: true,
     types: ['video/mp4; codecs="hvc1.1.6.L93.B0"', 'video/mp4; codecs="hev1.1.6.L93.B0"'],
   },
-  { label: "AV1 in MP4", types: ['video/mp4; codecs="av01.0.05M.08"'] },
-  { label: "AV1 in WebM", types: ['video/webm; codecs="av01.0.05M.08"'] },
-  { label: "VP8 in WebM", types: ['video/webm; codecs="vp8"'] },
-  { label: "VP9 in WebM", types: ['video/webm; codecs="vp09.00.10.08"'] },
-  { label: "AAC in MP4", types: ['audio/mp4; codecs="mp4a.40.2"'] },
-  { label: "Opus in WebM", types: ['audio/webm; codecs="opus"'] },
-  { label: "Dolby Digital (AC-3) in MP4", types: ['audio/mp4; codecs="ac-3"'] },
-  { label: "Apple ProRes in MOV", types: ['video/quicktime; codecs="apcn"'] },
+  { label: "AV1 in MP4", canReencode: false, types: ['video/mp4; codecs="av01.0.05M.08"'] },
+  { label: "AV1 in WebM", canReencode: false, types: ['video/webm; codecs="av01.0.05M.08"'] },
+  { label: "VP8 in WebM", canReencode: true, types: ['video/webm; codecs="vp8"'] },
+  { label: "VP9 in WebM", canReencode: true, types: ['video/webm; codecs="vp09.00.10.08"'] },
+  { label: "AAC in MP4", canReencode: true, types: ['audio/mp4; codecs="mp4a.40.2"'] },
+  { label: "Opus in WebM", canReencode: true, types: ['audio/webm; codecs="opus"'] },
+  { label: "Dolby Digital (AC-3) in MP4", canReencode: true, types: ['audio/mp4; codecs="ac-3"'] },
+  { label: "Apple ProRes in MOV", canReencode: true, types: ['video/quicktime; codecs="apcn"'] },
 ] as const;
 
 export function getInputCompatibility(canPlayType: (type: string) => string) {
-  return INPUT_FORMATS.map(({ label, types }) => ({
-    label,
-    reportedSupported: types.some((type) => Boolean(canPlayType(type))),
-  }));
+  return INPUT_FORMATS.map(({ label, types, canReencode }) => {
+    if (!canReencode) return { label, status: "Browser export unavailable" };
+    const playback = types.map(canPlayType);
+    const status = playback.includes("probably")
+      ? "Supported"
+      : playback.includes("maybe")
+        ? "Playback unconfirmed"
+        : "Playback unavailable";
+    return { label, status };
+  });
 }
 
 export function describeInputPlaybackError(file: Pick<File, "type">, code?: number): string {

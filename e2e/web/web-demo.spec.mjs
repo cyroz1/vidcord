@@ -365,14 +365,15 @@ test("mobile deep trim shows measured encoding progress before download", async 
 
 test.describe("codec compatibility popover", () => {
   test.use({ hasTouch: true });
-  test("reports device codec compatibility and blocks unreadable input before export", async ({
+  test("requires both playback and re-encoding support and blocks unreadable input", async ({
     page,
   }) => {
     await page.addInitScript(() => {
       const canPlayType = HTMLMediaElement.prototype.canPlayType;
       HTMLMediaElement.prototype.canPlayType = function (type) {
         if (/hvc1|hev1/.test(type)) return "";
-        if (type.includes("avc1")) return "probably";
+        if (/avc1|av01/.test(type)) return "probably";
+        if (type.includes("vp09")) return "maybe";
         return canPlayType.call(this, type);
       };
     });
@@ -385,12 +386,12 @@ test.describe("codec compatibility popover", () => {
     await trigger.click();
     await expect(panel).toBeVisible();
     await expect(panel).toContainText("Use the desktop app to re-encode AV1");
-    await expect(
-      compatibility.locator("dl div").filter({ hasText: "HEVC (H.265) in MP4" })
-    ).toContainText("Support not reported");
-    await expect(compatibility.locator("dl div").filter({ hasText: "H.264 in MP4" })).toContainText(
-      "Support reported"
-    );
+    const statusFor = (codec) => panel.locator("dl div").filter({ hasText: codec }).locator("dd");
+    await expect(statusFor("HEVC (H.265) in MP4")).toHaveText("Playback unavailable");
+    await expect(statusFor("H.264 in MP4")).toHaveText("Supported");
+    await expect(statusFor("AV1 in MP4")).toHaveText("Browser export unavailable");
+    await expect(statusFor("AV1 in WebM")).toHaveText("Browser export unavailable");
+    await expect(statusFor("VP9 in WebM")).toHaveText("Playback unconfirmed");
 
     await trigger.press("Escape");
     await expect(panel).toBeHidden();

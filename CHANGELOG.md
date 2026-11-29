@@ -17,9 +17,9 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ### Browser exports
 
-- A popover beside the browser editor lists input codec support reported by the current
-  device. It distinguishes AV1 playback from browser re-encoding. AV1 compression
-  shows a short explanation and points to the desktop app.
+- The browser editor marks a codec supported when the browser reports playback support
+  and vidcord can re-encode it. AV1 compression shows a short explanation and points
+  to the desktop app.
 - Live export progress shows encoded time, frames, processing speed, and output size when
   available. The editor names the current step and shows elapsed time while measuring progress.
 - Long H.264 trims seek directly to the selected range, and phones spend less time rerunning
