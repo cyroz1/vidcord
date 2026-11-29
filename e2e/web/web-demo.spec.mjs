@@ -393,6 +393,23 @@ test.describe("codec compatibility popover", () => {
     await expect(statusFor("AV1 in WebM")).toHaveText("Browser export unavailable");
     await expect(statusFor("VP9 in WebM")).toHaveText("Playback unconfirmed");
 
+    const browserSection = page.locator("#browser");
+    await browserSection.evaluate((section) =>
+      section.scrollIntoView({ block: "center", behavior: "instant" })
+    );
+    await expect
+      .poll(() =>
+        panel.evaluate((element) => {
+          const panelBounds = element.getBoundingClientRect();
+          const sectionBounds = document.getElementById("browser").getBoundingClientRect();
+          const top = Math.max(panelBounds.top, sectionBounds.top);
+          const bottom = Math.min(panelBounds.bottom, sectionBounds.bottom);
+          const x = Math.max(panelBounds.left, sectionBounds.left) + 16;
+          return bottom > top && element.contains(document.elementFromPoint(x, (top + bottom) / 2));
+        })
+      )
+      .toBe(true);
+
     await trigger.press("Escape");
     await expect(panel).toBeHidden();
     await expect(trigger).toBeFocused();

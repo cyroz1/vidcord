@@ -1582,6 +1582,11 @@
   scroll-margin-top: 84px;
 }
 
+.web-editor-slot:has(.web-hero-copy .web-input-compatibility[open]) {
+  position: relative;
+  z-index: 1;
+}
+
 .web-editor-loading {
   display: grid;
   min-height: min(780px, calc(100vh - 68px));
