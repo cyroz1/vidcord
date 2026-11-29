@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::time::Instant;
@@ -62,7 +62,10 @@ pub(crate) fn probe_cache_key(path: &str) -> Option<ProbeCacheKey> {
 }
 
 struct ProbeCacheStore {
-    entries: HashMap<ProbeCacheKey, serde_json::Value>,
+    /// Values are shared behind `Arc`: a lossless entry can carry 100,000
+    /// keyframe values, and a cache hit must hand that to the command layer
+    /// (which serializes it for the frontend) without deep-cloning it.
+    entries: HashMap<ProbeCacheKey, Arc<serde_json::Value>>,
     /// Insertion order of `entries`, oldest first, for single-entry
     /// eviction instead of clear-all when the cache fills up.
     insertion_order: VecDeque<ProbeCacheKey>,
@@ -89,7 +92,7 @@ fn probe_cache(cache: &ProbeCache) -> &(Mutex<ProbeCacheStore>, Condvar) {
     })
 }
 
-fn cached_probe(cache: &ProbeCache, key: &ProbeCacheKey) -> Option<serde_json::Value> {
+fn cached_probe(cache: &ProbeCache, key: &ProbeCacheKey) -> Option<Arc<serde_json::Value>> {
     cache
         .get()?
         .0
@@ -97,7 +100,7 @@ fn cached_probe(cache: &ProbeCache, key: &ProbeCacheKey) -> Option<serde_json::V
         .unwrap_or_else(|e| e.into_inner())
         .entries
         .get(key)
-        .cloned()
+        .map(Arc::clone)
 }
 
 fn cached_keyframe_count(value: &serde_json::Value) -> usize {
@@ -107,11 +110,15 @@ fn cached_keyframe_count(value: &serde_json::Value) -> usize {
         .map_or(0, Vec::len)
 }
 
-fn store_cached_probe(cache: &ProbeCache, key: ProbeCacheKey, value: serde_json::Value) {
+fn store_cached_probe(cache: &ProbeCache, key: ProbeCacheKey, value: Arc<serde_json::Value>) {
     store_cached_probe_with_limits(cache, key, value, MAX_CACHED_PROBES, usize::MAX);
 }
 
-fn store_cached_lossless_probe(cache: &ProbeCache, key: ProbeCacheKey, value: serde_json::Value) {
+fn store_cached_lossless_probe(
+    cache: &ProbeCache,
+    key: ProbeCacheKey,
+    value: Arc<serde_json::Value>,
+) {
     store_cached_probe_with_limits(
         cache,
         key,
@@ -124,7 +131,7 @@ fn store_cached_lossless_probe(cache: &ProbeCache, key: ProbeCacheKey, value: se
 fn store_cached_probe_with_limits(
     cache: &ProbeCache,
     key: ProbeCacheKey,
-    value: serde_json::Value,
+    value: Arc<serde_json::Value>,
     max_entries: usize,
     max_keyframes: usize,
 ) {
@@ -143,7 +150,7 @@ fn store_cached_probe_with_limits(
         || store
             .entries
             .values()
-            .map(cached_keyframe_count)
+            .map(|value| cached_keyframe_count(value))
             .sum::<usize>()
             + keyframes
             > max_keyframes
@@ -176,7 +183,7 @@ impl Drop for ProbeFlightGuard {
 }
 
 enum ProbeFlight {
-    Cached(serde_json::Value),
+    Cached(Arc<serde_json::Value>),
     Owner(ProbeFlightGuard),
 }
 
@@ -195,7 +202,7 @@ fn acquire_probe_flight(
             return Err(format!("{PROBE_CANCELLED_ERROR_MARKER} Probe was cancelled.").into());
         }
         if let Some(cached) = store.entries.get(key) {
-            return Ok(ProbeFlight::Cached(cached.clone()));
+            return Ok(ProbeFlight::Cached(Arc::clone(cached)));
         }
         if store.in_flight.insert(key.clone()) {
             return Ok(ProbeFlight::Owner(ProbeFlightGuard {
@@ -456,19 +463,19 @@ pub fn configure_ffmpeg_command(command: &mut Command) {
 pub fn probe_video(
     path: &str,
     generation: u64,
-) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+) -> Result<Arc<serde_json::Value>, Box<dyn std::error::Error>> {
     let cache_key = probe_cache_key(path);
     if let Some(key) = cache_key {
         match acquire_probe_flight(&VIDEO_PROBE_CACHE, &key, generation)? {
             ProbeFlight::Cached(cached) => return Ok(cached),
             ProbeFlight::Owner(_flight) => {
-                let result = probe_video_once(path, generation)?;
-                store_cached_probe(&VIDEO_PROBE_CACHE, key, result.clone());
+                let result = Arc::new(probe_video_once(path, generation)?);
+                store_cached_probe(&VIDEO_PROBE_CACHE, key, Arc::clone(&result));
                 return Ok(result);
             }
         }
     }
-    probe_video_once(path, generation)
+    probe_video_once(path, generation).map(Arc::new)
 }
 
 fn probe_video_once(
@@ -735,7 +742,7 @@ fn lossless_container_extension(path: &str, format_name: &str) -> Option<&'stati
 pub fn probe_lossless_trim_info(
     path: &str,
     generation: u64,
-) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+) -> Result<Arc<serde_json::Value>, Box<dyn std::error::Error>> {
     let cache_key = probe_cache_key(path);
     if let Some(key) = cache_key {
         match acquire_probe_flight(&LOSSLESS_PROBE_CACHE, &key, generation)? {
@@ -745,13 +752,13 @@ pub fn probe_lossless_trim_info(
                 // scan would pay a second metadata/canonicalize round and
                 // could describe a different file version than the one
                 // that was actually scanned.
-                let result = probe_lossless_trim_info_once(path, generation, Some(&key))?;
-                store_cached_lossless_probe(&LOSSLESS_PROBE_CACHE, key, result.clone());
+                let result = Arc::new(probe_lossless_trim_info_once(path, generation, Some(&key))?);
+                store_cached_lossless_probe(&LOSSLESS_PROBE_CACHE, key, Arc::clone(&result));
                 return Ok(result);
             }
         }
     }
-    probe_lossless_trim_info_once(path, generation, None)
+    probe_lossless_trim_info_once(path, generation, None).map(Arc::new)
 }
 
 fn probe_lossless_trim_info_once(
@@ -1147,13 +1154,13 @@ mod tests {
             store_cached_probe(
                 &cache,
                 test_probe_key(&format!("/clip-{index}.mp4")),
-                serde_json::json!({ "index": index }),
+                Arc::new(serde_json::json!({ "index": index })),
             );
         }
         store_cached_probe(
             &cache,
             test_probe_key("/clip-new.mp4"),
-            serde_json::json!({ "index": "new" }),
+            Arc::new(serde_json::json!({ "index": "new" })),
         );
 
         assert!(cached_probe(&cache, &test_probe_key("/clip-0.mp4")).is_none());
@@ -1170,7 +1177,8 @@ mod tests {
     #[test]
     fn lossless_cache_is_capped_by_entries_and_total_keyframes() {
         let cache: ProbeCache = OnceLock::new();
-        let entry = |count: usize| serde_json::json!({ "keyframe_times": vec![0.0; count] });
+        let entry =
+            |count: usize| Arc::new(serde_json::json!({ "keyframe_times": vec![0.0; count] }));
         for index in 0..MAX_CACHED_LOSSLESS_PROBES {
             store_cached_lossless_probe(
                 &cache,
@@ -1199,6 +1207,18 @@ mod tests {
         assert!(cached_probe(&budget_cache, &test_probe_key("/a.mp4")).is_none());
         assert!(cached_probe(&budget_cache, &test_probe_key("/b.mp4")).is_some());
         assert!(cached_probe(&budget_cache, &test_probe_key("/c.mp4")).is_some());
+    }
+
+    #[test]
+    fn probe_cache_hit_shares_the_stored_value_instead_of_cloning_it() {
+        let cache: ProbeCache = OnceLock::new();
+        let key = test_probe_key("/shared.mp4");
+        let stored = Arc::new(serde_json::json!({
+            "keyframe_times": vec![0.0; MAX_LOSSLESS_KEYFRAMES]
+        }));
+        store_cached_lossless_probe(&cache, key.clone(), Arc::clone(&stored));
+        let hit = cached_probe(&cache, &key).expect("the stored entry must be a hit");
+        assert!(Arc::ptr_eq(&hit, &stored));
     }
 
     #[test]

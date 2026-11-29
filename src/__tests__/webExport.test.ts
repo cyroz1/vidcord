@@ -4,6 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 // native FFmpeg imports so the module loads in Node.
 vi.mock("@ffmpeg/core?url", () => ({ default: "/assets/core.js" }));
 vi.mock("@ffmpeg/core/wasm?url", () => ({ default: "/assets/core.wasm" }));
+vi.mock("@ffmpeg/core-mt?url", () => ({ default: "/assets/core-mt.js" }));
+vi.mock("@ffmpeg/core-mt/wasm?url", () => ({ default: "/assets/core-mt.wasm" }));
+vi.mock("@ffmpeg/core-mt/worker?url", () => ({ default: "/assets/core-mt-worker.js" }));
 vi.mock("@ffmpeg/ffmpeg", () => ({
   FFFSType: { WORKERFS: "WORKERFS" },
   FFmpeg: class {},
@@ -16,6 +19,7 @@ import {
   buildGifArgs,
   buildGifPaletteArgs,
   buildLosslessArgs,
+  canSeekInputForCodec,
   createExportPlan,
   buildVideoFilter,
   getAvailableFpsOptions,
@@ -585,8 +589,48 @@ describe("browser export planning", () => {
     expect(dispose).toHaveBeenCalledOnce();
   });
 
-  it.each(["h264", "vp9"])(
-    "seeks late trims at input only for %s when supported",
+  it("pins which codecs may seek at the input", () => {
+    expect(canSeekInputForCodec("h264", 12)).toBe(true);
+    expect(canSeekInputForCodec("hevc", 12)).toBe(true);
+    expect(canSeekInputForCodec("vp9", 12)).toBe(true);
+    expect(canSeekInputForCodec("h264", 8)).toBe(true);
+    // AV1 can lose its sequence header on an input seek; unknown and
+    // unprobed codecs keep the conservative output-side seek.
+    expect(canSeekInputForCodec("av1", 12)).toBe(false);
+    expect(canSeekInputForCodec("vp8", 12)).toBe(false);
+    expect(canSeekInputForCodec("mpeg4", 12)).toBe(false);
+    expect(canSeekInputForCodec(null, 12)).toBe(false);
+    // Short trims decode-and-discard little, so they keep output seeking.
+    expect(canSeekInputForCodec("h264", 7.999)).toBe(false);
+    expect(canSeekInputForCodec("hevc", 0)).toBe(false);
+  });
+
+  it.each(["h264", "hevc", "vp9"])("seeks late trims at the input for %s", async (codec) => {
+    const commands: string[][] = [];
+    const engine = {
+      createSession: async () => ({
+        readVideoCodec: async () => codec,
+        transcode: async (args: (input: string) => string[]) => {
+          commands.push(args("input.mp4"));
+          return new Uint8Array([1, 2, 3]);
+        },
+        dispose: async () => undefined,
+      }),
+    } as unknown as BrowserFfmpegEngine;
+    await exportBrowserFile({
+      engine,
+      file: { name: "clip.mp4" } as File,
+      metadata,
+      settings: normalizeBrowserSettings({}),
+      mode: "advanced",
+      startTime: 12,
+      endTime: 20,
+    });
+    expect(commands[0].slice(0, 4)).toEqual(["-ss", "12.000", "-i", "input.mp4"]);
+  });
+
+  it.each(["vp8", null])(
+    "keeps output-side seeking for late trims when the codec is %s",
     async (codec) => {
       const commands: string[][] = [];
       const engine = {
@@ -608,13 +652,71 @@ describe("browser export planning", () => {
         startTime: 12,
         endTime: 20,
       });
-      const order =
-        codec === "h264"
-          ? ["-ss", "12.000", "-i", "input.mp4"]
-          : ["-i", "input.mp4", "-ss", "12.000"];
-      expect(commands[0].slice(0, 4)).toEqual(order);
+      expect(commands[0].slice(0, 4)).toEqual(["-i", "input.mp4", "-ss", "12.000"]);
     }
   );
+
+  it("keeps output-side seeking for short H.264 trims", async () => {
+    const commands: string[][] = [];
+    const engine = {
+      createSession: async () => ({
+        readVideoCodec: async () => "h264",
+        transcode: async (args: (input: string) => string[]) => {
+          commands.push(args("input.mp4"));
+          return new Uint8Array([1, 2, 3]);
+        },
+        dispose: async () => undefined,
+      }),
+    } as unknown as BrowserFfmpegEngine;
+    await exportBrowserFile({
+      engine,
+      file: { name: "clip.mp4" } as File,
+      metadata,
+      settings: normalizeBrowserSettings({}),
+      mode: "advanced",
+      startTime: 4,
+      endTime: 20,
+    });
+    expect(commands[0].slice(0, 4)).toEqual(["-i", "input.mp4", "-ss", "4.000"]);
+  });
+
+  it("reuses the progress detail string inside the 100 ms UI window", async () => {
+    // Control the wall clock: the first toLocaleString() in a fresh
+    // worker can take longer than the window itself, which would make
+    // a real-clock version of this test flaky.
+    let fakeNow = 1_000;
+    const dateNow = vi.spyOn(Date, "now").mockImplementation(() => (fakeNow += 10));
+    const details: string[] = [];
+    const engine = {
+      transcode: async (
+        _file: File,
+        _argsForInput: (inputName: string) => string[],
+        _outputName: string,
+        onProgress?: (event: { progress: number; time: number; frame?: number }) => void
+      ) => {
+        onProgress?.({ progress: 0.2, time: 6_000_000, frame: 100 });
+        onProgress?.({ progress: 0.4, time: 12_000_000, frame: 200 });
+        return new Uint8Array([1, 2, 3]);
+      },
+    } as unknown as BrowserFfmpegEngine;
+    await exportBrowserFile({
+      engine,
+      file: { name: "clip.mp4" } as File,
+      metadata,
+      settings: normalizeBrowserSettings({}),
+      mode: "advanced",
+      startTime: 0,
+      endTime: 30,
+      onProgress: (_value, _status, segment) => {
+        if (segment?.detail) details.push(segment.detail);
+      },
+    }).finally(() => dateNow.mockRestore());
+    expect(details.length).toBeGreaterThanOrEqual(2);
+    expect(details[0]).toContain("100 frames");
+    // The second event lands inside the window, so its detail is the
+    // first event's string rather than a rebuild from the new frame count.
+    expect(details[1]).toBe(details[0]);
+  });
 
   it.each(["compress", "advanced", "gif"] as const)(
     "blocks AV1 %s before starting a decode pass",

@@ -44,6 +44,7 @@ import {
   isAv1DecodeError,
 } from "./inputCompatibility";
 import { buildKeyframeProbeArgs, parseKeyframeTimes } from "./keyframes";
+import { WebExportProgress, type WebExportProgressHandle } from "./WebExportProgress";
 import { formatDownloadEta, formatPassEta, progressInSegment } from "./browserProgress";
 import { effectiveBrowserExportMode, shouldCopyBrowserExport } from "./webExportState";
 import {
@@ -332,15 +333,13 @@ export default function WebEditor({
   const [dragging, setDragging] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [isExporting, setIsExporting] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [exportStatus, setExportStatus] = useState("Ready");
   const [wasmLoading, setWasmLoading] = useState(false);
   const [encoderPreloading, setEncoderPreloading] = useState(false);
-  const [encoderLoadProgress, setEncoderLoadProgress] = useState<number | null>(null);
-  const [encodeDetail, setEncodeDetail] = useState("");
-  const [hasMeasuredEncodeProgress, setHasMeasuredEncodeProgress] = useState(false);
-  const [eta, setEta] = useState("Ready");
   const [lastExport, setLastExport] = useState<{ name: string; bytes: number } | null>(null);
+  // Export progress lives in the WebExportProgress panel's own state and
+  // is updated through this handle, so progress events never re-render
+  // the editor body.
+  const progressPanelRef = useRef<WebExportProgressHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const pendingPreviewSeekRef = useRef<{ source: string; time: number } | null>(null);
@@ -354,8 +353,14 @@ export default function WebEditor({
   const exportProgressRef = useRef(0);
   const exportFileProgressRef = useRef(0);
   const exportUiUpdatedAtRef = useRef(0);
-  const exportUiStatusRef = useRef("");
-  const exportSegmentRef = useRef<{ key: string; startedAt: number } | null>(null);
+  const exportUiStatusRef = useRef<{ status: string; index: number } | null>(null);
+  const exportSegmentRef = useRef<{
+    itemId: number;
+    status: string;
+    start: number;
+    end: number;
+    startedAt: number;
+  } | null>(null);
   const encoderLoadSampleRef = useRef<{
     bytes: number;
     startedAt: number;
@@ -427,10 +432,11 @@ export default function WebEditor({
   const updateEncoderLoadProgress = useCallback(
     (loadProgress: BrowserEncoderLoadProgress, signal?: AbortSignal) => {
       if (!componentMountedRef.current || signal?.aborted) return;
+      const panel = progressPanelRef.current;
       if (loadProgress.stage === "starting") {
-        setEncoderLoadProgress(null);
-        setExportStatus("Starting the local browser encoder…");
-        setEta("Preparing encoder…");
+        panel?.setEncoderLoad(null);
+        panel?.setStatus("Starting the local browser encoder…");
+        panel?.setEta("Preparing encoder…");
         return;
       }
 
@@ -446,13 +452,13 @@ export default function WebEditor({
         totalBytes && totalBytes > 0
           ? Math.max(0, Math.min(100, (loadedBytes / totalBytes) * 100))
           : null;
-      setEncoderLoadProgress(percent);
-      setExportStatus(
+      panel?.setEncoderLoad(percent);
+      panel?.setStatus(
         totalBytes && totalBytes > 0
           ? `Downloading encoder · ${formatFileSize(loadedBytes)} of ${formatFileSize(totalBytes)}`
           : `Downloading encoder · ${formatFileSize(loadedBytes)}`
       );
-      setEta(
+      panel?.setEta(
         totalBytes && totalBytes > 0
           ? formatDownloadEta(loadedBytes, totalBytes, sample.bytes, now - sample.startedAt)
           : "ETA: estimating…"
@@ -466,13 +472,9 @@ export default function WebEditor({
     if (clearQueue) setQueueStatuses({});
     exportProgressRef.current = 0;
     exportUiUpdatedAtRef.current = 0;
-    exportUiStatusRef.current = "Ready";
+    exportUiStatusRef.current = null;
     exportSegmentRef.current = null;
-    setProgress(0);
-    setExportStatus("Ready");
-    setEta("Ready");
-    setEncodeDetail("");
-    setHasMeasuredEncodeProgress(false);
+    progressPanelRef.current?.reset();
   }, []);
 
   const readCachedMetadata = useCallback(
@@ -515,7 +517,7 @@ export default function WebEditor({
     const updateEta = () => {
       const segment = exportSegmentRef.current;
       if (segment === null) return;
-      setEta(
+      progressPanelRef.current?.setEta(
         formatPassEta({
           passPercent: exportProgressRef.current,
           fileProgress: exportFileProgressRef.current,
@@ -610,7 +612,7 @@ export default function WebEditor({
 
     encoderWarmupStartedRef.current = true;
     setEncoderPreloading(true);
-    setEncoderLoadProgress(null);
+    progressPanelRef.current?.setEncoderLoad(null);
 
     void loadBrowserExportModule()
       .then(({ BrowserFfmpegEngine }) => {
@@ -694,9 +696,9 @@ export default function WebEditor({
     setLosslessKeyframesLoading(true);
     setLosslessKeyframeError(null);
     setWasmLoading(true);
-    setEncoderLoadProgress(null);
-    setExportStatus("Preparing Lossless Trim…");
-    setEta("Finding keyframes…");
+    progressPanelRef.current?.setEncoderLoad(null);
+    progressPanelRef.current?.setStatus("Preparing Lossless Trim…");
+    progressPanelRef.current?.setEta("Finding keyframes…");
 
     void loadBrowserExportModule()
       .then(({ BrowserFfmpegEngine }) => {
@@ -748,8 +750,8 @@ export default function WebEditor({
         probeRunning = false;
         if (generation === keyframeProbeGenerationRef.current) {
           setWasmLoading(false);
-          setExportStatus("Ready");
-          setEta("Ready");
+          progressPanelRef.current?.setStatus("Ready");
+          progressPanelRef.current?.setEta("Ready");
         }
       });
 
@@ -1171,17 +1173,17 @@ export default function WebEditor({
       videoRef.current?.pause();
       setIsExporting(true);
       setWasmLoading(true);
-      setEncoderLoadProgress(null);
       encoderLoadSampleRef.current = null;
       exportProgressRef.current = 0;
       exportUiUpdatedAtRef.current = 0;
-      exportUiStatusRef.current = "";
+      exportUiStatusRef.current = null;
       exportSegmentRef.current = null;
-      setProgress(0);
-      setExportStatus("Loading the local browser encoder…");
-      setEta("Preparing encoder…");
-      setHasMeasuredEncodeProgress(false);
-      setEncodeDetail("");
+      progressPanelRef.current?.setEncoderLoad(null);
+      progressPanelRef.current?.setProgress(0);
+      progressPanelRef.current?.setStatus("Loading the local browser encoder…");
+      progressPanelRef.current?.setEta("Preparing encoder…");
+      progressPanelRef.current?.setMeasured(false);
+      progressPanelRef.current?.setDetail("");
       setLastExport(null);
       const exportSettings =
         batchMode && !standardFpsOptions.some((option) => option.value === settings.fps)
@@ -1205,7 +1207,7 @@ export default function WebEditor({
         );
         controller.signal.throwIfAborted();
         setWasmLoading(false);
-        setEncoderLoadProgress(null);
+        progressPanelRef.current?.setEncoderLoad(null);
         let completed = 0;
         let failed = 0;
         let av1Failed = 0;
@@ -1226,15 +1228,15 @@ export default function WebEditor({
             controller.signal.throwIfAborted();
             const fileStart = batchMode ? 0 : startTime;
             const fileEnd = batchMode ? fileMetadata.duration : endTime;
-            setExportStatus(
+            progressPanelRef.current?.setStatus(
               totalFiles > 1
                 ? `Encoding ${index + 1} of ${totalFiles} · ${file.name}`
                 : `Encoding ${file.name}`
             );
             // A finished earlier file must not leave its ETA label behind.
-            setEta("ETA: estimating…");
-            setEncodeDetail("");
-            setHasMeasuredEncodeProgress(false);
+            progressPanelRef.current?.setEta("ETA: estimating…");
+            progressPanelRef.current?.setDetail("");
+            progressPanelRef.current?.setMeasured(false);
             exportSegmentRef.current = null;
             const result = await exportBrowserFile({
               engine,
@@ -1257,32 +1259,49 @@ export default function WebEditor({
                     ? segment.end
                     : 1;
                 const passProgress = progressInSegment(fileProgress, segmentStart, segmentEnd);
-                const segmentKey = `${item.id}|${status}|${segmentStart.toFixed(4)}|${segmentEnd.toFixed(4)}`;
                 const now = Date.now();
-                if (exportSegmentRef.current?.key !== segmentKey) {
-                  exportSegmentRef.current = { key: segmentKey, startedAt: now };
+                // Segment identity is compared field by field so events
+                // inside the throttle window below build no strings at all.
+                const currentSegment = exportSegmentRef.current;
+                if (
+                  currentSegment?.itemId !== item.id ||
+                  currentSegment?.status !== status ||
+                  currentSegment?.start !== segmentStart ||
+                  currentSegment?.end !== segmentEnd
+                ) {
+                  exportSegmentRef.current = {
+                    itemId: item.id,
+                    status,
+                    start: segmentStart,
+                    end: segmentEnd,
+                    startedAt: now,
+                  };
                 }
                 const passPercent = passProgress * 100;
                 // Reserve the last 5% of each file's share for output checks
                 // and browser delivery. This keeps a completed encode pass
                 // from showing 100% while the export is still running.
                 const exportPercent = ((index + fileProgress * 0.95) / totalFiles) * 100;
-                const nextStatus =
-                  totalFiles > 1 ? `${status} · ${index + 1}/${totalFiles}` : status;
                 exportProgressRef.current = passPercent;
                 exportFileProgressRef.current = fileProgress;
+                const statusChanged =
+                  exportUiStatusRef.current?.status !== status ||
+                  exportUiStatusRef.current?.index !== index;
                 if (
-                  nextStatus !== exportUiStatusRef.current ||
+                  statusChanged ||
                   now - exportUiUpdatedAtRef.current >= 100 ||
                   passProgress >= 1
                 ) {
                   exportUiUpdatedAtRef.current = now;
-                  exportUiStatusRef.current = nextStatus;
-                  setProgress((previous) => Math.max(previous, exportPercent));
-                  setHasMeasuredEncodeProgress(segment?.measured ?? false);
-                  setEncodeDetail(segment?.detail ?? "");
-                  setExportStatus(nextStatus);
-                  setEta(
+                  exportUiStatusRef.current = { status, index };
+                  const nextStatus =
+                    totalFiles > 1 ? `${status} · ${index + 1}/${totalFiles}` : status;
+                  const panel = progressPanelRef.current;
+                  panel?.setProgress((previous) => Math.max(previous, exportPercent));
+                  panel?.setMeasured(segment?.measured ?? false);
+                  panel?.setDetail(segment?.detail ?? "");
+                  panel?.setStatus(nextStatus);
+                  panel?.setEta(
                     formatPassEta({
                       passPercent,
                       fileProgress,
@@ -1297,7 +1316,7 @@ export default function WebEditor({
             downloadedCount += 1;
             if (shouldCopyBrowserExport(exportMode, batchMode)) {
               const copied = await tryCopyBlobToClipboard(result.blob);
-              if (copied) setExportStatus("Downloaded and copied to clipboard");
+              if (copied) progressPanelRef.current?.setStatus("Downloaded and copied to clipboard");
             }
             if (exportCancelledRef.current) throw new Error("Export cancelled.");
             setLastExport({ name: result.fileName, bytes: result.bytes });
@@ -1318,12 +1337,12 @@ export default function WebEditor({
           }
           // Each completed file advances the batch bar after its browser
           // download has been handed off.
-          setProgress(((index + 1) / totalFiles) * 100);
+          progressPanelRef.current?.setProgress(((index + 1) / totalFiles) * 100);
         }
         exportProgressRef.current = 100;
-        setProgress(100);
-        setEta("Complete");
-        setExportStatus(
+        progressPanelRef.current?.setProgress(100);
+        progressPanelRef.current?.setEta("Complete");
+        progressPanelRef.current?.setStatus(
           failed > 0
             ? `${completed} downloaded · ${failed} failed`
             : oversized
@@ -1353,7 +1372,7 @@ export default function WebEditor({
         );
       } catch (error: unknown) {
         if (exportCancelledRef.current) {
-          setExportStatus("Cancelled");
+          progressPanelRef.current?.setStatus("Cancelled");
           setQueueStatuses((current) => {
             const next = { ...current };
             for (const item of selectedItems) {
@@ -1364,7 +1383,7 @@ export default function WebEditor({
             }
             return next;
           });
-          setEta("Cancelled");
+          progressPanelRef.current?.setEta("Cancelled");
           showNotice(
             "info",
             downloadedCount > 0
@@ -1372,15 +1391,15 @@ export default function WebEditor({
               : "Export cancelled. No files were downloaded."
           );
         } else {
-          setExportStatus("Export failed");
-          setEta("Unavailable");
+          progressPanelRef.current?.setStatus("Export failed");
+          progressPanelRef.current?.setEta("Unavailable");
           showNotice("error", error instanceof Error ? error.message : String(error));
         }
       } finally {
         exportControllerRef.current = null;
         setIsExporting(false);
         setWasmLoading(false);
-        setEncoderLoadProgress(null);
+        progressPanelRef.current?.setEncoderLoad(null);
       }
     },
     [
@@ -1429,7 +1448,7 @@ export default function WebEditor({
     if (!isExporting) return;
     exportCancelledRef.current = true;
     exportControllerRef.current?.abort(new Error("Export cancelled."));
-    setExportStatus("Cancelling…");
+    progressPanelRef.current?.setStatus("Cancelling…");
     engineRef.current?.cancel();
   }, [isExporting]);
 
@@ -1475,14 +1494,6 @@ export default function WebEditor({
     : plan
       ? plan.summary
       : "Choose a video to preview the export";
-  const encoderLoading = wasmLoading || encoderPreloading;
-  const displayedProgress = encoderLoading ? (encoderLoadProgress ?? 0) : progress;
-  const displayedPercent = Math.floor(Math.max(0, Math.min(100, displayedProgress)));
-  const progressStatus = encoderPreloading ? "Preparing the local browser encoder…" : exportStatus;
-  const indeterminateProgress = encoderLoading
-    ? encoderLoadProgress === null
-    : isExporting && !hasMeasuredEncodeProgress;
-
   return (
     <>
       <section className="web-hero web-demo-section" aria-labelledby="web-demo-title">
@@ -2277,48 +2288,13 @@ export default function WebEditor({
                     : actionLabel}
               </button>
 
-              {(isExporting || wasmLoading || encoderPreloading || progress > 0 || lastExport) && (
-                <div className="web-progress-panel">
-                  <div className="web-progress-line">
-                    <span role="status">{progressStatus}</span>
-                    <strong>{indeterminateProgress ? "…" : `${displayedPercent}%`}</strong>
-                  </div>
-                  <div
-                    className={`web-progress-track${indeterminateProgress ? " indeterminate" : ""}`}
-                    role="progressbar"
-                    aria-label={encoderLoading ? "Browser encoder loading" : "Export progress"}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={indeterminateProgress ? undefined : displayedPercent}
-                    aria-valuetext={[
-                      progressStatus,
-                      indeterminateProgress ? "" : `${displayedPercent}% complete`,
-                      !encoderPreloading ? eta : "",
-                      isExporting && !encoderLoading ? encodeDetail : "",
-                    ]
-                      .filter(Boolean)
-                      .join(", ")}
-                  >
-                    <span
-                      style={{
-                        width: indeterminateProgress
-                          ? undefined
-                          : `${Math.max(0, Math.min(100, displayedProgress))}%`,
-                      }}
-                    />
-                  </div>
-                  <span className="web-progress-eta">
-                    {encoderPreloading ? "Preparing on this device…" : eta}
-                    {isExporting && !encoderLoading && encodeDetail && ` · ${encodeDetail}`}
-                  </span>
-                  {lastExport && !isExporting && (
-                    <span className="web-last-export">
-                      <Icon name="check" size={15} />
-                      {lastExport.name} · {formatFileSize(lastExport.bytes)}
-                    </span>
-                  )}
-                </div>
-              )}
+              <WebExportProgress
+                ref={progressPanelRef}
+                exporting={isExporting}
+                loading={wasmLoading}
+                preloading={encoderPreloading}
+                lastExport={lastExport}
+              />
             </section>
           </div>
         </div>

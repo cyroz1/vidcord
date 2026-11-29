@@ -1,6 +1,9 @@
 import { FFmpeg, FFFSType } from "@ffmpeg/ffmpeg";
 import coreURL from "@ffmpeg/core?url";
 import wasmURL from "@ffmpeg/core/wasm?url";
+import coreMtURL from "@ffmpeg/core-mt?url";
+import wasmMtURL from "@ffmpeg/core-mt/wasm?url";
+import workerMtURL from "@ffmpeg/core-mt/worker?url";
 import { isBrowserFileSizeSupported, MAX_BROWSER_INPUT_LABEL } from "./webMedia";
 
 export type FfmpegProgressEvent = {
@@ -29,6 +32,8 @@ export type BrowserEncoderLoadProgress = {
  * settle its exec promise on its own.
  */
 const ENCODER_STALL_SILENCE_MS = 4 * 60_000;
+/** Character cap for the retained FFmpeg diagnostics quoted in errors. */
+const LOG_BUFFER_LIMIT = 32_000;
 // The key=value lines FFmpeg's -progress report writes to stdout. Anything
 // else on stdout is ordinary log output and stays in the log buffer.
 const PROGRESS_LOG_LINE =
@@ -66,8 +71,27 @@ type WasmSource = {
   cleanup: () => void;
 };
 
-function directWasmSource(): WasmSource {
-  return { url: wasmURL, cleanup: () => undefined };
+type EncoderCore = {
+  coreURL: string;
+  wasmURL: string;
+  workerURL?: string;
+};
+
+/**
+ * The multithreaded core encodes with every available CPU core, but it
+ * needs SharedArrayBuffer, which browsers only expose on cross-origin
+ * isolated pages (the hosted site sends COOP/COEP headers to get it).
+ * Everywhere else (desktop webview, local previews, non-isolated tabs)
+ * the single-threaded core keeps its exact previous load path.
+ */
+function encoderCore(): EncoderCore {
+  return (globalThis as { crossOriginIsolated?: unknown }).crossOriginIsolated === true
+    ? { coreURL: coreMtURL, wasmURL: wasmMtURL, workerURL: workerMtURL }
+    : { coreURL, wasmURL };
+}
+
+function directWasmSource(url: string): WasmSource {
+  return { url, cleanup: () => undefined };
 }
 
 function isWasmBytes(bytes: Uint8Array): boolean {
@@ -90,21 +114,22 @@ function responseContentLength(response: Response): number | null {
 }
 
 async function resolveWasmSource(
+  wasmUrl: string,
   signal: AbortSignal,
   onProgress?: (progress: BrowserEncoderLoadProgress) => void
 ): Promise<WasmSource> {
   let response: Response;
 
   try {
-    response = await fetch(`${wasmURL}.gz`, { cache: "force-cache", signal });
+    response = await fetch(`${wasmUrl}.gz`, { cache: "force-cache", signal });
   } catch {
     signal.throwIfAborted();
     // Desktop builds keep the uncompressed asset, so a missing compressed
     // sibling is expected outside the hosted browser bundle.
-    return directWasmSource();
+    return directWasmSource(wasmUrl);
   }
 
-  if (!response.ok) return directWasmSource();
+  if (!response.ok) return directWasmSource(wasmUrl);
 
   const totalBytes = responseContentLength(response);
   let loadedBytes = 0;
@@ -138,7 +163,7 @@ async function resolveWasmSource(
   const isGzip = prefix[0] === 0x1f && prefix[1] === 0x8b;
   if (!isGzip && !isWasmBytes(prefix)) {
     await reader.cancel();
-    return directWasmSource();
+    return directWasmSource(wasmUrl);
   }
   if (isGzip && typeof DecompressionStream === "undefined") {
     await reader.cancel();
@@ -217,9 +242,37 @@ export class BrowserFfmpegEngine {
 
   private hasStructuredProgress = false;
 
-  private logBuffer = "";
+  private logLines: string[] = [];
+
+  private logSize = 0;
 
   private runLogHandler: ((message: string) => void) | null = null;
+
+  /**
+   * The diagnostics buffer keeps the newest LOG_BUFFER_LIMIT characters.
+   * Lines are stored individually with a running size so appending costs
+   * O(1) per line; the joined text is only built when an error quotes it
+   * or a `run()` caller asks for the full log.
+   */
+  private appendLog(line: string): void {
+    const stored = line.length > LOG_BUFFER_LIMIT ? line.slice(-LOG_BUFFER_LIMIT) : line;
+    this.logLines.push(stored);
+    this.logSize += stored.length + 1;
+    while (this.logSize > LOG_BUFFER_LIMIT && this.logLines.length > 1) {
+      const removed = this.logLines.shift();
+      if (removed === undefined) break;
+      this.logSize -= removed.length + 1;
+    }
+  }
+
+  private logText(): string {
+    return this.logLines.join("\n");
+  }
+
+  private clearLog(): void {
+    this.logLines = [];
+    this.logSize = 0;
+  }
 
   private stallWatch: { timer: ReturnType<typeof setTimeout>; fire: () => void } | null = null;
 
@@ -250,14 +303,14 @@ export class BrowserFfmpegEngine {
         const trimmed = line.trim();
         if (trimmed && !PROGRESS_LOG_LINE.test(trimmed)) {
           this.runLogHandler?.(trimmed);
-          this.logBuffer = `${this.logBuffer}\n${trimmed}`.slice(-32_000);
+          this.appendLog(trimmed);
         }
       }
       return;
     }
     this.refreshWatchdog();
     this.runLogHandler?.(message);
-    this.logBuffer = `${this.logBuffer}\n${message}`.slice(-32_000);
+    this.appendLog(message);
   };
 
   private readProgressLine(line: string): void {
@@ -325,13 +378,21 @@ export class BrowserFfmpegEngine {
       let wasmSource: WasmSource | null = null;
 
       try {
-        wasmSource = await resolveWasmSource(controller.signal, reportProgress);
+        const core = encoderCore();
+        wasmSource = await resolveWasmSource(core.wasmURL, controller.signal, reportProgress);
         if (this.loadGeneration !== loadGeneration || this.ffmpeg !== ffmpeg) {
           ffmpeg.terminate();
           throw new Error("The browser encoder load was cancelled.");
         }
         reportProgress({ stage: "starting", loadedBytes: 0, totalBytes: null });
-        await ffmpeg.load({ coreURL, wasmURL: wasmSource.url }, { signal: controller.signal });
+        await ffmpeg.load(
+          {
+            coreURL: core.coreURL,
+            wasmURL: wasmSource.url,
+            ...(core.workerURL ? { workerURL: core.workerURL } : {}),
+          },
+          { signal: controller.signal }
+        );
         controller.signal.throwIfAborted();
       } catch (error: unknown) {
         if (this.ffmpeg === ffmpeg) this.ffmpeg = null;
@@ -412,8 +473,9 @@ export class BrowserFfmpegEngine {
       onProgress?: FfmpegProgressHandler
     ): Promise<Uint8Array<ArrayBuffer>> => {
       ensureActive();
-      this.logBuffer = "";
+      this.clearLog();
       this.runLogHandler = null;
+      let outputRemoved = false;
       try {
         this.operationProgressHandler = onProgress ?? null;
         const exitCode = await this.withStallWatchdog(() =>
@@ -422,13 +484,24 @@ export class BrowserFfmpegEngine {
         ensureActive();
         if (exitCode !== 0) {
           throw new Error(
-            `FFmpeg stopped with exit code ${exitCode}.\n${this.logBuffer.slice(-4000)}`
+            `FFmpeg stopped with exit code ${exitCode}.\n${this.logText().slice(-4000)}`
           );
         }
         onProgress?.({ progress: 0, time: Number.NaN, stage: "reading" });
         const bytes = readBytes(await this.withStallWatchdog(() => ffmpeg.readFile(outputName)));
         ensureActive();
         if (bytes.byteLength === 0) throw new Error("FFmpeg produced an empty output file.");
+        // Delete the WASM FS copy before returning, so the bytes are not
+        // held twice while the caller wraps them in a Blob for download.
+        // The finally below repeats the delete as a safety net, but only
+        // on the error paths that never reach this point.
+        await this.withStallWatchdog(() => ffmpeg.deleteFile(outputName)).catch(
+          (error: unknown) => {
+            if (isEncoderStallError(error)) throw error;
+          }
+        );
+        outputRemoved = true;
+        ensureActive();
         return bytes;
       } catch (error: unknown) {
         // A stalled worker already tore the engine down; report the stall
@@ -440,7 +513,7 @@ export class BrowserFfmpegEngine {
           this.operationProgressHandler = null;
           this.runLogHandler = null;
         }
-        if (this.ffmpeg === ffmpeg) {
+        if (!outputRemoved && this.ffmpeg === ffmpeg) {
           await this.withStallWatchdog(() => ffmpeg.deleteFile(outputName)).catch(
             (error: unknown) => {
               if (isEncoderStallError(error)) throw error;
@@ -457,7 +530,7 @@ export class BrowserFfmpegEngine {
       timeoutMs = -1
     ): Promise<string> => {
       ensureActive();
-      this.logBuffer = "";
+      this.clearLog();
       try {
         this.runLogHandler = onLog ?? null;
         this.operationProgressHandler = onProgress ?? null;
@@ -467,10 +540,10 @@ export class BrowserFfmpegEngine {
         ensureActive();
         if (exitCode !== 0) {
           throw new Error(
-            `FFmpeg stopped with exit code ${exitCode}.\n${this.logBuffer.slice(-4000)}`
+            `FFmpeg stopped with exit code ${exitCode}.\n${this.logText().slice(-4000)}`
           );
         }
-        return this.logBuffer;
+        return this.logText();
       } catch (error: unknown) {
         // A stalled worker already tore the engine down; report the stall
         // as-is instead of masking it as a cancellation.
@@ -506,18 +579,25 @@ export class BrowserFfmpegEngine {
     ) => {
       preparedFiles.add(outputName);
       await run(argsForInput, onProgress);
-      let bytes: Uint8Array<ArrayBuffer>;
+      // The only callers are GIF palette passes, whose output the render
+      // pass consumes from the FS. Checking existence by directory listing
+      // avoids transferring the whole intermediate into JS just to learn
+      // it is non-empty; a palette the render pass cannot use fails there
+      // with FFmpeg's own error.
+      let entries: { name: string; isDir: boolean }[];
       try {
-        bytes = readBytes(await this.withStallWatchdog(() => ffmpeg.readFile(outputName)));
+        entries = await this.withStallWatchdog(() => ffmpeg.listDir("/"));
       } catch (error: unknown) {
         if (isEncoderStallError(error)) throw error;
         ensureActive();
         throw new Error(
-          `FFmpeg did not create the intermediate file ${outputName}.\n${this.logBuffer.slice(-4000)}\n${String(error)}`
+          `FFmpeg did not create the intermediate file ${outputName}.\n${this.logText().slice(-4000)}\n${String(error)}`
         );
       }
-      if (bytes.byteLength === 0) {
-        throw new Error(`FFmpeg produced an empty intermediate file: ${outputName}`);
+      if (!entries.some((entry) => !entry.isDir && entry.name === outputName)) {
+        throw new Error(
+          `FFmpeg did not create the intermediate file ${outputName}.\n${this.logText().slice(-4000)}`
+        );
       }
     };
 

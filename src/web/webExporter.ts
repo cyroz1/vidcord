@@ -11,6 +11,7 @@ import {
   buildGifPaletteArgs,
   buildLosslessArgs,
   buildWebpArgs,
+  canSeekInputForCodec,
   createExportPlan,
   getFillBitrate,
   getRetryBitrate,
@@ -99,6 +100,8 @@ function operationProgressHandler(
   fullDurationSeconds?: number
 ): FfmpegProgressHandler {
   let lastProgress = 0;
+  let lastDetail = "";
+  let lastDetailAt = 0;
   return ({ progress, time, frame, speed, bytes, stage }) => {
     if (stage === "reading") {
       onProgress?.(end, "Reading encoder output…", { start, end });
@@ -112,19 +115,28 @@ function operationProgressHandler(
     );
     const monotonicProgress = Math.max(lastProgress, Math.min(0.99, safeProgress));
     lastProgress = monotonicProgress;
-    const detail = [];
-    if (Number.isFinite(time) && time >= 0) {
-      detail.push(
-        `${formatClock(Math.min(time / 1_000_000, durationSeconds))} / ${formatClock(durationSeconds)}`
-      );
+    // The UI applies progress at most every 100 ms, so rebuilding the
+    // detail string for every encoder event wastes most of that work.
+    // Rebuild it on the same cadence and reuse the previous string for
+    // events inside the window.
+    const now = Date.now();
+    if (now - lastDetailAt >= 100) {
+      lastDetailAt = now;
+      const detail = [];
+      if (Number.isFinite(time) && time >= 0) {
+        detail.push(
+          `${formatClock(Math.min(time / 1_000_000, durationSeconds))} / ${formatClock(durationSeconds)}`
+        );
+      }
+      if (frame && frame > 0) detail.push(`${frame.toLocaleString()} frames`);
+      if (speed && speed > 0) detail.push(`${speed.toFixed(2)}× speed`);
+      if (bytes && bytes > 0) detail.push(formatFileSize(bytes));
+      lastDetail = detail.join(" · ");
     }
-    if (frame && frame > 0) detail.push(`${frame.toLocaleString()} frames`);
-    if (speed && speed > 0) detail.push(`${speed.toFixed(2)}× speed`);
-    if (bytes && bytes > 0) detail.push(formatFileSize(bytes));
     onProgress?.(start + (end - start) * monotonicProgress, status, {
       start,
       end,
-      detail: detail.join(" · "),
+      detail: lastDetail,
       measured: monotonicProgress > 0,
     });
   };
@@ -169,8 +181,9 @@ export async function exportBrowserFile({
   const baseName = outputFileName(file.name, plan.outputExtension, fileIndex);
   // Keep user-facing filenames out of FFmpeg's option parser and virtual FS.
   const encodedName = `output.${plan.outputExtension}`;
-  // The browser FFmpeg build is single-threaded software x264; phones get a
-  // faster preset so 1080p exports don't take several minutes per minute of video.
+  // The browser FFmpeg build is software x264 (single-threaded unless the
+  // page is cross-origin isolated); phones get a faster preset so 1080p
+  // exports don't take several minutes per minute of video.
   const preferFastEncode = isMobileDevice();
 
   const engineWithSession = engine as BrowserFfmpegEngine & {
@@ -207,7 +220,8 @@ export async function exportBrowserFile({
     }
 
     // Probe the actual file because playback support is separate from the
-    // bundled encoder. H.264 can also use fast input-side seeking.
+    // bundled encoder. H.264, HEVC, and VP9 can also use fast input-side
+    // seeking (see canSeekInputForCodec for the per-codec rationale).
     let inputCodec: string | null = null;
     if (mode !== "lossless" && session?.readVideoCodec) {
       onProgress?.(0, "Checking video format…");
@@ -222,7 +236,7 @@ export async function exportBrowserFile({
       // The browser's playback decoder is separate from the WASM worker.
       if (inputCodec === "av1") throw new BrowserAv1ExportError();
     }
-    const canSeekInput = plan.startTime >= 8 && inputCodec === "h264";
+    const canSeekInput = canSeekInputForCodec(inputCodec, plan.startTime);
 
     // Move the trim seek ahead of the first input, keeping other inputs
     // (such as a GIF palette) and output options in their original order.

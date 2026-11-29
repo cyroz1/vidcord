@@ -328,6 +328,25 @@ export function parsePeakNormalizationGain(log: string): number | null {
   return Math.abs(gainDb) < 0.000001 ? 0 : gainDb;
 }
 
+/**
+ * Codecs whose decoders tolerate an input-side seek: the demuxer drops
+ * packets up to the previous keyframe and accurate seek decodes forward
+ * from there, so no stream state is lost. AV1 is the documented exception
+ * (see buildAudioPeakAnalysisArgs): a seek can hand its decoder a packet
+ * without the sequence header. Unknown codecs keep the conservative
+ * output-side seek, which decodes and discards from the file start.
+ */
+const INPUT_SEEK_CODECS: ReadonlySet<string> = new Set(["h264", "hevc", "vp9"]);
+
+/**
+ * Whether a re-encode pass may move its trim seek ahead of the input.
+ * Short starts keep the output-side seek: the discard it performs is
+ * small, and it stays frame-exact for every codec.
+ */
+export function canSeekInputForCodec(codec: string | null, startTime: number): boolean {
+  return startTime >= 8 && codec !== null && INPUT_SEEK_CODECS.has(codec);
+}
+
 export function buildAudioPeakAnalysisArgs(
   inputName: string,
   plan: ExportPlan,
@@ -382,7 +401,7 @@ export function buildCompressionArgs(
   ];
   const filter = buildVideoFilter(metadata, settings, plan.targetHeight, plan.mode);
   if (filter) args.push("-vf", filter);
-  // The browser FFmpeg build is single-threaded software x264: at 1080p,
+  // The browser FFmpeg build is software x264: at 1080p,
   // veryfast needs several minutes per minute of video on a phone CPU.
   // superfast roughly halves that at a modest efficiency cost, which the
   // target-size bitrate controller absorbs. Desktops keep veryfast quality.

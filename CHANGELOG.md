@@ -22,8 +22,11 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
   to the desktop app.
 - Live export progress shows encoded time, frames, processing speed, and output size when
   available. The editor names the current step and shows elapsed time while measuring progress.
-- Long H.264 trims seek directly to the selected range, and phones spend less time rerunning
-  exports that already fit the target. Encoder startup streams decompression to reduce memory use.
+- Long H.264, HEVC, and VP9 trims seek directly to the selected range, and phones spend less time
+  rerunning exports that already fit the target. Encoder startup streams decompression to reduce
+  memory use.
+- On browsers that grant the hosted page cross-origin isolation, the browser encoder now uses
+  multiple CPU cores, so exports finish sooner. Other browsers keep the single-core encoder.
 - The editor recovers from stalled codec checks, output reads, and lossless trims.
 
 ### Feedback

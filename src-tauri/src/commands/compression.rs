@@ -631,7 +631,7 @@ fn preview_asset_scope_paths(path: &std::path::Path) -> Vec<std::path::PathBuf> 
 }
 
 #[tauri::command]
-pub async fn probe(app: AppHandle, path: String) -> Result<serde_json::Value, String> {
+pub async fn probe(app: AppHandle, path: String) -> Result<Arc<serde_json::Value>, String> {
     grant_preview_asset_scope(&app, &path);
     let started_at = Instant::now();
     let generation = start_probe_generation();
@@ -656,7 +656,7 @@ pub async fn probe(app: AppHandle, path: String) -> Result<serde_json::Value, St
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchProbeResult {
-    pub data: Option<serde_json::Value>,
+    pub data: Option<Arc<serde_json::Value>>,
     pub error: Option<String>,
 }
 
@@ -742,7 +742,7 @@ pub async fn get_lossless_trim_info(
     app: AppHandle,
     path: String,
     request_id: Option<u64>,
-) -> Result<serde_json::Value, String> {
+) -> Result<Arc<serde_json::Value>, String> {
     grant_preview_asset_scope(&app, &path);
     let generation = start_probe_generation();
     let request_id = request_id.unwrap_or(0);

@@ -6,38 +6,42 @@ import zlib from "node:zlib";
 const siteDirectory = path.resolve("site");
 const assetsDirectory = path.join(siteDirectory, "assets");
 const wasmPattern = /^ffmpeg-core-[^/]+\.wasm\.gz$/;
-const generatedAssets = fs.readdirSync(assetsDirectory).filter((name) => wasmPattern.test(name));
+const generatedAssets = fs
+  .readdirSync(assetsDirectory)
+  .filter((name) => wasmPattern.test(name))
+  .sort();
 
-if (generatedAssets.length !== 1) {
-  throw new Error(
-    `expected one generated FFmpeg WebAssembly asset, found ${generatedAssets.length}`
-  );
+if (generatedAssets.length === 0) {
+  throw new Error("expected at least one generated FFmpeg WebAssembly asset, found none");
 }
 
-const generatedPath = `site/assets/${generatedAssets[0]}`;
+const generatedPaths = generatedAssets.map((name) => `site/assets/${name}`);
 const trackedAssets = execFileSync("git", ["ls-files", "--", "site/assets/ffmpeg-core-*.wasm.gz"], {
   encoding: "utf8",
 })
   .trim()
   .split("\n")
-  .filter(Boolean);
+  .filter(Boolean)
+  .sort();
 
-if (trackedAssets.length !== 1 || trackedAssets[0] !== generatedPath) {
+if (trackedAssets.join("\n") !== generatedPaths.join("\n")) {
   throw new Error(
-    `generated FFmpeg WebAssembly asset path is stale: expected ${generatedPath}, tracked ${
+    `generated FFmpeg WebAssembly asset paths are stale: expected ${generatedPaths.join(", ")}, tracked ${
       trackedAssets.join(", ") || "none"
     }`
   );
 }
 
-const generatedWasm = zlib.gunzipSync(fs.readFileSync(path.join(process.cwd(), generatedPath)));
-const committedGzip = execFileSync("git", ["show", `HEAD:${generatedPath}`], {
-  maxBuffer: 32 * 1024 * 1024,
-});
-const committedWasm = zlib.gunzipSync(committedGzip);
+for (const generatedPath of generatedPaths) {
+  const generatedWasm = zlib.gunzipSync(fs.readFileSync(path.join(process.cwd(), generatedPath)));
+  const committedGzip = execFileSync("git", ["show", `HEAD:${generatedPath}`], {
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  const committedWasm = zlib.gunzipSync(committedGzip);
 
-if (!generatedWasm.equals(committedWasm)) {
-  throw new Error(`generated FFmpeg WebAssembly content differs from ${generatedPath}`);
+  if (!generatedWasm.equals(committedWasm)) {
+    throw new Error(`generated FFmpeg WebAssembly content differs from ${generatedPath}`);
+  }
 }
 
 console.log("generated site verified: FFmpeg WebAssembly content is current");

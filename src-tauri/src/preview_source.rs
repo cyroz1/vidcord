@@ -1,18 +1,22 @@
 //! Original-file delivery for WebKitGTK, whose media backend rejects custom URI schemes.
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 #[cfg(not(unix))]
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use ring::rand::{SecureRandom, SystemRandom};
 use tauri::Manager;
 
 const MAX_PREVIEW_SOURCES: usize = 16;
+/// Fixed size of the request worker pool, and the cap on requests served
+/// concurrently. Connections beyond the cap are closed by the accept loop
+/// instead of queueing, exactly as they were with thread-per-request.
+const MAX_CONCURRENT_REQUESTS: usize = 8;
 
 /// A registered preview file. The canonical path was scope-checked at
 /// prepare time; the stored device/inode pair lets `serve()` verify that the
@@ -67,6 +71,59 @@ struct ActiveRequestGuard(Arc<AtomicUsize>);
 impl Drop for ActiveRequestGuard {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// One accepted connection waiting for a pool worker. The concurrency
+/// guard travels with the job, so the slot returns when the worker
+/// finishes the request, just as it did when each request owned a thread.
+struct RequestJob {
+    stream: TcpStream,
+    guard: ActiveRequestGuard,
+}
+
+/// Hand-off between the accept thread and the fixed request pool. The
+/// accept loop only queues a job after claiming one of the concurrency
+/// slots, so the queue never holds more jobs than the pool size.
+struct JobQueue {
+    jobs: Mutex<VecDeque<RequestJob>>,
+    available: Condvar,
+}
+
+impl JobQueue {
+    fn push(&self, job: RequestJob) {
+        self.jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(job);
+        self.available.notify_one();
+    }
+
+    fn pop(&self) -> RequestJob {
+        let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(job) = jobs.pop_front() {
+                return job;
+            }
+            jobs = self.available.wait(jobs).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
+/// Serve one request and log unexpected failures. Broken pipes and resets
+/// are the media player abandoning an obsolete range request while
+/// scrubbing, not server errors.
+fn serve_request(stream: TcpStream, host: &str, sources: &Arc<Mutex<SourceTable>>) {
+    if let Err(error) = serve(stream, host, sources) {
+        if matches!(
+            error.kind(),
+            std::io::ErrorKind::BrokenPipe
+                | std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::ConnectionAborted
+        ) {
+            return;
+        }
+        crate::log::vidcord_log(&format!("Preview server: request failed: {error}"));
     }
 }
 
@@ -129,6 +186,47 @@ impl Server {
         let host_header = server.host.clone();
         let active = Arc::new(AtomicUsize::new(0));
         let alive_guard = AcceptAliveGuard(Arc::clone(&server.alive));
+        // A fixed pool serves requests instead of a thread per connection:
+        // WebKitGTK opens many small range requests while scrubbing, and
+        // each one used to pay a thread spawn on top of the connection.
+        let job_queue = Arc::new(JobQueue {
+            jobs: Mutex::new(VecDeque::new()),
+            available: Condvar::new(),
+        });
+        let mut workers_spawned = 0usize;
+        for index in 0..MAX_CONCURRENT_REQUESTS {
+            let queue = Arc::clone(&job_queue);
+            let sources = Arc::clone(&owned_sources);
+            let host = host_header.clone();
+            match std::thread::Builder::new()
+                .name(format!("vidcord-preview-worker-{index}"))
+                .spawn(move || loop {
+                    let job = queue.pop();
+                    let _request_guard = job.guard;
+                    // A panicking request must not shrink the pool: catch
+                    // the unwind so this worker loops back for the next
+                    // job (the guard still returns its slot on drop).
+                    let served = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        serve_request(job.stream, &host, &sources);
+                    }));
+                    if served.is_err() {
+                        crate::log::vidcord_log(
+                            "Preview server: a request panicked; the worker is continuing",
+                        );
+                    }
+                }) {
+                Ok(_) => workers_spawned += 1,
+                Err(error) => {
+                    crate::log::vidcord_log(&format!(
+                        "Preview server: could not spawn a request worker: {error}"
+                    ));
+                }
+            }
+        }
+        if workers_spawned == 0 {
+            server.alive.store(false, Ordering::Release);
+            return Err("The preview server could not start any request workers".to_string());
+        }
         std::thread::Builder::new()
             .name("vidcord-preview-server".to_string())
             .spawn(move || {
@@ -160,41 +258,18 @@ impl Server {
                             continue;
                         }
                     };
-                    if active.fetch_add(1, Ordering::AcqRel) >= 8 {
+                    if active.fetch_add(1, Ordering::AcqRel) >= MAX_CONCURRENT_REQUESTS {
                         active.fetch_sub(1, Ordering::AcqRel);
                         continue;
                     }
-                    // The guard returns the slot on drop, including when
-                    // `serve()` panics or the spawn below fails and drops
-                    // the closure.
+                    // The guard returns the slot when the pool worker
+                    // that picks this job up drops it, including when
+                    // `serve()` panics inside the worker.
                     let request_guard = ActiveRequestGuard(Arc::clone(&active));
-                    let sources = Arc::clone(&owned_sources);
-                    let host = host_header.clone();
-                    let spawned = std::thread::Builder::new()
-                        .name("vidcord-preview-request".to_string())
-                        .spawn(move || {
-                            let _request_guard = request_guard;
-                            if let Err(error) = serve(stream, &host, &sources) {
-                                // The media player abandons obsolete range
-                                // requests when scrubbing to a new position.
-                                if matches!(
-                                    error.kind(),
-                                    std::io::ErrorKind::BrokenPipe
-                                        | std::io::ErrorKind::ConnectionReset
-                                        | std::io::ErrorKind::ConnectionAborted
-                                ) {
-                                    return;
-                                }
-                                crate::log::vidcord_log(&format!(
-                                    "Preview server: request failed: {error}"
-                                ));
-                            }
-                        });
-                    if let Err(error) = spawned {
-                        crate::log::vidcord_log(&format!(
-                            "Preview server: could not spawn a request thread: {error}"
-                        ));
-                    }
+                    job_queue.push(RequestJob {
+                        stream,
+                        guard: request_guard,
+                    });
                 }
             })
             .map_err(|e| {

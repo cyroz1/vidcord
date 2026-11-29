@@ -27,6 +27,12 @@ export default defineConfig(async () => ({
     target: "es2022",
     minify: process.env.TAURI_ENV_DEBUG ? false : "esbuild",
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
+    // The multithreaded FFmpeg core spawns pthread workers from its
+    // workerURL, and browsers refuse data: URL workers. Keep that one
+    // script a real file instead of letting the inline limit fold it
+    // into a data URL; every other asset keeps the default behavior.
+    assetsInlineLimit: (filePath) =>
+      filePath.endsWith("ffmpeg-core.worker.js") ? false : undefined,
     rollupOptions: {
       output: {
         manualChunks: (id) => {

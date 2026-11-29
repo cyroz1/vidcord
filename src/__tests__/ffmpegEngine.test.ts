@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@ffmpeg/core?url", () => ({ default: "/assets/core.js" }));
 vi.mock("@ffmpeg/core/wasm?url", () => ({ default: "/assets/core.wasm" }));
+vi.mock("@ffmpeg/core-mt?url", () => ({ default: "/assets/core-mt.js" }));
+vi.mock("@ffmpeg/core-mt/wasm?url", () => ({ default: "/assets/core-mt.wasm" }));
+vi.mock("@ffmpeg/core-mt/worker?url", () => ({ default: "/assets/core-mt-worker.js" }));
 vi.mock("@ffmpeg/ffmpeg", () => ({
   FFFSType: { WORKERFS: "WORKERFS" },
   FFmpeg: class {
@@ -23,6 +26,7 @@ vi.mock("@ffmpeg/ffmpeg", () => ({
     deleteDir = vi.fn(async () => true);
     deleteFile = vi.fn(async () => true);
     readFile = vi.fn(async () => new Uint8Array([1, 2, 3]));
+    listDir = vi.fn(async () => [{ name: "palette.png", isDir: false }]);
     exec = vi.fn(async () => 0);
     ffprobe = vi.fn(async () => -1);
   },
@@ -54,6 +58,29 @@ function currentFfmpeg() {
 }
 
 describe("browser encoder lifecycle", () => {
+  it("loads the single-threaded core without a worker URL when not isolated", async () => {
+    await engine.load();
+    expect(currentFfmpeg().load).toHaveBeenCalledWith(
+      { coreURL: "/assets/core.js", wasmURL: "/assets/core.wasm" },
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
+    expect(engine.isLoaded).toBe(true);
+  });
+
+  it("loads the multithreaded core when the page is cross-origin isolated", async () => {
+    vi.stubGlobal("crossOriginIsolated", true);
+    await engine.load();
+    expect(currentFfmpeg().load).toHaveBeenCalledWith(
+      {
+        coreURL: "/assets/core-mt.js",
+        wasmURL: "/assets/core-mt.wasm",
+        workerURL: "/assets/core-mt-worker.js",
+      },
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
+    expect(engine.isLoaded).toBe(true);
+  });
+
   it("loads a transparently decoded response whose transfer length is smaller than its body", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       new Response(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]), {
@@ -246,6 +273,60 @@ describe("browser encoder lifecycle", () => {
     await session.dispose();
     const next = await engine.createSession(file);
     await next.dispose();
+  });
+
+  it("checks prepared files by directory listing instead of reading them back", async () => {
+    const session = await engine.createSession(file);
+    const ffmpeg = currentFfmpeg();
+    await session.prepareFile(() => ["palette.png"], "palette.png");
+    expect(ffmpeg.listDir).toHaveBeenCalledWith("/");
+    expect(ffmpeg.readFile).not.toHaveBeenCalled();
+    await session.dispose();
+  });
+
+  it("rejects when the prepared file is missing from the directory listing", async () => {
+    const session = await engine.createSession(file);
+    const ffmpeg = currentFfmpeg();
+    vi.mocked(ffmpeg.listDir).mockResolvedValueOnce([]);
+    await expect(session.prepareFile(() => ["palette.png"], "palette.png")).rejects.toThrow(
+      "did not create the intermediate file palette.png"
+    );
+    await session.dispose();
+  });
+
+  it("deletes the output from the encoder FS once, right after reading it", async () => {
+    const session = await engine.createSession(file);
+    const ffmpeg = currentFfmpeg();
+    const bytes = await session.transcode(() => ["output.mp4"], "output.mp4");
+    expect(bytes.byteLength).toBe(3);
+    expect(vi.mocked(ffmpeg.deleteFile).mock.calls).toEqual([["output.mp4"]]);
+    const readOrder = vi.mocked(ffmpeg.readFile).mock.invocationCallOrder[0] ?? 0;
+    const deleteOrder = vi.mocked(ffmpeg.deleteFile).mock.invocationCallOrder[0] ?? 0;
+    expect(deleteOrder).toBeGreaterThan(readOrder);
+    await session.dispose();
+  });
+
+  it("keeps only the newest diagnostics in the bounded log buffer", async () => {
+    const session = await engine.createSession(file);
+    const ffmpeg = currentFfmpeg();
+    vi.mocked(ffmpeg.exec).mockImplementationOnce(async () => {
+      const { callbacks } = ffmpeg as unknown as {
+        callbacks: Map<string, (event: unknown) => void>;
+      };
+      for (let index = 0; index < 3000; index += 1) {
+        callbacks.get("log")?.({ message: `diagnostic line ${index} padding padding` });
+      }
+      return 1;
+    });
+    const failure: unknown = await session
+      .transcode(() => ["output.mp4"], "output.mp4")
+      .catch((error: unknown) => error);
+    const message = failure instanceof Error ? failure.message : "";
+    expect(message).toContain("diagnostic line 2999");
+    expect(message).not.toContain("diagnostic line 0 padding");
+    // The error quotes at most the last 4,000 characters of the log.
+    expect(message.length).toBeLessThan(4200);
+    await session.dispose();
   });
 
   it("removes prepared palettes even if their encoder pass fails", async () => {
