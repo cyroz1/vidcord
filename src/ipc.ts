@@ -271,6 +271,22 @@ export function copyFilesToClipboard(paths: string[]): Promise<void> {
   return invoke("copy_files_to_clipboard", { paths });
 }
 
+export function readClipboardFilePaths(): Promise<string[]> {
+  return invoke<string[]>("read_clipboard_file_paths");
+}
+
+export function findLatestRecording(): Promise<string | null> {
+  return invoke<string | null>("find_latest_recording");
+}
+
+export function stageClipboardVideo(bytes: Uint8Array, extension: string): Promise<string> {
+  // Raw binary IPC like saveSnapshotImage: the video bytes cross once and
+  // unencoded; the validated extension travels in a header.
+  return invoke<string>("stage_clipboard_video", bytes, {
+    headers: { "x-vidcord-extension": extension },
+  });
+}
+
 export function publishStagedOutput(stagedPath: string, destinationPath: string): Promise<string> {
   return invoke<string>("publish_staged_output", { stagedPath, destinationPath });
 }

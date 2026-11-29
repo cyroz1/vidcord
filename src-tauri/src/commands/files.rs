@@ -7,7 +7,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use crate::log::vidcord_log;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const DESKTOP_COMMAND_TIMEOUT: Duration = Duration::from_secs(4);
@@ -99,6 +99,10 @@ pub struct ExpandedImportPaths {
 /// entry discovered). Without it, dropping a drive root walks the whole
 /// volume; at the cap the scan stops and reports `truncated`.
 const MAX_IMPORT_SCAN_ENTRIES: usize = 100_000;
+
+/// The desktop video extensions, kept in sync with the picker filters and
+/// file associations by `scripts/check-video-extensions.mjs`.
+const VIDEO_EXTENSIONS: &[&str] = &["mp4", "avi", "mov", "mkv", "flv", "wmv", "webm"];
 
 #[derive(serde::Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -241,8 +245,6 @@ fn expand_import_paths_blocking(
     scan_id: String,
     generation: u64,
 ) -> ExpandedImportPaths {
-    const VIDEO_EXTENSIONS: &[&str] = &["mp4", "avi", "mov", "mkv", "flv", "wmv", "webm"];
-
     let mut reporter = ImportScanReporter {
         app,
         scan_id,
@@ -1076,6 +1078,295 @@ pub async fn copy_files_to_clipboard(app: AppHandle, paths: Vec<String>) -> Resu
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// File paths currently on the native clipboard (files copied in Explorer,
+/// Finder, or a file manager), for the paste-to-load flow. An unreadable or
+/// file-free clipboard is an empty list, not an error: the frontend then
+/// falls back to pasted file data and finally to a "nothing to paste" toast.
+#[tauri::command]
+pub async fn read_clipboard_file_paths(app: AppHandle) -> Vec<String> {
+    tokio::task::spawn_blocking(move || read_clipboard_file_paths_platform(&app))
+        .await
+        .unwrap_or_default()
+}
+
+#[cfg(target_os = "windows")]
+fn read_clipboard_file_paths_platform(_app: &AppHandle) -> Vec<String> {
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, GetClipboardData, OpenClipboard,
+    };
+    use windows_sys::Win32::System::Ole::CF_HDROP;
+    use windows_sys::Win32::UI::Shell::DragQueryFileW;
+
+    let mut opened = false;
+    for _ in 0..5 {
+        if unsafe { OpenClipboard(std::ptr::null_mut()) } != 0 {
+            opened = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    if !opened {
+        return Vec::new();
+    }
+    let mut paths = Vec::new();
+    unsafe {
+        let handle = GetClipboardData(CF_HDROP as u32);
+        if !handle.is_null() {
+            let count = DragQueryFileW(handle, u32::MAX, std::ptr::null_mut(), 0);
+            for index in 0..count {
+                let length = DragQueryFileW(handle, index, std::ptr::null_mut(), 0);
+                if length == 0 {
+                    continue;
+                }
+                let mut buffer = vec![0u16; length as usize + 1];
+                let written =
+                    DragQueryFileW(handle, index, buffer.as_mut_ptr(), buffer.len() as u32);
+                if written > 0 {
+                    buffer.truncate(written as usize);
+                    paths.push(String::from_utf16_lossy(&buffer));
+                }
+            }
+        }
+        CloseClipboard();
+    }
+    paths
+}
+
+#[cfg(target_os = "macos")]
+fn read_clipboard_file_paths_platform(_app: &AppHandle) -> Vec<String> {
+    use objc2_app_kit::NSPasteboard;
+    use objc2_foundation::NSString;
+
+    // Finder and modern apps publish one pasteboard item per file with a
+    // `public.file-url` string — the same representation the copy command
+    // above writes.
+    let pasteboard = NSPasteboard::generalPasteboard();
+    let file_url_type = NSString::from_str("public.file-url");
+    let mut paths = Vec::new();
+    if let Some(items) = pasteboard.pasteboardItems() {
+        for item in items.iter() {
+            if let Some(url_string) = item.stringForType(&file_url_type) {
+                if let Ok(path) =
+                    url::Url::parse(&url_string.to_string()).and_then(|url| url.to_file_path())
+                {
+                    paths.push(path.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    paths
+}
+
+#[cfg(target_os = "linux")]
+fn read_clipboard_file_paths_platform(app: &AppHandle) -> Vec<String> {
+    // GTK clipboard reads must run on the main thread, where Tauri's GTK
+    // main loop already lives; the blocking wait happens there while this
+    // worker waits on the channel with a bound.
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let queued = app.run_on_main_thread(move || {
+        let uris = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).wait_for_uris();
+        let paths = uris
+            .iter()
+            .filter_map(|uri| {
+                url::Url::parse(uri)
+                    .ok()
+                    .and_then(|url| url.to_file_path().ok())
+            })
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        let _ = sender.send(paths);
+    });
+    if queued.is_err() {
+        return Vec::new();
+    }
+    receiver
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap_or_default()
+}
+
+const MAX_CLIPBOARD_VIDEO_BYTES: usize = 512 * 1024 * 1024;
+const CLIPBOARD_VIDEO_TOO_LARGE_ERROR: &str = "The pasted video exceeds the 512 MB limit.";
+
+fn stage_clipboard_video_blocking(bytes: Vec<u8>, extension: &str) -> Result<String, String> {
+    use std::io::Write;
+
+    if bytes.len() > MAX_CLIPBOARD_VIDEO_BYTES {
+        return Err(CLIPBOARD_VIDEO_TOO_LARGE_ERROR.into());
+    }
+    // The extension comes from the frontend's MIME/name mapping; validate it
+    // against the supported set so the staged file always enters the normal
+    // intake pipeline with a name that pipeline accepts.
+    if !VIDEO_EXTENSIONS
+        .iter()
+        .any(|supported| extension.eq_ignore_ascii_case(supported))
+    {
+        return Err("The pasted data is not a supported video.".into());
+    }
+    let directory = std::env::temp_dir().join("vidcord-clipboard");
+    std::fs::create_dir_all(&directory)
+        .map_err(|error| format!("Failed to create the paste folder: {error}"))?;
+    for attempt in 0..100u32 {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let candidate = directory.join(format!(
+            "pasted-video-{}-{stamp}-{attempt}.{extension}",
+            std::process::id()
+        ));
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(format!("Failed to prepare the pasted video: {error}"));
+            }
+        };
+        let result = file
+            .write_all(&bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|error| format!("Failed to write the pasted video: {error}"));
+        drop(file);
+        match result {
+            Ok(()) => return Ok(candidate.to_string_lossy().into_owned()),
+            Err(error) => {
+                let _ = std::fs::remove_file(&candidate);
+                return Err(error);
+            }
+        }
+    }
+    Err("Could not reserve a temporary file for the pasted video.".into())
+}
+
+/// Pasted video data without a native path (copied from a browser, Discord,
+/// or a screenshot tool) crosses IPC as a raw binary body, like snapshot
+/// PNGs; the validated extension travels in a header. The bytes are staged
+/// to a unique temp file so the desktop path-based intake can load it.
+#[tauri::command]
+pub async fn stage_clipboard_video(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => {
+            if bytes.len() > MAX_CLIPBOARD_VIDEO_BYTES {
+                return Err(CLIPBOARD_VIDEO_TOO_LARGE_ERROR.to_string());
+            }
+            bytes.clone()
+        }
+        tauri::ipc::InvokeBody::Json(_) => {
+            return Err("The pasted video must be sent as raw bytes.".to_string());
+        }
+    };
+    let extension = request
+        .headers()
+        .get("x-vidcord-extension")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
+        .ok_or_else(|| "The pasted video request was malformed.".to_string())?;
+    tokio::task::spawn_blocking(move || stage_clipboard_video_blocking(bytes, &extension))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// Well-known subfolders of the Videos directory where game recording tools
+/// save captures: Xbox Game Bar, GeForce Experience / NVIDIA App, and
+/// Radeon ReLive. OBS records straight into the Videos root by default.
+const RECORDING_FOLDER_NAMES: &[&str] =
+    &["Captures", "NVIDIA", "GeForce Experience", "Radeon ReLive"];
+
+/// Hard bound on directory entries examined by one latest-recording scan,
+/// so a huge Videos tree cannot turn the lookup into a disk walk.
+const MAX_RECORDING_SCAN_ENTRIES: usize = 20_000;
+
+struct RecordingCandidate {
+    path: std::path::PathBuf,
+    modified: std::time::SystemTime,
+}
+
+/// The newest candidate wins; ties break on the path so the pick is
+/// deterministic for identical timestamps.
+fn latest_recording(candidates: &[RecordingCandidate]) -> Option<&std::path::Path> {
+    candidates
+        .iter()
+        .max_by(|a, b| {
+            a.modified
+                .cmp(&b.modified)
+                .then_with(|| a.path.cmp(&b.path))
+        })
+        .map(|candidate| candidate.path.as_path())
+}
+
+fn is_recording_video(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            VIDEO_EXTENSIONS
+                .iter()
+                .any(|supported| extension.eq_ignore_ascii_case(supported))
+        })
+}
+
+fn scan_recording_directory(
+    directory: &std::path::Path,
+    depth: u8,
+    budget: &mut usize,
+    candidates: &mut Vec<RecordingCandidate>,
+) {
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(_) => return,
+    };
+    for entry in entries {
+        if *budget == 0 {
+            return;
+        }
+        let Ok(entry) = entry else { continue };
+        *budget -= 1;
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_file() {
+            let path = entry.path();
+            if is_recording_video(&path) {
+                if let Ok(modified) = entry.metadata().and_then(|metadata| metadata.modified()) {
+                    candidates.push(RecordingCandidate { path, modified });
+                }
+            }
+        } else if file_type.is_dir() && depth > 0 {
+            scan_recording_directory(&entry.path(), depth - 1, budget, candidates);
+        }
+    }
+}
+
+fn find_latest_recording_in(videos_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    let mut budget = MAX_RECORDING_SCAN_ENTRIES;
+    let mut candidates = Vec::new();
+    // The root itself (OBS output) plus one level down, which also covers
+    // per-game ShadowPlay folders; the named tool folders get their own
+    // root scan with the same one-level reach.
+    scan_recording_directory(videos_dir, 1, &mut budget, &mut candidates);
+    for name in RECORDING_FOLDER_NAMES {
+        let folder = videos_dir.join(name);
+        if folder.is_dir() {
+            scan_recording_directory(&folder, 1, &mut budget, &mut candidates);
+        }
+    }
+    latest_recording(&candidates).map(|path| path.to_path_buf())
+}
+
+/// The most recently modified recording in the user's Videos directory and
+/// its well-known capture subfolders, or `None` when there is none.
+#[tauri::command]
+pub async fn find_latest_recording(app: AppHandle) -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(move || {
+        let videos_dir = app.path().video_dir().map_err(|error| error.to_string())?;
+        Ok(find_latest_recording_in(&videos_dir).map(|path| path.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -2437,6 +2728,126 @@ mod tests {
 
         assert!(validated_clipboard_file(directory.to_string_lossy().into_owned()).is_err());
         std::fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
+    fn latest_recording_picks_the_newest_candidate() {
+        use super::{latest_recording, RecordingCandidate};
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let candidates = vec![
+            RecordingCandidate {
+                path: std::path::PathBuf::from("older.mp4"),
+                modified: UNIX_EPOCH + Duration::from_secs(10),
+            },
+            RecordingCandidate {
+                path: std::path::PathBuf::from("newest.mkv"),
+                modified: UNIX_EPOCH + Duration::from_secs(30),
+            },
+            RecordingCandidate {
+                path: std::path::PathBuf::from("middle.mov"),
+                modified: UNIX_EPOCH + Duration::from_secs(20),
+            },
+        ];
+
+        assert_eq!(
+            latest_recording(&candidates),
+            Some(std::path::Path::new("newest.mkv"))
+        );
+        assert_eq!(latest_recording(&[]), None);
+    }
+
+    fn write_recording(
+        path: &std::path::Path,
+        modified: std::time::SystemTime,
+    ) -> std::path::PathBuf {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"video").unwrap();
+        std::fs::File::open(path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        path.to_path_buf()
+    }
+
+    #[test]
+    fn recording_scan_filters_extensions_and_stops_at_one_level() {
+        use super::find_latest_recording_in;
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let root = std::env::temp_dir().join(format!(
+            "vidcord_recording_scan_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let base = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        write_recording(&root.join("old.mp4"), base);
+        // Newer than every video, but not a video: never a candidate.
+        write_recording(&root.join("notes.txt"), base + Duration::from_secs(400));
+        let expected = write_recording(
+            &root.join("game").join("new.mkv"),
+            base + Duration::from_secs(200),
+        );
+        // The newest file overall sits two levels down and is out of reach.
+        write_recording(
+            &root.join("game").join("deep").join("deepest.mp4"),
+            base + Duration::from_secs(300),
+        );
+
+        assert_eq!(find_latest_recording_in(&root), Some(expected));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn recording_scan_checks_named_capture_folders() {
+        use super::find_latest_recording_in;
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let root = std::env::temp_dir().join(format!(
+            "vidcord_recording_named_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let base = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        write_recording(&root.join("root.mp4"), base + Duration::from_secs(100));
+        let expected = write_recording(
+            &root.join("Captures").join("clip.mp4"),
+            base + Duration::from_secs(200),
+        );
+
+        assert_eq!(find_latest_recording_in(&root), Some(expected));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn recording_scan_returns_none_without_videos() {
+        use super::find_latest_recording_in;
+
+        let root = std::env::temp_dir().join(format!(
+            "vidcord_recording_empty_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("notes.txt"), b"text").unwrap();
+
+        assert_eq!(find_latest_recording_in(&root), None);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn stage_clipboard_video_writes_supported_bytes() {
+        use super::stage_clipboard_video_blocking;
+
+        let path = stage_clipboard_video_blocking(b"fake video".to_vec(), "MP4").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"fake video");
+        assert!(path.ends_with(".MP4"));
+        std::fs::remove_file(path).ok();
+
+        assert!(stage_clipboard_video_blocking(b"nope".to_vec(), "exe").is_err());
+        assert!(stage_clipboard_video_blocking(Vec::new(), "").is_err());
     }
 
     #[cfg(unix)]

@@ -29,7 +29,9 @@ cancelled files without rerunning completed downloads.
 The desktop app additionally supports folder imports from drag-and-drop, the
 folder picker, and file-manager context menus, plus Open With, command-line file
 arguments, second-instance forwarding, per-video batch trims, native output
-handling, and native parallel workers. Folder imports scan subfolders up to a
+handling, and native parallel workers. You can also paste a video from the
+clipboard (Ctrl+V / Cmd+V or the Paste Video button) and load the newest game
+recording from your Videos folder with the Latest Recording button. Folder imports scan subfolders up to a
 safety limit, queue supported videos, report skipped files, and warn when a
 large scan stops before it reaches every item.
 

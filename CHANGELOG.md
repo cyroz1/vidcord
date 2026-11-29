@@ -5,6 +5,14 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ## v7.9
 
+### Desktop interface
+
+- Paste a video straight from the clipboard with Ctrl+V / Cmd+V, or with the new Paste Video
+  button on the start screen. Files copied in Explorer or Finder load in place; a video copied
+  from a browser or chat app is staged automatically and loads the same way.
+- A new Latest Recording button on the start screen loads the newest game recording from your
+  Videos folder, including Game Bar Captures, GeForce Experience, Radeon ReLive, and OBS output.
+
 ### Desktop performance
 
 - Repeated timeline drags share one pending seek, including releases. The preview can seek

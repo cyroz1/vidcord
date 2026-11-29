@@ -49,6 +49,7 @@ import {
   downloadAndOpenUpdateInstaller,
   exitApp,
   expandImportPaths,
+  findLatestRecording,
   frontendReady,
   getLosslessTrimInfo,
   getOs,
@@ -60,11 +61,13 @@ import {
   probe as probeVideo,
   publishBatchStagedOutputs,
   publishStagedOutput,
+  readClipboardFilePaths,
   resolveOutputPath,
   resolveBatchOutputPaths,
   resolveStagingOutputPath,
   saveSnapshotImage,
   showFilesInFileExplorer,
+  stageClipboardVideo,
   showInFileExplorer,
   type ExpandedImportPaths,
   type ImportScanProgress,
@@ -74,6 +77,11 @@ import {
   type UpdatePackageManager,
 } from "./ipc";
 import { managedUpdateChannel, updateChannelLabel } from "./updateChannel";
+import {
+  clipboardVideoExtension,
+  firstSupportedVideoPath,
+  pickClipboardVideoFile,
+} from "./clipboardIntake";
 import {
   batchClipDuration,
   classifyBatchResult,
@@ -413,6 +421,26 @@ const FOLDER_ICON = (
       d="M3.5 6.5h6l2 2H20a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 20 18.5H4A1.5 1.5 0 0 1 2.5 17V8A1.5 1.5 0 0 1 4 6.5Z"
       stroke="currentColor"
       strokeWidth="1.6"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+const PASTE_ICON = (
+  <svg viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true">
+    <rect x="5" y="4.5" width="14" height="17" rx="2.5" stroke="currentColor" strokeWidth="1.6" />
+    <path d="M9 4.5a3 3 0 0 1 6 0" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+  </svg>
+);
+
+const RECORDING_ICON = (
+  <svg viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true">
+    <circle cx="12" cy="12" r="8.5" stroke="currentColor" strokeWidth="1.6" />
+    <path
+      d="M12 7.5V12l3 2"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
       strokeLinejoin="round"
     />
   </svg>
@@ -1876,6 +1904,70 @@ export default function App() {
     }
   }, [addToast, loadSelection]);
 
+  // Clipboard intake: native file paths win (no copy is made), then file
+  // data from the paste event or the async Clipboard API is staged to a
+  // temp file so it enters the same path-based intake as a dropped file.
+  const pasteFromClipboard = useCallback(
+    async (pastedFiles?: readonly File[]) => {
+      try {
+        const videoPath = firstSupportedVideoPath(await readClipboardFilePaths());
+        if (videoPath) {
+          await loadSelection([videoPath]);
+          return;
+        }
+      } catch {
+        // Native path access is best-effort; pasted file data may still work.
+      }
+
+      let file = pastedFiles ? pickClipboardVideoFile(pastedFiles) : null;
+      if (!file) {
+        try {
+          for (const item of await navigator.clipboard.read()) {
+            const type = item.types.find(
+              (candidate) => clipboardVideoExtension({ name: "", type: candidate }) !== null
+            );
+            if (type) {
+              file = new File([await item.getType(type)], "", { type });
+              break;
+            }
+          }
+        } catch {
+          // Clipboard reads are unavailable in some WebViews; use the toast.
+        }
+      }
+
+      const extension = file ? clipboardVideoExtension(file) : null;
+      if (!file || !extension) {
+        addToast("info", "Nothing to Paste", "No video was found on the clipboard.");
+        return;
+      }
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        await loadSelection([await stageClipboardVideo(bytes, extension)]);
+      } catch (error) {
+        addToast("error", "Could Not Paste Video", String(error));
+      }
+    },
+    [addToast, loadSelection]
+  );
+
+  const loadLatestRecording = useCallback(async () => {
+    try {
+      const path = await findLatestRecording();
+      if (path) {
+        await loadSelection([path]);
+      } else {
+        addToast(
+          "info",
+          "No Recordings Found",
+          "No game recordings were found in your Videos folder."
+        );
+      }
+    } catch (error) {
+      addToast("error", "Could Not Find Recordings", String(error));
+    }
+  }, [addToast, loadSelection]);
+
   const chooseCustomOutputDirectory = useCallback(async (): Promise<string | null> => {
     try {
       const selected = await openDialog({ directory: true, multiple: false });
@@ -2117,6 +2209,30 @@ export default function App() {
       unlisten.then((fn: () => void) => fn()).catch(() => {});
     };
   }, []);
+
+  // Ctrl+V / Cmd+V arrives as a paste event. Editable fields keep the
+  // native paste; anywhere else the paste means "load the clipboard's
+  // video", mirroring drag and drop. The event's File list is captured
+  // synchronously because clipboardData is only readable during dispatch.
+  const pasteFromClipboardRef = useRef(pasteFromClipboard);
+  useEffect(() => {
+    pasteFromClipboardRef.current = pasteFromClipboard;
+  }, [pasteFromClipboard]);
+
+  useEffect(() => {
+    if (!isTauriRuntime() || modalOpen) return;
+    const onPaste = (event: ClipboardEvent) => {
+      if (isEditableTarget(event.target)) return;
+      event.preventDefault();
+      void pasteFromClipboardRef.current(
+        event.clipboardData ? Array.from(event.clipboardData.files) : undefined
+      );
+    };
+    window.addEventListener("paste", onPaste);
+    return () => {
+      window.removeEventListener("paste", onPaste);
+    };
+  }, [modalOpen]);
 
   useEffect(() => {
     const suppressContextMenu = (event: MouseEvent) => {
@@ -4026,6 +4142,8 @@ export default function App() {
                 loadingVideo,
                 browseFile,
                 browseFolder,
+                pasteFromClipboard,
+                loadLatestRecording,
                 loadSelection,
                 isBatchMode,
                 gifMode,
@@ -4180,6 +4298,31 @@ export default function App() {
                       <span>Add Folder</span>
                     </button>
                   </div>
+
+                  {!filePath && !isBatchMode && (
+                    <div className="intake-actions">
+                      <button
+                        type="button"
+                        className="folder-import-button intake-action-button"
+                        onClick={() => void pasteFromClipboard()}
+                        aria-label="Paste a video from the clipboard"
+                        title="Paste a video from the clipboard (Ctrl+V)"
+                      >
+                        {PASTE_ICON}
+                        <span>Paste Video</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="folder-import-button intake-action-button"
+                        onClick={() => void loadLatestRecording()}
+                        aria-label="Use the latest game recording"
+                        title="Load the newest recording from your Videos folder"
+                      >
+                        {RECORDING_ICON}
+                        <span>Latest Recording</span>
+                      </button>
+                    </div>
+                  )}
 
                   <WorkflowModeSelector
                     mode={workflowMode}

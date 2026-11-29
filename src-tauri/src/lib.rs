@@ -25,9 +25,10 @@ use commands::encoders::{
 use commands::feedback::{collect_bug_report, delete_bug_report, send_bug_report};
 use commands::files::{
     copy_file_to_clipboard, copy_files_to_clipboard, discard_staged_output, expand_import_paths,
-    get_os, publish_batch_staged_outputs, publish_staged_output, resolve_batch_output_paths,
-    resolve_output_path, resolve_staging_output_path, save_snapshot_image,
-    send_system_notification, show_files_in_file_explorer, show_in_file_explorer, PendingFile,
+    find_latest_recording, get_os, publish_batch_staged_outputs, publish_staged_output,
+    read_clipboard_file_paths, resolve_batch_output_paths, resolve_output_path,
+    resolve_staging_output_path, save_snapshot_image, send_system_notification,
+    show_files_in_file_explorer, show_in_file_explorer, stage_clipboard_video, PendingFile,
 };
 use commands::updates::{
     check_for_updates, download_and_open_update_installer, sweep_stale_update_downloads,
@@ -615,6 +616,9 @@ pub fn run() {
             show_in_file_explorer,
             copy_file_to_clipboard,
             copy_files_to_clipboard,
+            read_clipboard_file_paths,
+            stage_clipboard_video,
+            find_latest_recording,
             get_vaapi_device,
             resolve_output_path,
             resolve_staging_output_path,
