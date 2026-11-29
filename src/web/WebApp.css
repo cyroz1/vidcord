@@ -3459,3 +3459,41 @@
     max-width: none;
   }
 }
+
+.web-input-compatibility,
+.web-input-warning {
+  color: var(--web-muted);
+  font-size: 12px;
+}
+
+.web-input-compatibility summary {
+  color: var(--web-text);
+  cursor: pointer;
+  padding: 8px 0;
+}
+
+.web-input-compatibility p,
+.web-input-warning p {
+  margin: 4px 0 8px;
+}
+
+.web-input-compatibility dl {
+  margin: 0;
+}
+
+.web-input-compatibility dl div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.web-input-compatibility dd {
+  margin: 0;
+  text-align: end;
+}
+
+.web-input-warning {
+  border-inline-start: 2px solid currentColor;
+  padding-inline-start: 10px;
+}

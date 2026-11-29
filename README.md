@@ -344,7 +344,9 @@ locally discovered keyframes and can omit audio streams with `-an`. Keyframe
 discovery is limited to 60 seconds and 100,000 keyframes; if it exceeds either
 limit, use Compress or the desktop app for that file. Its trim panel supports
 snap intervals, zoom, and pan. Browser input support and performance depend on
-the browser, device, available memory, and source format.
+the browser, device, available memory, and source format. Open **Input codec
+compatibility on this device** above Export to see what your browser reports
+for common codec and container combinations.
 
 The browser edition does not provide the desktop app's system FFmpeg, GPU
 encoder discovery, native output folders, Open With routing, saved settings

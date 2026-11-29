@@ -37,6 +37,7 @@ import {
   type ExportPlan,
 } from "./exportPlan";
 import type { BrowserEncoderLoadProgress, BrowserFfmpegEngine } from "./ffmpegEngine";
+import { describeInputPlaybackError, getInputCompatibility } from "./inputCompatibility";
 import { buildKeyframeProbeArgs, parseKeyframeTimes } from "./keyframes";
 import { formatDownloadEta, formatPassEta, progressInSegment } from "./browserProgress";
 import { effectiveBrowserExportMode, shouldCopyBrowserExport } from "./webExportState";
@@ -306,6 +307,10 @@ export default function WebEditor({
   const [activeFileIndex, setActiveFileIndex] = useState(0);
   const [queueStatuses, setQueueStatuses] = useState<Record<number, BrowserBatchItemStatus>>({});
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [inputCompatibility] = useState(() => {
+    const media = document.createElement("video");
+    return getInputCompatibility((type) => media.canPlayType(type));
+  });
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewFrameReady, setPreviewFrameReady] = useState(false);
   const [metadata, setMetadata] = useState<BrowserVideoMetadata | null>(null);
@@ -565,9 +570,8 @@ export default function WebEditor({
       })
       .catch((error: unknown) => {
         if (generation === loadGenerationRef.current) {
-          const message = String(error);
+          const message = error instanceof Error ? error.message : String(error);
           setPreviewError(message);
-          showNotice("error", message);
           setEndTime(0);
         }
       })
@@ -580,7 +584,7 @@ export default function WebEditor({
       controller.abort();
       URL.revokeObjectURL(url);
     };
-  }, [activeFile, readCachedMetadata, showNotice]);
+  }, [activeFile, readCachedMetadata]);
 
   useEffect(() => {
     if (
@@ -2054,9 +2058,13 @@ export default function WebEditor({
                               setPreviewPlaying(false);
                             }}
                             onEnded={handleVideoEnded}
-                            onError={() => {
+                            onError={(event) => {
+                              const message = describeInputPlaybackError(
+                                activeFile ?? { type: "" },
+                                event.currentTarget.error?.code
+                              );
                               setPreviewFrameReady(false);
-                              setPreviewError("The browser could not play this video.");
+                              setPreviewError((previous) => previous ?? message);
                             }}
                             onLoadedMetadata={(event) => {
                               applyPendingPreviewSeek(event.currentTarget);
@@ -2182,6 +2190,34 @@ export default function WebEditor({
               <div className="web-export-summary" aria-live="polite">
                 {outputSummary}
               </div>
+              {previewError && !metadataLoading && (
+                <div className="web-input-warning" role="status">
+                  <strong>
+                    {metadata ? "Preview unavailable" : "Video unavailable for browser export"}
+                  </strong>
+                  <p>{previewError}</p>
+                  {metadata ? (
+                    <p>The local encoder can still try exporting this file.</p>
+                  ) : (
+                    <p>Try a format supported on this device or use the desktop app.</p>
+                  )}
+                </div>
+              )}
+              <details className="web-input-compatibility">
+                <summary>Input codec compatibility on this device</summary>
+                <p>
+                  These are playback checks for common codec profiles. Exact support depends on the
+                  file’s profile, container, and audio tracks.
+                </p>
+                <dl>
+                  {inputCompatibility.map(({ label, reportedSupported }) => (
+                    <div key={label}>
+                      <dt>{label}</dt>
+                      <dd>{reportedSupported ? "Support reported" : "Support not reported"}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
               {showBrowserMemoryWarning && (
                 <div className="web-memory-warning" aria-live="polite">
                   <p role="note">

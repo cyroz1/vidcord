@@ -1,3 +1,4 @@
+import { describeInputPlaybackError } from "./inputCompatibility";
 import { getCenteredCropRect } from "../videoMetadata";
 
 export type BrowserVideoMetadata = {
@@ -269,8 +270,9 @@ export async function readVideoMetadata(
         resolve({ duration, width, height, frameRate, hasAudio, audioTrackCount, audioTracks });
       };
       const onError = () => {
+        const message = describeInputPlaybackError(file, video.error?.code);
         cleanup();
-        reject(new Error("This browser cannot preview the selected video format."));
+        reject(new Error(message));
       };
       const onAbort = () => {
         cleanup();

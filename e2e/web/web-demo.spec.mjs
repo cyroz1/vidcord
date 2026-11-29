@@ -362,3 +362,43 @@ test("mobile deep trim shows measured encoding progress before download", async 
     await context.close();
   }
 });
+
+test("reports device codec compatibility and blocks unreadable input before export", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const canPlayType = HTMLMediaElement.prototype.canPlayType;
+    HTMLMediaElement.prototype.canPlayType = function (type) {
+      if (/hvc1|hev1/.test(type)) return "";
+      if (type.includes("avc1")) return "probably";
+      return canPlayType.call(this, type);
+    };
+  });
+  await page.route(/https:\/\/(api\.github\.com|img\.shields\.io)\/.*/, (route) => route.abort());
+  await page.goto("/#web-editor");
+  await page.getByText("Input codec compatibility on this device", { exact: true }).click();
+  const compatibility = page.locator(".web-input-compatibility");
+  await expect(
+    compatibility.locator("dl div").filter({ hasText: "HEVC (H.265) in MP4" })
+  ).toContainText("Support not reported");
+  await expect(compatibility.locator("dl div").filter({ hasText: "H.264 in MP4" })).toContainText(
+    "Support reported"
+  );
+
+  const input = page.locator('input[type="file"]');
+  await input.setInputFiles({
+    name: "unreadable.mp4",
+    mimeType: "video/mp4",
+    buffer: Buffer.from("This file does not contain media."),
+  });
+  const warning = page.locator(".web-input-warning");
+  await expect(warning).toContainText("Video unavailable for browser export");
+  await expect(warning).toContainText("Its codec or container may be unsupported");
+  await expect(page.locator(".web-export-button")).toBeDisabled();
+  await page.locator(".web-export-button").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(artifactsDirectory, "input-compatibility.png") });
+
+  await input.setInputFiles(sampleA);
+  await expect(warning).toBeHidden();
+  await expect(page.locator(".web-export-button")).toBeEnabled();
+});
