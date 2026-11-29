@@ -638,7 +638,7 @@ export default function App() {
   const { encoders, encoderIdx, setEncoderIdx, ffmpegMissing, refreshEncoders, markFfmpegMissing } =
     useEncoders({
       settingsLoaded,
-      startupBusy: loadingVideo,
+      startupBusy: loadingVideo || selectionScanning,
       savedEncoderLabel,
       savedEncoderIndex,
       cachedEncoders,
@@ -708,7 +708,7 @@ export default function App() {
   const probeDataRef = useRef<ProbeData | null>(null);
   const losslessInfoRef = useRef<LosslessTrimInfo | null>(null);
   const losslessInfoRequestRef = useRef(0);
-  const losslessInfoCacheRef = useRef<Map<string, LosslessTrimInfo>>(new Map());
+  const losslessInfoCacheRef = useRef<{ key: string; info: LosslessTrimInfo } | null>(null);
   const snapshotInFlightRef = useRef(false);
   const appRef = useRef<HTMLDivElement>(null);
   const appContentRef = useRef<HTMLDivElement>(null);
@@ -724,8 +724,6 @@ export default function App() {
   const undoStackRef = useRef<Array<{ start: number; end: number }>>([]);
   const redoStackRef = useRef<Array<{ start: number; end: number }>>([]);
   const [trimHistorySize, setTrimHistorySize] = useState({ undo: 0, redo: 0 });
-  const [previewFocusTime, setPreviewFocusTime] = useState<number | null>(null);
-  const [previewScrubbing, setPreviewScrubbing] = useState(false);
   const [canSetInPoint, setCanSetInPoint] = useState(false);
   const [canSetOutPoint, setCanSetOutPoint] = useState(false);
   const [loopPlayback, setLoopPlayback] = useState(false);
@@ -969,10 +967,8 @@ export default function App() {
     if (!pending) return;
     previewFocusTimeRef.current = pending.time;
     if (pending.time !== null) {
-      previewRef.current?.seekTo(pending.time);
+      previewRef.current?.seekTo(pending.time, pending.active);
     }
-    setPreviewFocusTime(pending.time);
-    setPreviewScrubbing(pending.active);
   }, []);
 
   const schedulePreviewFocus = useCallback(
@@ -997,10 +993,8 @@ export default function App() {
       const nextTime = clampPreviewFocusTime(time);
       previewFocusTimeRef.current = nextTime;
       if (nextTime !== null) {
-        previewRef.current?.seekTo(nextTime);
+        previewRef.current?.seekTo(nextTime, active);
       }
-      setPreviewFocusTime(nextTime);
-      setPreviewScrubbing(active);
     },
     [clampPreviewFocusTime]
   );
@@ -1307,11 +1301,9 @@ export default function App() {
     setLosslessInfoError(null);
     const cacheKey = `${fileLoadGeneration}\0${filePath}`;
     const applyInfo = (info: LosslessTrimInfo) => {
-      const keyframeTimes = normalizeLosslessKeyframes(info.keyframe_times, duration);
-      if (keyframeTimes.length === 0) throw new Error("No usable keyframes were found.");
-      const nextInfo = { ...info, keyframe_times: keyframeTimes };
-      losslessInfoRef.current = nextInfo;
-      setLosslessInfo(nextInfo);
+      const keyframeTimes = info.keyframe_times;
+      losslessInfoRef.current = info;
+      setLosslessInfo(info);
       setLosslessInfoLoading(false);
 
       const snapped = snapLosslessTrimRange(
@@ -1329,15 +1321,10 @@ export default function App() {
         if (next) setPreviewFocusNow(sliderValueToTime(next.start), false);
       }
     };
-    const cached = losslessInfoCacheRef.current.get(cacheKey);
-    if (cached) {
-      applyInfo(cached);
-      return () => {
-        if (losslessInfoRequestRef.current === requestId) {
-          losslessInfoRequestRef.current += 1;
-          void cancelLosslessTrimProbe(requestId).catch(() => {});
-        }
-      };
+    const cached = losslessInfoCacheRef.current;
+    if (cached?.key === cacheKey) {
+      applyInfo(cached.info);
+      return;
     }
 
     getLosslessTrimInfo(filePath, requestId)
@@ -1351,11 +1338,7 @@ export default function App() {
         const keyframeTimes = normalizeLosslessKeyframes(info.keyframe_times, duration);
         if (keyframeTimes.length === 0) throw new Error("No usable keyframes were found.");
         const nextInfo = { ...info, keyframe_times: keyframeTimes };
-        if (losslessInfoCacheRef.current.size >= 8 && !losslessInfoCacheRef.current.has(cacheKey)) {
-          const oldest = losslessInfoCacheRef.current.keys().next().value;
-          if (oldest) losslessInfoCacheRef.current.delete(oldest);
-        }
-        losslessInfoCacheRef.current.set(cacheKey, nextInfo);
+        losslessInfoCacheRef.current = { key: cacheKey, info: nextInfo };
         applyInfo(nextInfo);
       })
       .catch((error: unknown) => {
@@ -1383,7 +1366,6 @@ export default function App() {
     duration,
     filePath,
     fileLoadGeneration,
-    losslessInfoCacheRef,
     losslessTrim,
     markFfmpegMissing,
     probeData,
@@ -1415,6 +1397,7 @@ export default function App() {
       const loadGeneration = loadGenerationRef.current + 1;
       loadGenerationRef.current = loadGeneration;
       selectedFilePathRef.current = path;
+      losslessInfoCacheRef.current = null;
       setFileLoadGeneration(loadGeneration);
       setFilePath(path);
       setFileName(path.split(/[\\/]/).pop() ?? path);
@@ -1452,8 +1435,6 @@ export default function App() {
       setCanSetOutPoint(false);
       setStartVal(0);
       setEndVal(SLIDER_MAX);
-      setPreviewFocusTime(null);
-      setPreviewScrubbing(false);
       setTimelineCenterVal(SLIDER_MAX / 2);
       setTimelineZoom(1);
       undoStackRef.current = [];
@@ -1532,6 +1513,7 @@ export default function App() {
       setAudioTrackSelection(null);
       const loadGeneration = loadGenerationRef.current + 1;
       loadGenerationRef.current = loadGeneration;
+      losslessInfoCacheRef.current = null;
       setFileLoadGeneration(loadGeneration);
       setLoadingVideo(true);
       setLosslessInfo(null);
@@ -1774,6 +1756,7 @@ export default function App() {
     selectedFilePathRef.current = null;
     probeDataRef.current = null;
     losslessInfoRef.current = null;
+    losslessInfoCacheRef.current = null;
     setFilePath(null);
     setFileName("Drop videos or a folder, or click Browse");
     setProbeData(null);
@@ -2188,7 +2171,6 @@ export default function App() {
           (previewRef.current?.getCurrentTime() ?? playheadTimeRef.current ?? 0) -
             FRAME_STEP_SECONDS
         );
-        previewRef.current?.stepBy(-FRAME_STEP_SECONDS);
         setPreviewFocusNow(nextTime, false);
       } else if (e.key === ".") {
         e.preventDefault();
@@ -2197,17 +2179,14 @@ export default function App() {
           (previewRef.current?.getCurrentTime() ?? playheadTimeRef.current ?? 0) +
             FRAME_STEP_SECONDS
         );
-        previewRef.current?.stepBy(FRAME_STEP_SECONDS);
         setPreviewFocusNow(nextTime, false);
       } else if (e.key === "j" || e.key === "J") {
         e.preventDefault();
         const nextTime = (startValRef.current / SLIDER_MAX) * duration;
-        previewRef.current?.seekTo(nextTime);
         setPreviewFocusNow(nextTime, false);
       } else if (e.key === "k" || e.key === "K") {
         e.preventDefault();
         const nextTime = (endValRef.current / SLIDER_MAX) * duration;
-        previewRef.current?.seekTo(nextTime);
         setPreviewFocusNow(nextTime, false);
       } else if (e.key === "[") {
         e.preventDefault();
@@ -2573,6 +2552,7 @@ export default function App() {
             audio_normalize: audioNormalize,
             crop_aspect_ratio: cropAspectRatio,
             output_fps: item.outputFps,
+            source_fps: item.probe.frame_rate,
             scale_filter: item.scaleFilter,
             source_width: item.probe.width,
             source_height: item.probe.height,
@@ -3115,6 +3095,7 @@ export default function App() {
       audio_normalize: losslessTrim ? false : audioNormalize,
       crop_aspect_ratio: losslessTrim ? "off" : cropAspectRatio,
       output_fps: losslessTrim ? null : outputFps,
+      source_fps: probeData.frame_rate,
       scale_filter: losslessTrim
         ? null
         : buildScaleFilter(cw, ch, targetH, targetShort, encoderName),
@@ -3788,7 +3769,6 @@ export default function App() {
       const fraction = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
       const viewVal = viewStartVal + fraction * (viewEndVal - viewStartVal);
       const time = Math.max(0, Math.min((viewVal / SLIDER_MAX) * duration, duration));
-      previewRef.current?.seekTo(time);
       setPreviewFocusNow(time, activePreview);
     },
     [probeData, duration, setPreviewFocusNow, viewStartVal, viewEndVal]
@@ -3810,20 +3790,17 @@ export default function App() {
     [seekToTimelinePosition]
   );
 
-  const flushPendingTimelineSeek = useCallback(
-    (activePreview = false) => {
-      if (playheadSeekRafRef.current !== null) {
-        window.cancelAnimationFrame(playheadSeekRafRef.current);
-        playheadSeekRafRef.current = null;
-      }
-      const pending = pendingPlayheadClientXRef.current;
-      pendingPlayheadClientXRef.current = null;
-      if (pending !== null) {
-        seekToTimelinePosition(pending, activePreview);
-      }
-    },
-    [seekToTimelinePosition]
-  );
+  const flushPendingTimelineSeek = useCallback(() => {
+    if (playheadSeekRafRef.current !== null) {
+      window.cancelAnimationFrame(playheadSeekRafRef.current);
+      playheadSeekRafRef.current = null;
+    }
+    const pending = pendingPlayheadClientXRef.current;
+    pendingPlayheadClientXRef.current = null;
+    if (pending === null) return false;
+    seekToTimelinePosition(pending);
+    return true;
+  }, [seekToTimelinePosition]);
 
   const handleTimelineClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
@@ -3847,8 +3824,7 @@ export default function App() {
       const onUp = () => {
         dragListenersCleanupRef.current?.();
         dragListenersCleanupRef.current = null;
-        flushPendingTimelineSeek(true);
-        finishPreviewScrub(playheadTimeRef.current);
+        if (!flushPendingTimelineSeek()) finishPreviewScrub(playheadTimeRef.current);
       };
       dragListenersCleanupRef.current?.();
       dragListenersCleanupRef.current = () => {
@@ -4872,8 +4848,6 @@ export default function App() {
                   loadingVideo={loadingVideo}
                   startTime={startTime}
                   endTime={endTime}
-                  previewTime={previewFocusTime}
-                  isScrubbing={previewScrubbing}
                   loopPlayback={loopPlayback}
                   probeData={probeData}
                   removeAudio={gifMode || removeAudio || previewAudioTrackIndices.length === 0}

@@ -2993,7 +2993,6 @@ button.gh-link {
 .preview-controls .preview-control-button {
   opacity: 0;
   pointer-events: none;
-  will-change: opacity;
   transition: opacity 150ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
@@ -3018,7 +3017,7 @@ button.gh-link {
 }
 
 .preview-pane:hover .preview-controls .preview-control-button,
-.preview-pane:focus-within .preview-controls:not(.is-playing) .preview-control-button,
+.preview-pane:focus-within .preview-controls .preview-control-button,
 .preview-pane:hover .snapshot-button,
 .preview-pane:focus-within .snapshot-button {
   opacity: 1;

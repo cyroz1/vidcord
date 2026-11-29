@@ -175,6 +175,16 @@ impl Server {
                         .spawn(move || {
                             let _request_guard = request_guard;
                             if let Err(error) = serve(stream, &host, &sources) {
+                                // The media player abandons obsolete range
+                                // requests when scrubbing to a new position.
+                                if matches!(
+                                    error.kind(),
+                                    std::io::ErrorKind::BrokenPipe
+                                        | std::io::ErrorKind::ConnectionReset
+                                        | std::io::ErrorKind::ConnectionAborted
+                                ) {
+                                    return;
+                                }
                                 crate::log::vidcord_log(&format!(
                                     "Preview server: request failed: {error}"
                                 ));

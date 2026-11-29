@@ -399,6 +399,39 @@ describe("vidcord desktop end-to-end workflow", function () {
       "cover",
       "The desktop preview preserves the selected square crop"
     );
+    const expectedSeek = await browser.execute(() => {
+      const timeline = document.querySelector(".trim-dual-wrap");
+      const { left, width } = timeline.getBoundingClientRect();
+      const playhead = timeline.querySelector(".trim-playhead");
+      const mouse = (type, fraction) =>
+        new MouseEvent(type, { bubbles: true, clientX: left + width * fraction });
+      let repeatedDrags = 0;
+      const drag = () => {
+        const end = repeatedDrags % 2 === 0 ? 0.28 : 0.72;
+        playhead.dispatchEvent(mouse("mousedown", 0.33));
+        window.dispatchEvent(mouse("mousemove", 0.24));
+        window.dispatchEvent(mouse("mousemove", end));
+        window.dispatchEvent(mouse("mouseup", end));
+        repeatedDrags++;
+        if (repeatedDrags < 12) window.requestAnimationFrame(drag);
+        else timeline.dataset.scrubTestFinished = "true";
+      };
+      window.requestAnimationFrame(drag);
+      return document.querySelector(".preview-pane video").duration * 0.72;
+    });
+    await browser.waitUntil(
+      () =>
+        browser.execute((expected) => {
+          const video = document.querySelector(".preview-pane video");
+          const finished = document.querySelector(".trim-dual-wrap").dataset.scrubTestFinished;
+          return (
+            finished === "true" && !video.seeking && Math.abs(video.currentTime - expected) < 0.15
+          );
+        }, expectedSeek),
+      { timeout: 10_000, timeoutMsg: "The preview did not settle at the final drag position" }
+    );
+    console.log("Desktop E2E: repeated scrubs settled at the final drag position");
+
     const pngCountBefore = fileSet(outputDirectory, ".png");
     await browser.execute(() => document.querySelector(".snapshot-button").focus());
     await browser.$('button[aria-label="Save preview frame snapshot"]').click();

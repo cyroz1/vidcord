@@ -103,6 +103,7 @@ export type CompressOptions = {
   audio_normalize?: boolean;
   crop_aspect_ratio?: string;
   output_fps: number | null;
+  source_fps?: number;
   scale_filter: string | null;
   source_width?: number | null;
   source_height?: number | null;

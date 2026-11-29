@@ -43,8 +43,6 @@ it("releases stale preparation results without replacing the newly selected prev
         loadingVideo={false}
         startTime={0}
         endTime={6}
-        previewTime={null}
-        isScrubbing={false}
         removeAudio={true}
         loopPlayback={false}
       />
@@ -88,8 +86,6 @@ it("keeps the paused HTML player on its current frame when playback stops", asyn
           loadingVideo={false}
           startTime={0}
           endTime={6}
-          previewTime={null}
-          isScrubbing={false}
           removeAudio={true}
           loopPlayback={false}
         />
@@ -139,8 +135,6 @@ it("shows the failure state when the current preview candidate errors", async ()
           loadingVideo={false}
           startTime={0}
           endTime={6}
-          previewTime={null}
-          isScrubbing={false}
           removeAudio={true}
           loopPlayback={false}
         />
@@ -187,8 +181,6 @@ it("does not wedge when the first playback candidate fails and the fallback succ
           loadingVideo={false}
           startTime={0}
           endTime={6}
-          previewTime={null}
-          isScrubbing={false}
           removeAudio={true}
           loopPlayback={false}
         />
@@ -245,8 +237,6 @@ it("keeps the playback-time overlay in sync through the isolated readout", async
           loadingVideo={false}
           startTime={0}
           endTime={6}
-          previewTime={null}
-          isScrubbing={false}
           removeAudio={true}
           loopPlayback={false}
         />
@@ -290,8 +280,6 @@ it("does not seek back to the scrub point when playback stops mid-clip", async (
           loadingVideo={false}
           startTime={0}
           endTime={6}
-          previewTime={2}
-          isScrubbing={false}
           removeAudio={true}
           loopPlayback={false}
         />
@@ -302,9 +290,11 @@ it("does not seek back to the scrub point when playback stops mid-clip", async (
     // happy-dom does not decode media; drive the element's clock directly so
     // seeks and playback positions behave deterministically.
     let mediaTime = 0;
+    const exactSeeks: number[] = [];
     Object.defineProperty(video, "currentTime", {
       get: () => mediaTime,
       set: (value: number) => {
+        exactSeeks.push(value);
         mediaTime = value;
       },
       configurable: true,
@@ -313,12 +303,55 @@ it("does not seek back to the scrub point when playback stops mid-clip", async (
     await act(async () => {
       video.dispatchEvent(new Event("loadedmetadata"));
     });
-    // App seeks scrub focus through the handle as well as the prop; that
-    // direct seek is what lands the element at 2s.
+    // App sends scrub focus through the imperative handle.
     await act(async () => {
       handle.current?.seekTo(2);
     });
     expect(mediaTime).toBe(2);
+    let seeking = true;
+    const fastSeek = vi.fn((value: number) => {
+      mediaTime = Math.floor(value);
+      seeking = true;
+    });
+    Object.defineProperty(video, "seeking", { get: () => seeking, configurable: true });
+    Object.defineProperty(video, "fastSeek", { value: fastSeek, configurable: true });
+
+    // Drag moves and releases share one slot even across several gestures.
+    await act(async () => {
+      handle.current?.seekTo(3.5, true);
+      handle.current?.seekTo(4.5, true);
+    });
+    expect(mediaTime).toBe(2);
+    expect(fastSeek).not.toHaveBeenCalled();
+    seeking = false;
+    await act(async () => video.dispatchEvent(new Event("seeked")));
+    expect(fastSeek).toHaveBeenCalledExactlyOnceWith(4.5);
+    expect(mediaTime).toBe(4);
+
+    await act(async () => {
+      handle.current?.seekTo(4.5);
+      handle.current?.seekTo(5, true);
+      handle.current?.seekTo(5.5);
+      handle.current?.seekTo(2.25, true);
+      handle.current?.seekTo(2.25);
+    });
+    expect(mediaTime).toBe(4);
+    seeking = false;
+    await act(async () => video.dispatchEvent(new Event("seeked")));
+    expect(mediaTime).toBe(2.25);
+    expect(fastSeek).toHaveBeenCalledTimes(1);
+    fastSeek.mockImplementationOnce((value) => {
+      mediaTime = value;
+      seeking = true;
+    });
+    await act(async () => {
+      handle.current?.seekTo(3.75, true);
+      handle.current?.seekTo(3.75);
+    });
+    expect(exactSeeks).toEqual([2, 2.25]);
+    seeking = false;
+    await act(async () => video.dispatchEvent(new Event("seeked")));
+    expect(exactSeeks).toEqual([2, 2.25, 3.75]);
     await act(async () => {
       handle.current?.startPlayback();
     });

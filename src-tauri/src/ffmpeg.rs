@@ -39,14 +39,14 @@ const MAX_CACHED_LOSSLESS_KEYFRAMES: usize = MAX_LOSSLESS_KEYFRAMES;
 /// the canonical path, length, and modification time all still match, so a
 /// replaced file is always re-probed.
 #[derive(Clone, PartialEq, Eq, Hash)]
-struct ProbeCacheKey {
+pub(crate) struct ProbeCacheKey {
     path: std::path::PathBuf,
     len: u64,
     modified_secs: u64,
     modified_nanos: u32,
 }
 
-fn probe_cache_key(path: &str) -> Option<ProbeCacheKey> {
+pub(crate) fn probe_cache_key(path: &str) -> Option<ProbeCacheKey> {
     let metadata = std::fs::metadata(path).ok()?;
     let modified = metadata
         .modified()

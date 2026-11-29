@@ -27,7 +27,8 @@ const encoderAsset = /^(?:ffmpeg-core-.+|worker-.+)\.js$/;
 const browserChunk = /^(?:WebApp|WebEditor|browserExport|browserProgress)-.+\.(?:js|css)$/;
 let removedBytes = 0;
 let removedCount = 0;
-for (const name of fs.readdirSync(assetDir)) {
+const assetNames = fs.readdirSync(assetDir);
+for (const name of assetNames) {
   if (
     name.endsWith(".wasm") ||
     name.endsWith(".wasm.gz") ||
@@ -54,6 +55,20 @@ html = html
     /<meta[^>]+(?:name="(?:robots|googlebot|description|application-name|apple-mobile-web-app-title)"|property="og:[^"]+"|name="twitter:[^"]+")[^>]*>\s*/g,
     ""
   );
+const removedMarkupBytes = beforeBytes - Buffer.byteLength(html);
+const appModule = assetNames.find((name) => /^App-[\w-]+\.js$/.test(name));
+const appStyles = assetNames.find((name) => /^App-[\w-]+\.css$/.test(name));
+if (!appModule || !appStyles) {
+  throw new Error("The desktop app module or stylesheet was missing from the Vite output");
+}
+// Start fetching the desktop route while the webview parses HTML, before
+// the entry module executes and React first renders the lazy route.
+html = html.replace(
+  "</head>",
+  `  <link rel="modulepreload" crossorigin href="/assets/${appModule}">
+    <link rel="stylesheet" crossorigin href="/assets/${appStyles}">
+  </head>`
+);
 fs.writeFileSync(indexPath, html);
 
 console.log(
@@ -61,7 +76,7 @@ console.log(
     removedBytes /
     1024 /
     1024
-  ).toFixed(1)} MiB) and ${((beforeBytes - Buffer.byteLength(html)) / 1024).toFixed(
+  ).toFixed(1)} MiB) and ${(removedMarkupBytes / 1024).toFixed(
     1
   )} KiB of SEO markup from dist/index.html`
 );

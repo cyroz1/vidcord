@@ -161,8 +161,6 @@ type Props = {
   loadingVideo: boolean;
   startTime: number;
   endTime: number;
-  previewTime: number | null;
-  isScrubbing: boolean;
   removeAudio: boolean;
   previewAudioTrackIndices?: readonly number[];
   loopPlayback: boolean;
@@ -183,8 +181,7 @@ export type PreviewHandle = {
   stopPlayback: () => void;
   isPlaying: () => boolean;
   getCurrentTime: () => number;
-  seekTo: (timeSec: number) => void;
-  stepBy: (deltaSec: number) => void;
+  seekTo: (timeSec: number, dragging?: boolean) => void;
   captureCurrentFrame: () => Promise<Uint8Array>;
 };
 
@@ -195,8 +192,6 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
     loadingVideo,
     startTime,
     endTime,
-    previewTime,
-    isScrubbing,
     removeAudio,
     previewAudioTrackIndices = [],
     loopPlayback,
@@ -222,18 +217,8 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
   }, [onPlaybackError]);
   const previewAudioTrackIndicesRef = useRef<readonly number[]>(previewAudioTrackIndices);
   previewAudioTrackIndicesRef.current = previewAudioTrackIndices;
-  // Latest previewTime prop, mirrored so stopPlayback can mark the current
-  // focus value as consumed without depending on the prop in its dep array.
-  const previewTimeRef = useRef(previewTime);
-  useEffect(() => {
-    previewTimeRef.current = previewTime;
-  }, [previewTime]);
-  // The previewTime value the prop effect below has already seeked to. A
-  // focus value is a one-shot seek request, not a position the paused
-  // preview must return to: once applied it stays consumed, so effects that
-  // re-fire for other reasons (playback toggling, scrub state settling)
-  // cannot drag the element back to a stale scrub point after a stop.
-  const appliedPreviewTimeRef = useRef<number | null>(null);
+  const pendingScrubVideoSeekRef = useRef<{ time: number; dragging: boolean } | null>(null);
+  const approximateSeekRef = useRef(false);
   const [videoLoadFailed, setVideoLoadFailed] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
   const currentPlaybackTimeRef = useRef(0);
@@ -255,7 +240,8 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
   useEffect(() => {
     setVideoLoadFailed(false);
     setVideoReady(false);
-    appliedPreviewTimeRef.current = null;
+    pendingScrubVideoSeekRef.current = null;
+    approximateSeekRef.current = false;
     assignedCandidateRef.current = null;
     consumedErrorEventsRef.current = 0;
     syncPlaybackTime(0);
@@ -288,7 +274,6 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
   // error for that candidate); the fallback bumps this count when it
   // advances and the React handler ignores exactly that many deliveries.
   const consumedErrorEventsRef = useRef(0);
-  const pendingScrubVideoSeekRef = useRef<number | null>(null);
   const sourceIndexRef = useRef(0);
   // Listener reference so we can unbind on stop. Replaces the previous 100 ms
   // setInterval polling of `currentTime`, which kept the main thread warm
@@ -339,53 +324,65 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
     return Number.isFinite(raw) ? raw : currentPlaybackTimeRef.current;
   }, []);
 
-  const seekVideoElement = useCallback((mediaTime: number) => {
-    if (!Number.isFinite(mediaTime)) return;
-    const vid = videoRef.current;
-    if (!vid) return;
-    const targetTime = Math.max(0, mediaTime);
+  const seekVideoElement = useCallback(
+    (mediaTime: number, dragging = false, forPlayback = false) => {
+      if (!Number.isFinite(mediaTime)) return;
+      const vid = videoRef.current;
+      if (!vid) return;
+      const targetTime = Math.max(0, mediaTime);
 
-    const applySeek = () => {
-      if (Math.abs(vid.currentTime - targetTime) < MEDIA_SEEK_EPSILON_SECONDS) return;
+      // Release and the next gesture use the same backpressure as drag
+      // updates, so repeated drags cannot restart a busy decoder each time.
+      if (!assignedCandidateRef.current || vid.readyState < 1 || (!forPlayback && vid.seeking)) {
+        pendingScrubVideoSeekRef.current = { time: targetTime, dragging };
+        return;
+      }
+      pendingScrubVideoSeekRef.current = null;
+      if (
+        Math.abs(vid.currentTime - targetTime) < MEDIA_SEEK_EPSILON_SECONDS &&
+        (dragging || !approximateSeekRef.current)
+      ) {
+        return;
+      }
+
+      if (dragging && typeof vid.fastSeek === "function") {
+        try {
+          vid.fastSeek(targetTime);
+          approximateSeekRef.current = true;
+          return;
+        } catch {
+          // A WebView can expose fastSeek but reject it for this source.
+        }
+      }
+
       try {
         vid.currentTime = targetTime;
+        approximateSeekRef.current = false;
       } catch {
-        // Some WebViews reject currentTime before metadata is ready. Keep the
-        // newest target and replay it from loadedmetadata/canplay.
-        pendingScrubVideoSeekRef.current = targetTime;
+        // Replay the latest target if the WebView is still opening the source.
+        pendingScrubVideoSeekRef.current = { time: targetTime, dragging };
       }
-    };
+    },
+    []
+  );
 
-    if (vid.readyState >= 1) {
-      applySeek();
-      return;
-    }
-
-    pendingScrubVideoSeekRef.current = targetTime;
-  }, []);
+  const flushPendingSeek = useCallback(() => {
+    const pending = pendingScrubVideoSeekRef.current;
+    if (pending) seekVideoElement(pending.time, pending.dragging);
+  }, [seekVideoElement]);
 
   const seekTo = useCallback(
-    (timeSec: number) => {
+    (timeSec: number, dragging = false, forPlayback = false) => {
       const dur = probeData?.duration ?? 0;
       // Clamp to the full clip, not the trim range — the trim handles define the
       // export region only. Scrubbing outside the trim region is intentional
       // (Premiere Pro model): the playhead roams freely; playback enforces bounds.
       const clamped = dur > 0 ? Math.max(0, Math.min(timeSec, dur)) : Math.max(0, timeSec);
-      const vid = videoRef.current;
-
       syncPlaybackTime(clamped);
       onTimeUpdateRef.current?.(clamped);
-      if (!vid) return;
-      seekVideoElement(clamped);
+      seekVideoElement(clamped, dragging, forPlayback);
     },
     [probeData, seekVideoElement, syncPlaybackTime]
-  );
-
-  const stepBy = useCallback(
-    (deltaSec: number) => {
-      seekTo(getPlaybackTime() + deltaSec);
-    },
-    [seekTo, getPlaybackTime]
   );
 
   const buildPlaybackUrls = useCallback((path: string): string[] => {
@@ -453,7 +450,6 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
 
     sourceIndexRef.current = 0;
     scrubVideoSrcRef.current = src;
-    pendingScrubVideoSeekRef.current = null;
     setVideoReady(false);
     setVideoLoadFailed(false);
     vid.preload = "auto";
@@ -478,12 +474,9 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
       setVideoReady(true);
       setVideoLoadFailed(false);
       applyPreviewAudioTrackSelection(event.currentTarget, previewAudioTrackIndices);
-      const pending = pendingScrubVideoSeekRef.current;
-      if (pending === null) return;
-      pendingScrubVideoSeekRef.current = null;
-      seekVideoElement(pending);
+      flushPendingSeek();
     },
-    [previewAudioTrackIndices, seekVideoElement]
+    [flushPendingSeek, previewAudioTrackIndices]
   );
 
   const handleVideoError = useCallback((event: React.SyntheticEvent<HTMLVideoElement>) => {
@@ -516,15 +509,6 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
     setVideoLoadFailed(true);
   }, []);
 
-  useEffect(() => {
-    if (previewTime === null || playing) return;
-    if (appliedPreviewTimeRef.current === previewTime) return;
-    appliedPreviewTimeRef.current = previewTime;
-    const dur = probeData?.duration ?? 0;
-    const clamped = dur > 0 ? Math.max(0, Math.min(previewTime, dur)) : Math.max(0, previewTime);
-    seekVideoElement(clamped);
-  }, [isScrubbing, playing, previewTime, probeData, seekVideoElement]);
-
   // ---------------------------------------------------------------------------
   // Video playback
   // ---------------------------------------------------------------------------
@@ -540,6 +524,7 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
     // Always invalidate the session. A play() request can still be pending
     // before playingRef/handlers are populated.
     playbackSessionRef.current += 1;
+    pendingScrubVideoSeekRef.current = null;
     clearEndBoundaryTimer();
     schedulePlaybackBoundaryRef.current = null;
     if (vid && timeUpdateHandlerRef.current) {
@@ -569,10 +554,6 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
       vid && vid.readyState >= 1 ? getPlaybackTime() : currentPlaybackTimeRef.current;
     const { startTime, endTime } = playbackConfigRef.current;
     const preservedTime = getStoppedPlaybackTime(stoppedTime, startTime, endTime);
-    // The stopped position is now the preview's position. Consume the
-    // current focus value so the previewTime effect cannot re-seek the
-    // paused element back to the point playback started from.
-    appliedPreviewTimeRef.current = previewTimeRef.current;
     syncPlaybackTime(preservedTime);
     playingRef.current = false;
     setPlaying(false);
@@ -583,7 +564,7 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
     if (!playingRef.current) return;
     const { startTime, endTime, loopPlayback } = playbackConfigRef.current;
     if (loopPlayback && endTime > startTime) {
-      seekTo(startTime);
+      seekTo(startTime, false, true);
       schedulePlaybackBoundaryRef.current?.();
       const vid = videoRef.current;
       if (vid) {
@@ -696,7 +677,7 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
       );
       if (reuseDirectSource) {
         assignedCandidateRef.current = captureAssignedCandidate(vid, source);
-        seekVideoElement(resumeTime);
+        seekVideoElement(resumeTime, false, true);
       } else {
         vid.src = source;
         assignedCandidateRef.current = captureAssignedCandidate(vid, source);
@@ -752,6 +733,7 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
     vid.onloadedmetadata = () => {
       vid.onloadedmetadata = null;
       vid.currentTime = resumeTime;
+      approximateSeekRef.current = false;
     };
 
     // play() must be called synchronously inside the user-gesture handler.
@@ -776,7 +758,12 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
   }, [handlePlaybackBoundary]);
 
   const captureCurrentFrame = useCallback(
-    () => capturePreviewFramePng(videoRef.current, cropAspectRatio),
+    () =>
+      capturePreviewFramePng(
+        videoRef.current,
+        cropAspectRatio,
+        () => !pendingScrubVideoSeekRef.current && !approximateSeekRef.current
+      ),
     [cropAspectRatio]
   );
 
@@ -797,12 +784,13 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
       startPlayback,
       stopPlayback,
       isPlaying: () => playingRef.current,
-      getCurrentTime: () => getPlaybackTime(),
+      getCurrentTime: () =>
+        pendingScrubVideoSeekRef.current?.time ??
+        (playingRef.current ? getPlaybackTime() : currentPlaybackTimeRef.current),
       seekTo,
-      stepBy,
       captureCurrentFrame,
     }),
-    [startPlayback, stopPlayback, getPlaybackTime, seekTo, stepBy, captureCurrentFrame]
+    [startPlayback, stopPlayback, getPlaybackTime, seekTo, captureCurrentFrame]
   );
 
   // Cleanup on unmount only. stopPlayback changes identity whenever the trim
@@ -873,6 +861,7 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
           style={playing || showPreviewVideo ? videoVisibleStyle : videoHiddenStyle}
           onLoadedMetadata={handleVideoReady}
           onCanPlay={handleVideoReady}
+          onSeeked={flushPendingSeek}
           onError={handleVideoError}
           onEnded={handleVideoEnded}
         />
@@ -886,6 +875,7 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
       videoLoadFailed,
       removeAudio,
       handleVideoReady,
+      flushPendingSeek,
       handleVideoError,
       handleVideoEnded,
     ]
@@ -904,33 +894,22 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
           className={`preview-controls${playing ? " is-playing" : ""}`}
           style={overlayGroupStyle}
         >
-          {!playing ? (
-            <button
-              type="button"
-              className="preview-control-button"
-              onClick={startPlayback}
-              title="Play trim segment"
-              aria-label="Play trim segment"
-              style={overlayBtnStyle}
-            >
-              <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-                <polygon points="5,3 17,10 5,17" fill="white" />
-              </svg>
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="preview-control-button"
-              onClick={stopPlayback}
-              title="Stop playback"
-              aria-label="Stop playback"
-              style={overlayBtnStyle}
-            >
-              <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+          <button
+            type="button"
+            className="preview-control-button"
+            onClick={playing ? stopPlayback : startPlayback}
+            title={playing ? "Stop playback" : "Play trim segment"}
+            aria-label={playing ? "Stop playback" : "Play trim segment"}
+            style={overlayBtnStyle}
+          >
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              {playing ? (
                 <rect x="4" y="4" width="12" height="12" rx="2" fill="white" />
-              </svg>
-            </button>
-          )}
+              ) : (
+                <polygon points="5,3 17,10 5,17" fill="white" />
+              )}
+            </svg>
+          </button>
         </div>
       )}
 

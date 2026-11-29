@@ -48,7 +48,9 @@ routes, FFmpeg workers, and WASM before Tauri embeds `dist/`.
    bytes over loopback with range requests, exact Host validation, scope checks,
    random capability URLs, and file identity checks. Registrations are revoked
    on release/reload, capped at 16, and requests at eight concurrently. This is
-   original-file delivery; preview does not transcode unsupported sources.
+   original-file delivery. The player retains one latest request while the decoder
+   is busy, including across repeated drags. Drag updates can use an approximate
+   media seek when supported. Pointer release queues the exact final time.
 4. [compression.rs](../src-tauri/src/commands/compression.rs) owns the encode
    job, its children, output reservation, retries, size measurements, and native
    taskbar/Dock progress. Cancelling retains ownership until child termination;
@@ -88,8 +90,9 @@ rules with predictable writable sibling paths or unchecked cross-volume moves.
 
 Deep-color video is converted to `yuv420p` for normal video encoding. PQ/HLG
 sources are tone-mapped to SDR BT.709 only if both `tonemap` and `zscale` are
-available; plain format conversion preserves source color tags. Filter
-availability probes are cached and invalidated after FFmpeg installation.
+available. Plain format conversion preserves source color tags. When a known source
+frame rate is reduced, FFmpeg drops frames before color conversion. Filter availability
+probes are cached and invalidated after FFmpeg installation.
 This does not imply browser HDR parity or HDR preservation.
 
 Lossless Trim discovers keyframes, snaps trim bounds outward, and stream-copies
@@ -207,6 +210,10 @@ Stable sizing resets when the native work area changes; if native monitor lookup
 the fallback screen dimensions also identify the sizing area. Each sizing pass clamps the outer
 window position to the known work area even when the current size is already settled. If neither
 layout fits vertically, the root scroll area keeps the remaining controls reachable.
+The sizing hook measures the compact arrangement only when needed and uses resize
+observations for layout changes caused by trim readouts. The desktop HTML preloads
+the desktop route and its stylesheet. Encoder discovery waits for an initial quiet
+period and runs once per mount, with an explicit refresh after FFmpeg installation.
 [build.yml](../.github/workflows/build.yml) builds Windows x64/ARM64 NSIS, macOS
 universal DMG, and Linux x64/ARM64 AppImage, DEB, and RPM. Tag builds additionally
 repack the two DEBs as native Arch/Arch Linux ARM `vidcord-bin` packages with

@@ -38,6 +38,31 @@ describe("HTML preview snapshots", () => {
     expect(draw).toHaveBeenCalledWith(video, 0, 0, 320, 180, 0, 0, 320, 180);
   });
 
+  it("waits through an approximate seek and captures after the queued exact seek", async () => {
+    vi.useFakeTimers();
+    const { video, state, draw } = preview();
+    let exactTargetSettled = false;
+    const capture = capturePreviewFramePng(video, "off", () => exactTargetSettled);
+    state.readyState = 2;
+    state.seeking = false;
+    video.dispatchEvent(new Event("seeked"));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(draw).not.toHaveBeenCalled();
+
+    state.seeking = true;
+    exactTargetSettled = true;
+    video.dispatchEvent(new Event("canplay"));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(draw).not.toHaveBeenCalled();
+
+    state.seeking = false;
+    video.dispatchEvent(new Event("seeked"));
+    await vi.advanceTimersByTimeAsync(1);
+    await capture;
+    expect(draw).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("keeps the snapshot canvas at source resolution", async () => {
     const { video, state, draw } = preview();
     state.readyState = 2;

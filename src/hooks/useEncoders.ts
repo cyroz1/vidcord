@@ -106,6 +106,7 @@ export function useEncoders({
   const [encoders, setEncoders] = useState<Encoder[]>(FALLBACK_ENCODERS);
   const [encoderIdx, setEncoderIdx] = useState(0);
   const [ffmpegMissing, setFfmpegMissing] = useState(false);
+  const startupRefreshStartedRef = useRef(false);
   const missingNotifiedRef = useRef(false);
   const detectedEncodersRef = useRef<Encoder[] | null>(null);
 
@@ -176,7 +177,7 @@ export function useEncoders({
 
   useEffect(() => {
     const refreshDelay = getEncoderRefreshDelay(settingsLoaded, startupBusy);
-    if (refreshDelay === null) return;
+    if (refreshDelay === null || startupRefreshStartedRef.current) return;
 
     // Use the persisted capability list for the first interactive render and
     // wait for a quiet startup window before refreshing it. requestIdleCallback
@@ -184,7 +185,10 @@ export function useEncoders({
     // timer is required in addition to the browser's idle signal.
     let idleId: number | null = null;
     const run = () => {
-      refreshEncoders().catch(() => {});
+      startupRefreshStartedRef.current = true;
+      refreshEncoders().catch(() => {
+        startupRefreshStartedRef.current = false;
+      });
     };
     const timer = window.setTimeout(() => {
       if (typeof window.requestIdleCallback === "function") {

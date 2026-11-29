@@ -204,26 +204,34 @@ export function useDesktopWindowSizing(appRef: RefObject<HTMLDivElement>): void 
         // that clearance toward the measured minimum rather than widening
         // the window by two pixels when the current viewport already fits.
         const normalWidth = Math.max(stableWidth, Math.min(normalMinWidth - 2, availableCssWidth));
-        const narrowMinWidth = measureMinimumWidth("narrow");
-        const measuredNarrowWidth = Math.max(
-          normalWidth,
-          Math.min(narrowMinWidth, availableCssWidth)
-        );
-        const narrowWidth = Math.max(narrowBaseWidth, measuredNarrowWidth);
         const normalHeight = measure("normal", normalWidth);
-        const narrowHeight = measure("narrow", narrowWidth);
         const availableCssHeight = (availableHeight - chromeHeight) / scale;
-        const narrow = shouldUseNarrowLayout(
-          normalHeight,
-          narrowHeight,
-          narrowMinWidth,
-          availableCssWidth,
-          availableCssHeight,
-          // Compact queues use fewer rows. A normal-layout clone still has
-          // that reduced row count until React sees the wider queue, so
-          // switching back would immediately restore rows and overflow again.
-          app.dataset.workflowMode === "batch" && app.hasAttribute("data-compact-narrow")
-        );
+        // Compact queues use fewer rows. A normal-layout clone still has
+        // that reduced row count until React sees the wider queue, so
+        // switching back could immediately restore rows and overflow.
+        const keepNarrow = workflowMode === "batch" && app.hasAttribute("data-compact-narrow");
+        let narrow = false;
+        let narrowWidth = 0;
+        let narrowHeight = 0;
+        // On displays where the normal layout fits, avoid cloning and laying
+        // out the compact arrangement just to discard its measurements.
+        if (keepNarrow || normalHeight + 2 > availableCssHeight) {
+          const narrowMinWidth = measureMinimumWidth("narrow");
+          narrowWidth = Math.max(
+            narrowBaseWidth,
+            normalWidth,
+            Math.min(narrowMinWidth, availableCssWidth)
+          );
+          narrowHeight = measure("narrow", narrowWidth);
+          narrow = shouldUseNarrowLayout(
+            normalHeight,
+            narrowHeight,
+            narrowMinWidth,
+            availableCssWidth,
+            availableCssHeight,
+            keepNarrow
+          );
+        }
         app.toggleAttribute("data-compact-height", narrow);
         app.toggleAttribute("data-compact-narrow", narrow);
         // Switching modes can flip the arrangement (a shorter mode fits the
@@ -338,6 +346,11 @@ export function useDesktopWindowSizing(appRef: RefObject<HTMLDivElement>): void 
       const affectsLayout = records.some((record) => {
         const element =
           record.target instanceof Element ? record.target : record.target.parentElement;
+        if (element?.closest(".trim-selection-meta, .trim-dual-row .time-label")) {
+          // Numeric readouts update throughout a drag. The size observer
+          // still schedules a fit if their wrapping changes the app height.
+          return record.type === "attributes";
+        }
         return !element?.closest(
           ".preview-pane, .toast-container, .progress-status, .batch-queue-progress"
         );
@@ -356,8 +369,12 @@ export function useDesktopWindowSizing(appRef: RefObject<HTMLDivElement>): void 
       schedule();
     };
     window.addEventListener("resize", onResize);
-    app.addEventListener("input", schedule);
-    app.addEventListener("change", schedule);
+    const onInput = (event: Event) => {
+      if (event.target instanceof Element && event.target.matches(".trim-handle")) return;
+      schedule();
+    };
+    app.addEventListener("input", onInput);
+    app.addEventListener("change", onInput);
     document.fonts?.addEventListener("loadingdone", schedule);
     void nativeWindow
       .onMoved(schedule)
@@ -391,8 +408,8 @@ export function useDesktopWindowSizing(appRef: RefObject<HTMLDivElement>): void 
       unlistenMove?.();
       unlistenScale?.();
       window.removeEventListener("resize", onResize);
-      app.removeEventListener("input", schedule);
-      app.removeEventListener("change", schedule);
+      app.removeEventListener("input", onInput);
+      app.removeEventListener("change", onInput);
       document.fonts?.removeEventListener("loadingdone", schedule);
     };
   }, [appRef]);

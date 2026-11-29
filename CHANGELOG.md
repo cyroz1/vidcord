@@ -5,6 +5,16 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ## v7.9
 
+### Desktop performance
+
+- Repeated timeline drags share one pending seek, including releases. The preview can seek
+  approximately during a drag and settles at the exact release time. The play and stop control
+  keeps keyboard focus.
+- Desktop startup starts loading the interface earlier. Encoder discovery waits for the
+  initial import and refreshes once per launch.
+- Lowering the frame rate of HDR and deep-color video avoids converting frames that the
+  export discards. Lossless Trim releases cached frontend keyframes when the file changes.
+
 ### Browser exports
 
 - A popover beside the browser editor lists input codec support reported by the current

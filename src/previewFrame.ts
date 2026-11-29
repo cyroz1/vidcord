@@ -21,12 +21,13 @@ export function capturePreviewFrameDataUrl(video: HTMLVideoElement): string | nu
 
 export async function capturePreviewFramePng(
   video: HTMLVideoElement | null,
-  cropAspectRatio = "off"
+  cropAspectRatio = "off",
+  isTargetSettled = () => true
 ): Promise<Uint8Array> {
   if (!video) {
     throw new Error("The preview frame is not ready yet.");
   }
-  await waitForPreviewFrame(video);
+  await waitForPreviewFrame(video, isTargetSettled);
 
   const crop = getCenteredCropRect(video.videoWidth, video.videoHeight, cropAspectRatio);
   const canvas = document.createElement("canvas");
@@ -57,18 +58,27 @@ export async function capturePreviewFramePng(
 }
 
 /** WebKit can temporarily discard its decoded frame while a paused seek completes. */
-function waitForPreviewFrame(video: HTMLVideoElement): Promise<void> {
+function waitForPreviewFrame(
+  video: HTMLVideoElement,
+  isTargetSettled: () => boolean
+): Promise<void> {
   const source = video.currentSrc || video.src;
   const ready = () =>
-    !video.seeking && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0;
+    isTargetSettled() &&
+    !video.seeking &&
+    video.readyState >= 2 &&
+    video.videoWidth > 0 &&
+    video.videoHeight > 0;
   if (video.error || !source) return Promise.reject(new Error("The preview frame is unavailable."));
   if (ready()) return Promise.resolve();
 
   return new Promise((resolve, reject) => {
     const events = ["loadeddata", "canplay", "seeked", "error", "emptied"];
+    let scheduledCheck: ReturnType<typeof setTimeout> | undefined;
     const cleanup = () => {
       clearTimeout(timeout);
-      events.forEach((event) => video.removeEventListener(event, check));
+      clearTimeout(scheduledCheck);
+      events.forEach((event) => video.removeEventListener(event, afterMediaEvent));
     };
     const fail = () => {
       cleanup();
@@ -82,8 +92,14 @@ function waitForPreviewFrame(video: HTMLVideoElement): Promise<void> {
         resolve();
       }
     };
+    // A React seeked handler can submit the queued exact seek after this
+    // element listener runs. Check readiness after the event has propagated.
+    const afterMediaEvent = () => {
+      clearTimeout(scheduledCheck);
+      scheduledCheck = setTimeout(check, 0);
+    };
     const timeout = setTimeout(fail, 5000);
-    events.forEach((event) => video.addEventListener(event, check));
+    events.forEach((event) => video.addEventListener(event, afterMediaEvent));
     check();
   });
 }

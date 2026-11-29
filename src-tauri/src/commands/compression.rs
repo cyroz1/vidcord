@@ -1,10 +1,10 @@
 use crate::ffmpeg::{
     cancel_lossless_trim_probe as cancel_lossless_trim_probe_job, cancel_superseded_probe_jobs,
-    configure_ffmpeg_command, ffmpeg_missing_error, probe_lossless_trim_info, probe_video,
-    start_probe_generation, supports_video_encoder,
+    configure_ffmpeg_command, ffmpeg_missing_error, probe_cache_key, probe_lossless_trim_info,
+    probe_video, start_probe_generation, supports_video_encoder, ProbeCacheKey,
 };
 use crate::log::vidcord_log;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -780,6 +780,7 @@ pub struct CompressOptions {
     pub audio_normalize: Option<bool>,
     pub crop_aspect_ratio: Option<String>,
     pub output_fps: Option<f64>,
+    pub source_fps: Option<f64>,
     pub scale_filter: Option<String>,
     pub source_width: Option<u32>,
     pub source_height: Option<u32>,
@@ -1333,8 +1334,17 @@ fn video_filter_for_encoder_with_color(
     color: Option<&ColorNormalization>,
 ) -> Option<String> {
     let mut filters = Vec::new();
-    // Apply color conversion before crop/scale/fps so later filters see the
-    // final pixel format and, when tone-mapped, SDR BT.709 frames.
+    let fps_filter = opts
+        .output_fps
+        .map(|fps| format!("fps={}", format_fps_filter_value(fps)));
+    let downsample_before_color = color.is_some()
+        && matches!((opts.output_fps, opts.source_fps), (Some(output), Some(source))
+            if source.is_finite() && output < source);
+    // Drop frames before converting them on a downsample. Color still runs
+    // before crop and scale, which rely on the converted pixel format.
+    if downsample_before_color {
+        filters.extend(fps_filter.iter().cloned());
+    }
     if let Some(color) = color {
         filters.push(color.filter.clone());
     }
@@ -1349,8 +1359,8 @@ fn video_filter_for_encoder_with_color(
     {
         filters.push(crop_expr);
     }
-    if let Some(fps) = opts.output_fps {
-        filters.push(format!("fps={}", format_fps_filter_value(fps)));
+    if !downsample_before_color {
+        filters.extend(fps_filter);
     }
 
     if encoder.ends_with("_vaapi") {
@@ -1758,11 +1768,9 @@ fn supports_auto_hardware_decode(opts: &CompressOptions, encoder: &str) -> bool 
 }
 
 const HARDWARE_DECODE_SMOKE_TEST_TIMEOUT: Duration = Duration::from_secs(10);
-static HARDWARE_DECODE_SMOKE_TESTS: OnceLock<Mutex<HashMap<PathBuf, bool>>> = OnceLock::new();
-
-fn hardware_decode_smoke_tests() -> &'static Mutex<HashMap<PathBuf, bool>> {
-    HARDWARE_DECODE_SMOKE_TESTS.get_or_init(|| Mutex::new(HashMap::new()))
-}
+const MAX_CACHED_HARDWARE_DECODE_TESTS: usize = 32;
+static HARDWARE_DECODE_SMOKE_TESTS: Mutex<VecDeque<(ProbeCacheKey, bool)>> =
+    Mutex::new(VecDeque::new());
 
 fn hardware_decode_smoke_test_args(input_path: &str) -> Vec<String> {
     vec![
@@ -1818,37 +1826,42 @@ fn hardware_decode_initializes(input_path: &str) -> bool {
     }
 }
 
-/// Session-cached verdict of the decode smoke test for one input. Whether
-/// `-hwaccel auto` initialises is a property of the machine, the driver,
-/// and the input's codec, so one probe per input path is enough; batch
-/// items sharing an input reuse the verdict instead of re-testing. A
-/// failed probe disables the hardware-decode attempt up front, replacing
-/// the burn-an-attempt retry that discarded a full encode's progress when
-/// the driver rejected the first frame mid-encode.
+/// Reuse recent decode probes while the source file is unchanged. Keep
+/// filesystem checks and the FFmpeg process off the async command pool.
 async fn hardware_decode_available(input_path: &str) -> bool {
-    let key = PathBuf::from(input_path);
-    {
-        let cache = hardware_decode_smoke_tests()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if let Some(verdict) = cache.get(&key) {
-            return *verdict;
+    let path = input_path.to_string();
+    tokio::task::spawn_blocking(move || {
+        let key = probe_cache_key(&path);
+        if let Some(key) = &key {
+            let cache = HARDWARE_DECODE_SMOKE_TESTS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some((_, verdict)) = cache.iter().find(|(cached, _)| cached == key) {
+                return *verdict;
+            }
         }
-    }
-    let probe_path = input_path.to_string();
-    let verdict = tokio::task::spawn_blocking(move || hardware_decode_initializes(&probe_path))
-        .await
-        .unwrap_or(false);
-    if !verdict {
-        vidcord_log(
-            "Hardware decode smoke test failed; encoding with software decode for this input",
-        );
-    }
-    hardware_decode_smoke_tests()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(key, verdict);
-    verdict
+
+        let verdict = hardware_decode_initializes(&path);
+        if !verdict {
+            vidcord_log(
+                "Hardware decode smoke test failed; encoding with software decode for this input",
+            );
+        }
+        if let Some(key) = key {
+            let mut cache = HARDWARE_DECODE_SMOKE_TESTS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if !cache.iter().any(|(cached, _)| cached == &key) {
+                if cache.len() == MAX_CACHED_HARDWARE_DECODE_TESTS {
+                    cache.pop_front();
+                }
+                cache.push_back((key, verdict));
+            }
+        }
+        verdict
+    })
+    .await
+    .unwrap_or(false)
 }
 
 fn initial_attempt(opts: &CompressOptions) -> CompressionAttempt {
@@ -5314,6 +5327,7 @@ mod tests {
             audio_normalize: None,
             crop_aspect_ratio: None,
             output_fps: None,
+            source_fps: None,
             scale_filter: None,
             source_width: Some(1920),
             source_height: Some(1080),
@@ -5457,6 +5471,24 @@ mod tests {
         assert_eq!(
             video_filter_for_encoder(&opts, "libx264"),
             Some("format=yuv420p,crop=min(iw\\,ih):min(iw\\,ih),scale=1280:720".into())
+        );
+    }
+
+    #[test]
+    fn test_downsampling_skips_color_conversion_for_discarded_frames() {
+        let mut opts = retry_test_options("libx264", None);
+        opts.source_pix_fmt = Some("yuv422p10le".into());
+        opts.source_fps = Some(60.0);
+        opts.output_fps = Some(30.0);
+
+        assert_eq!(
+            video_filter_for_encoder(&opts, "libx264").as_deref(),
+            Some("fps=30,format=yuv420p")
+        );
+        opts.output_fps = Some(120.0);
+        assert_eq!(
+            video_filter_for_encoder(&opts, "libx264").as_deref(),
+            Some("format=yuv420p,fps=120")
         );
     }
 

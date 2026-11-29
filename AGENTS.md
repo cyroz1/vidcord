@@ -244,7 +244,8 @@ and export progress do not re-render the marketing page. The page-wide drop hand
 through a ref without lifting editor state into the shell.
 The hosted build uses Vite's manifest to preload only the browser root's static JS/CSS dependencies
 and its responsive hero image. Never traverse dynamic imports here: FFmpeg and the native app must
-remain deferred. Only content-hashed `/assets/` files receive immutable cache headers; HTML and
+remain deferred. The desktop-only prune step adds a module preload and stylesheet
+for the native route to its own copy of the HTML. Only content-hashed `/assets/` files receive immutable cache headers; HTML and
 unversioned marketing files must stay revalidatable.
 
 - **Production domain**: `https://vidcord.app/`
@@ -470,7 +471,9 @@ platform exposes track switching. GIF has no audio; Lossless Trim can remove all
 
 Normal desktop encoding converts deep-color sources to `yuv420p`. PQ/HLG HDR is tone-mapped to SDR
 BT.709 only when FFmpeg exposes both `tonemap` and `zscale`; plain format conversion keeps source
-color tags. Preserve cached, bounded filter discovery and invalidate it after FFmpeg installation.
+color tags. If the requested output frame rate is lower than the probed source rate, run
+the FPS filter before color conversion. Preserve cached, bounded filter discovery and
+invalidate it after FFmpeg installation.
 Do not advertise browser HDR parity or general HDR preservation.
 
 Target-size sampling and bounded underfill/oversize correction retain the best fitting output.
