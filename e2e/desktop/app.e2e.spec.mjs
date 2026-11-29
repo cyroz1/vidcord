@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import {
   assertGifOutput,
@@ -701,7 +708,10 @@ describe("vidcord desktop end-to-end workflow", function () {
     assert.equal(typeof outdated.installer_available, "boolean");
     console.log("Desktop E2E: update check found", outdated.latest_version);
 
-    const current = await checkForUpdates("7.8.0");
+    const { version } = JSON.parse(
+      readFileSync(new URL("../../package.json", import.meta.url), "utf8")
+    );
+    const current = await checkForUpdates(version);
     assert.equal(typeof current.update_available, "boolean");
     console.log("Desktop E2E: update check shape for the current version");
   });

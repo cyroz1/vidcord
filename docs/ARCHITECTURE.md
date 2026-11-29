@@ -1,6 +1,6 @@
 # Source map and verification guide
 
-This guide describes the current implementation on the `7.8` development branch.
+This guide describes the current implementation on the `7.9` development branch.
 Use [AGENTS.md](../AGENTS.md) for contribution rules, [README.md](../README.md)
 for product usage, and [package.json](../package.json) for runnable commands.
 Historical release notes are preserved in [CHANGELOG.md](../CHANGELOG.md).
