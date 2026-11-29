@@ -29,6 +29,10 @@ export type BrowserEncoderLoadProgress = {
  * settle its exec promise on its own.
  */
 const ENCODER_STALL_SILENCE_MS = 4 * 60_000;
+// The key=value lines FFmpeg's -progress report writes to stdout. Anything
+// else on stdout is ordinary log output and stays in the log buffer.
+const PROGRESS_LOG_LINE =
+  /^(?:frame|fps|bitrate|total_size|out_time|out_time_us|out_time_ms|dup_frames|drop_frames|speed|progress|stream_\d+_\d+_q)=/;
 
 export class EncoderStallError extends Error {}
 
@@ -238,7 +242,17 @@ export class BrowserFfmpegEngine {
 
   private readonly handleLog = ({ message, type }: { message: string; type?: string }) => {
     if (type === "stdout" && this.operationProgressHandler) {
-      for (const line of message.split(/\r?\n/)) this.readProgressLine(line);
+      for (const line of message.split(/\r?\n/)) {
+        this.readProgressLine(line);
+        // Progress reports stay out of the log, but anything else FFmpeg
+        // writes to stdout (banner, stream info) still belongs in the
+        // diagnostics that failure errors quote.
+        const trimmed = line.trim();
+        if (trimmed && !PROGRESS_LOG_LINE.test(trimmed)) {
+          this.runLogHandler?.(trimmed);
+          this.logBuffer = `${this.logBuffer}\n${trimmed}`.slice(-32_000);
+        }
+      }
       return;
     }
     this.refreshWatchdog();
@@ -535,7 +549,8 @@ export class BrowserFfmpegEngine {
         if (code !== 0 && code !== -1) return null;
         const codec = await this.withStallWatchdog(() => ffmpeg.readFile(probeName, "utf8"));
         ensureActive();
-        return typeof codec === "string" && /^[a-z0-9_]+\r?\n$/.test(codec) ? codec.trim() : null;
+        const codecName = typeof codec === "string" ? codec.trim() : "";
+        return /^[a-z0-9_]+$/.test(codecName) ? codecName : null;
       } catch (error: unknown) {
         if (isEncoderStallError(error)) throw error;
         ensureActive();

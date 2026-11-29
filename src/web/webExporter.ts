@@ -189,7 +189,12 @@ export async function exportBrowserFile({
       if (stallRetries >= 1 || typeof createSession !== "function") return false;
       stallRetries += 1;
       await session?.dispose().catch(() => undefined);
-      session = await createSession.call(engine, file);
+      try {
+        session = await createSession.call(engine, file);
+      } catch {
+        // Recovery failed too; callers rethrow the original stall error.
+        return false;
+      }
       return true;
     };
 

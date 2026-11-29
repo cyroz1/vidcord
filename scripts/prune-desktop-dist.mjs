@@ -63,12 +63,16 @@ if (!appModule || !appStyles) {
 }
 // Start fetching the desktop route while the webview parses HTML, before
 // the entry module executes and React first renders the lazy route.
-html = html.replace(
+const preloadedHtml = html.replace(
   "</head>",
   `  <link rel="modulepreload" crossorigin href="/assets/${appModule}">
     <link rel="stylesheet" crossorigin href="/assets/${appStyles}">
   </head>`
 );
+if (preloadedHtml === html) {
+  throw new Error("The desktop index.html had no </head> to attach the app preload to");
+}
+html = preloadedHtml;
 fs.writeFileSync(indexPath, html);
 
 console.log(

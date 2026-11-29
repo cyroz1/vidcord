@@ -231,6 +231,13 @@ describe("browser export planning", () => {
     expect(analysis[analysis.indexOf("-af") + 1]).toContain("volumedetect");
     expect(analysis.indexOf("-i")).toBeLessThan(analysis.indexOf("-ss"));
     expect(analysis.indexOf("-ss")).toBeLessThan(analysis.indexOf("-t"));
+    // Without input seeking, the output -ss discards after the filter graph,
+    // so the atrim with absolute source times is what actually bounds the
+    // analyzed window. Pin it: dropping it re-analyzes from the file start.
+    expect(analysis[analysis.indexOf("-af") + 1]).toBe("atrim=start=2.000:end=20.000,volumedetect");
+    const seekedAnalysis = buildAudioPeakAnalysisArgs("input.mp4", plan, [0], true);
+    expect(seekedAnalysis.indexOf("-ss")).toBeLessThan(seekedAnalysis.indexOf("-i"));
+    expect(seekedAnalysis[seekedAnalysis.indexOf("-af") + 1]).toBe("volumedetect");
     expect(normalized).toContain("volume=2.000000dB");
   });
 
