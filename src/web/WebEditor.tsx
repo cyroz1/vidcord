@@ -1483,6 +1483,31 @@ export default function WebEditor({
               See the full desktop workflow
             </a>
           </div>
+          <details
+            className="web-input-compatibility"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || !event.currentTarget.open) return;
+              event.currentTarget.open = false;
+              event.currentTarget.querySelector("summary")?.focus();
+            }}
+          >
+            <summary>Input codec compatibility</summary>
+            <div className="web-input-compatibility-panel">
+              <strong>Playback support on this device</strong>
+              <p>
+                These checks use common codec profiles. Exact support depends on the file’s profile,
+                container, and audio tracks.
+              </p>
+              <dl>
+                {inputCompatibility.map(({ label, reportedSupported }) => (
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    <dd>{reportedSupported ? "Support reported" : "Support not reported"}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          </details>
           <ul className="web-hero-points">
             <li>
               <Icon name="check" size={16} />
@@ -2203,21 +2228,6 @@ export default function WebEditor({
                   )}
                 </div>
               )}
-              <details className="web-input-compatibility">
-                <summary>Input codec compatibility on this device</summary>
-                <p>
-                  These are playback checks for common codec profiles. Exact support depends on the
-                  file’s profile, container, and audio tracks.
-                </p>
-                <dl>
-                  {inputCompatibility.map(({ label, reportedSupported }) => (
-                    <div key={label}>
-                      <dt>{label}</dt>
-                      <dd>{reportedSupported ? "Support reported" : "Support not reported"}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </details>
               {showBrowserMemoryWarning && (
                 <div className="web-memory-warning" aria-live="polite">
                   <p role="note">

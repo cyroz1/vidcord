@@ -3466,10 +3466,40 @@
   font-size: 12px;
 }
 
+.web-input-compatibility {
+  position: relative;
+  width: fit-content;
+  margin-top: 10px;
+}
+
 .web-input-compatibility summary {
-  color: var(--web-text);
+  color: var(--web-accent-line);
   cursor: pointer;
   padding: 8px 0;
+}
+
+.web-input-compatibility summary:hover {
+  text-decoration: underline;
+}
+
+.web-input-compatibility-panel {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: 100%;
+  inset-inline-start: 0;
+  box-sizing: border-box;
+  width: min(340px, calc(100vw - 48px));
+  max-height: min(420px, 65vh);
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid var(--web-border-strong);
+  border-radius: 12px;
+  background: var(--web-surface-solid);
+  box-shadow: 0 12px 30px rgb(0 0 0 / 35%);
+}
+
+.web-input-compatibility-panel strong {
+  color: var(--web-text);
 }
 
 .web-input-compatibility p,

@@ -32,5 +32,5 @@ export function describeInputPlaybackError(file: Pick<File, "type">, code?: numb
     code === 3
       ? `This browser could not decode ${subject} on this device.`
       : `This browser could not open ${subject} on this device. Its codec or container may be unsupported, or the file may be damaged.`;
-  return `${reason} Check Input codec compatibility below.`;
+  return `${reason} See Input codec compatibility near the editor heading.`;
 }
