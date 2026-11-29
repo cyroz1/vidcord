@@ -124,8 +124,10 @@ named browser presets.
 
 Engine sessions mount input read-only using WORKERFS and use generated internal
 names. Load cancellation has a generation token and a two-minute deadline.
-Encoding has a four-minute progress-silence watchdog; a stalled worker is torn
-down, with one automatic export retry. Keyframe discovery is limited to 60
+Worker requests have a four-minute silence watchdog covering encoding, input
+mounts, and output reads. A stalled worker is torn down, with one automatic
+export retry shared across phases. The hosted gzip payload decompresses as it
+streams into a WASM blob. Keyframe discovery is limited to 60
 seconds and 100,000 keyframes. File-identity weak caches avoid sharing metadata
 between distinct files with matching names and sizes.
 
@@ -135,7 +137,13 @@ Single-file Advanced, Lossless Trim, and GIF/WebP additionally attempt a browser
 clipboard write for blobs up to 8 MiB with a two-second deadline. Compress and
 Batch skip this convenience; it is not the native file-copy completion setting.
 Exports estimated above 256 MiB ask for confirmation because of browser memory
-pressure. The final portion of progress is reserved for checks and delivery.
+pressure. Structured FFmpeg reports supply output time, frame count, speed, and
+bytes. Phases without a usable measurement show elapsed time and indeterminate
+progress. The first encode receives most of the bar, with the rest reserved
+for size retries, checks, and delivery. Trims starting eight seconds or later
+use input seeking when the WASM probe identifies H.264. Other codecs decode
+from the start where accurate re-encoding depends on initial stream headers.
+Mobile exports limit optional quality-fill passes within the chosen size cap.
 
 ## Feedback, notifications, and network use
 

@@ -6,6 +6,10 @@ import { isBrowserFileSizeSupported, MAX_BROWSER_INPUT_LABEL } from "./webMedia"
 export type FfmpegProgressEvent = {
   progress: number;
   time: number;
+  frame?: number;
+  speed?: number;
+  bytes?: number;
+  stage?: "reading";
 };
 
 export type FfmpegProgressHandler = (event: FfmpegProgressEvent) => void;
@@ -33,6 +37,7 @@ export function isEncoderStallError(error: unknown): error is EncoderStallError 
 }
 
 export type BrowserFfmpegSession = {
+  readVideoCodec?: () => Promise<string | null>;
   prepareFile: (
     argsForInput: (inputName: string) => string[],
     outputName: string,
@@ -71,49 +76,6 @@ function isWasmBytes(bytes: Uint8Array): boolean {
   );
 }
 
-async function readResponseBytes(
-  response: Response,
-  signal: AbortSignal,
-  onProgress?: (loadedBytes: number, totalBytes: number | null) => void
-): Promise<Uint8Array<ArrayBuffer>> {
-  const totalBytes = responseContentLength(response);
-  const reader = response.body?.getReader();
-  if (!reader) {
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    onProgress?.(bytes.byteLength, totalBytes);
-    return bytes;
-  }
-
-  const bytes = totalBytes === null ? null : new Uint8Array(totalBytes);
-  const chunks: Uint8Array[] = [];
-  let loadedBytes = 0;
-  while (true) {
-    signal.throwIfAborted();
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (bytes) {
-      if (loadedBytes + value.byteLength > bytes.byteLength) {
-        throw new Error("The browser encoder download exceeded its declared size.");
-      }
-      bytes.set(value, loadedBytes);
-    } else {
-      chunks.push(value);
-    }
-    loadedBytes += value.byteLength;
-    onProgress?.(loadedBytes, totalBytes);
-  }
-
-  if (bytes) return loadedBytes === bytes.byteLength ? bytes : bytes.slice(0, loadedBytes);
-
-  const assembledBytes = new Uint8Array(loadedBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    assembledBytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return assembledBytes;
-}
-
 function responseContentLength(response: Response): number | null {
   // Fetch exposes decoded body bytes, while Content-Length describes the
   // encoded transfer. Those sizes cannot be compared or used for progress.
@@ -140,31 +102,68 @@ async function resolveWasmSource(
 
   if (!response.ok) return directWasmSource();
 
-  onProgress?.({
-    stage: "downloading",
-    loadedBytes: 0,
-    totalBytes: responseContentLength(response),
-  });
-  const compressedBytes = await readResponseBytes(response, signal, (loadedBytes, totalBytes) => {
-    onProgress?.({ stage: "downloading", loadedBytes, totalBytes });
-  });
-  const isGzip = compressedBytes[0] === 0x1f && compressedBytes[1] === 0x8b;
-  if (!isGzip && !isWasmBytes(compressedBytes)) return directWasmSource();
-  const wasmBytes = isGzip
-    ? await (async () => {
-        if (typeof DecompressionStream === "undefined") {
-          throw new Error("This browser cannot decompress the WebAssembly encoder bundle.");
-        }
+  const totalBytes = responseContentLength(response);
+  let loadedBytes = 0;
+  const reportDownload = () => onProgress?.({ stage: "downloading", loadedBytes, totalBytes });
+  reportDownload();
 
-        const decompressedStream = new Blob([compressedBytes])
-          .stream()
-          .pipeThrough(new DecompressionStream("gzip"));
-        return new Response(decompressedStream).arrayBuffer();
-      })()
-    : compressedBytes;
+  const body = (response.body ?? (await response.blob()).stream()).pipeThrough(
+    new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+      transform(chunk, output) {
+        signal.throwIfAborted();
+        loadedBytes += chunk.byteLength;
+        reportDownload();
+        output.enqueue(chunk);
+      },
+    })
+  );
+  // Read only enough to identify the payload. Some hosts serve this asset
+  // with Content-Encoding, in which case Fetch has already decoded it.
+  const reader = body.getReader();
+  const prefix = new Uint8Array(4);
+  let prefixLength = 0;
+  const firstChunks: Uint8Array<ArrayBuffer>[] = [];
+  while (prefixLength < prefix.length) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    firstChunks.push(value);
+    const header = value.subarray(0, prefix.length - prefixLength);
+    prefix.set(header, prefixLength);
+    prefixLength += header.length;
+  }
+  const isGzip = prefix[0] === 0x1f && prefix[1] === 0x8b;
+  if (!isGzip && !isWasmBytes(prefix)) {
+    await reader.cancel();
+    return directWasmSource();
+  }
+  if (isGzip && typeof DecompressionStream === "undefined") {
+    await reader.cancel();
+    throw new Error("This browser cannot decompress the WebAssembly encoder bundle.");
+  }
+
+  const stream = new ReadableStream<Uint8Array<ArrayBuffer>>({
+    async pull(output) {
+      const firstChunk = firstChunks.shift();
+      if (firstChunk) {
+        output.enqueue(firstChunk);
+        return;
+      }
+      const { value, done } = await reader.read();
+      if (done) output.close();
+      else output.enqueue(value);
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+  const wasmStream = isGzip
+    ? stream.pipeThrough<Uint8Array<ArrayBuffer>>(new DecompressionStream("gzip"))
+    : stream;
+  const wasmBlob = await new Response(wasmStream, {
+    headers: { "Content-Type": "application/wasm" },
+  }).blob();
   signal.throwIfAborted();
-  onProgress?.({ stage: "starting", loadedBytes: compressedBytes.byteLength, totalBytes: null });
-  const blobURL = URL.createObjectURL(new Blob([wasmBytes], { type: "application/wasm" }));
+  const blobURL = URL.createObjectURL(wasmBlob);
 
   return {
     url: blobURL,
@@ -210,6 +209,10 @@ export class BrowserFfmpegEngine {
 
   private operationProgressHandler: FfmpegProgressHandler | null = null;
 
+  private progressReport: FfmpegProgressEvent = { progress: Number.NaN, time: Number.NaN };
+
+  private hasStructuredProgress = false;
+
   private logBuffer = "";
 
   private runLogHandler: ((message: string) => void) | null = null;
@@ -217,20 +220,57 @@ export class BrowserFfmpegEngine {
   private stallWatch: { timer: ReturnType<typeof setTimeout>; fire: () => void } | null = null;
 
   private readonly handleProgress = ({ progress, time }: FfmpegProgressEvent) => {
+    // The core sometimes sends FFmpeg's no-timestamp sentinel as an
+    // unsigned-looking 64-bit value. It cannot describe encoded media.
+    const usableTime = Number.isSafeInteger(time) && time >= 0;
     const event = {
-      progress: Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0,
-      time: Number.isFinite(time) ? Math.max(0, time) : Number.NaN,
+      progress: usableTime && Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0,
+      time: usableTime ? time : Number.NaN,
     };
-    // Any progress event proves the worker is alive; restart the stall silence window.
-    const watch = this.stallWatch;
-    if (watch) this.armStallWatchdog(watch.fire);
-    this.operationProgressHandler?.(event);
+    this.refreshWatchdog();
+    if (!this.hasStructuredProgress) this.operationProgressHandler?.(event);
   };
 
-  private readonly handleLog = ({ message }: { message: string }) => {
+  private refreshWatchdog(): void {
+    const watch = this.stallWatch;
+    if (watch) this.armStallWatchdog(watch.fire);
+  }
+
+  private readonly handleLog = ({ message, type }: { message: string; type?: string }) => {
+    if (type === "stdout" && this.operationProgressHandler) {
+      for (const line of message.split(/\r?\n/)) this.readProgressLine(line);
+      return;
+    }
+    this.refreshWatchdog();
     this.runLogHandler?.(message);
     this.logBuffer = `${this.logBuffer}\n${message}`.slice(-32_000);
   };
+
+  private readProgressLine(line: string): void {
+    const [key, raw] = line.trim().split("=", 2);
+    if (key === "progress" && (raw === "continue" || raw === "end")) {
+      this.refreshWatchdog();
+      this.hasStructuredProgress = true;
+      this.operationProgressHandler?.(this.progressReport);
+      this.progressReport = { progress: Number.NaN, time: Number.NaN };
+      return;
+    }
+
+    const value = raw?.trim();
+    if (!value) return;
+    const number = Number(key === "speed" ? value.replace(/x$/, "") : value);
+    if (!Number.isFinite(number) || number < 0) return;
+    if (key === "out_time_us" && Number.isSafeInteger(number)) this.progressReport.time = number;
+    if (key === "frame") this.progressReport.frame = number;
+    if (key === "speed") this.progressReport.speed = number;
+    if (key === "total_size") this.progressReport.bytes = number;
+  }
+
+  private argsWithProgress(args: string[], onProgress?: FfmpegProgressHandler): string[] {
+    this.progressReport = { progress: Number.NaN, time: Number.NaN };
+    this.hasStructuredProgress = false;
+    return onProgress ? ["-nostats", "-stats_period", "0.5", "-progress", "pipe:1", ...args] : args;
+  }
 
   get isLoaded(): boolean {
     return this.ffmpeg?.loaded === true;
@@ -324,17 +364,19 @@ export class BrowserFfmpegEngine {
     const inputName = `${mountPoint}/${name}`;
     let mounted = false;
     const cleanupInput = async () => {
-      if (mounted) await ffmpeg.unmount(mountPoint).catch(() => false);
-      await ffmpeg.deleteDir(mountPoint).catch(() => false);
+      if (this.ffmpeg === ffmpeg) {
+        await this.withStallWatchdog(async () => {
+          if (mounted) await ffmpeg.unmount(mountPoint).catch(() => false);
+          await ffmpeg.deleteDir(mountPoint).catch(() => false);
+        }).catch(() => undefined);
+      }
       if (this.sessionOwner === owner) this.sessionOwner = null;
     };
     try {
       this.assertActive(ffmpeg, operationGeneration);
-      await ffmpeg.createDir(mountPoint);
-      mounted = await ffmpeg.mount(
-        FFFSType.WORKERFS,
-        { blobs: [{ name, data: file }] },
-        mountPoint
+      await this.withStallWatchdog(() => ffmpeg.createDir(mountPoint));
+      mounted = await this.withStallWatchdog(() =>
+        ffmpeg.mount(FFFSType.WORKERFS, { blobs: [{ name, data: file }] }, mountPoint)
       );
       if (!mounted) throw new Error("The browser encoder could not open this video.");
       this.assertActive(ffmpeg, operationGeneration);
@@ -360,8 +402,8 @@ export class BrowserFfmpegEngine {
       this.runLogHandler = null;
       try {
         this.operationProgressHandler = onProgress ?? null;
-        const exitCode = await this.execWithStallWatchdog(() =>
-          ffmpeg.exec(argsForInput(inputName))
+        const exitCode = await this.withStallWatchdog(() =>
+          ffmpeg.exec(this.argsWithProgress(argsForInput(inputName), onProgress))
         );
         ensureActive();
         if (exitCode !== 0) {
@@ -369,7 +411,8 @@ export class BrowserFfmpegEngine {
             `FFmpeg stopped with exit code ${exitCode}.\n${this.logBuffer.slice(-4000)}`
           );
         }
-        const bytes = readBytes(await ffmpeg.readFile(outputName));
+        onProgress?.({ progress: 0, time: Number.NaN, stage: "reading" });
+        const bytes = readBytes(await this.withStallWatchdog(() => ffmpeg.readFile(outputName)));
         ensureActive();
         if (bytes.byteLength === 0) throw new Error("FFmpeg produced an empty output file.");
         return bytes;
@@ -383,7 +426,13 @@ export class BrowserFfmpegEngine {
           this.operationProgressHandler = null;
           this.runLogHandler = null;
         }
-        await ffmpeg.deleteFile(outputName).catch(() => false);
+        if (this.ffmpeg === ffmpeg) {
+          await this.withStallWatchdog(() => ffmpeg.deleteFile(outputName)).catch(
+            (error: unknown) => {
+              if (isEncoderStallError(error)) throw error;
+            }
+          );
+        }
       }
     };
 
@@ -398,8 +447,8 @@ export class BrowserFfmpegEngine {
       try {
         this.runLogHandler = onLog ?? null;
         this.operationProgressHandler = onProgress ?? null;
-        const exitCode = await this.execWithStallWatchdog(() =>
-          ffmpeg.exec(argsForInput(inputName), timeoutMs)
+        const exitCode = await this.withStallWatchdog(() =>
+          ffmpeg.exec(this.argsWithProgress(argsForInput(inputName), onProgress), timeoutMs)
         );
         ensureActive();
         if (exitCode !== 0) {
@@ -428,9 +477,11 @@ export class BrowserFfmpegEngine {
         this.operationProgressHandler = null;
         this.runLogHandler = null;
       }
-      await Promise.all(
-        [...preparedFiles].map((path) => ffmpeg.deleteFile(path).catch(() => false))
-      );
+      if (this.ffmpeg === ffmpeg && preparedFiles.size > 0) {
+        await this.withStallWatchdog(() =>
+          Promise.all([...preparedFiles].map((path) => ffmpeg.deleteFile(path).catch(() => false)))
+        ).catch(() => undefined);
+      }
       await cleanupInput();
     };
 
@@ -443,8 +494,10 @@ export class BrowserFfmpegEngine {
       await run(argsForInput, onProgress);
       let bytes: Uint8Array<ArrayBuffer>;
       try {
-        bytes = readBytes(await ffmpeg.readFile(outputName));
+        bytes = readBytes(await this.withStallWatchdog(() => ffmpeg.readFile(outputName)));
       } catch (error: unknown) {
+        if (isEncoderStallError(error)) throw error;
+        ensureActive();
         throw new Error(
           `FFmpeg did not create the intermediate file ${outputName}.\n${this.logBuffer.slice(-4000)}\n${String(error)}`
         );
@@ -454,7 +507,45 @@ export class BrowserFfmpegEngine {
       }
     };
 
-    return { transcode, run, prepareFile, dispose };
+    const readVideoCodec = async () => {
+      ensureActive();
+      const probeName = "video-codec.txt";
+      try {
+        const code = await this.withStallWatchdog(() =>
+          ffmpeg.ffprobe(
+            [
+              "-v",
+              "error",
+              "-select_streams",
+              "v:0",
+              "-show_entries",
+              "stream=codec_name",
+              "-of",
+              "csv=p=0",
+              "-o",
+              probeName,
+              inputName,
+            ],
+            5_000
+          )
+        );
+        ensureActive();
+        // This WASM wrapper can leave its return flag at -1 after a
+        // successful probe. Only consume a complete codec record.
+        if (code !== 0 && code !== -1) return null;
+        const codec = await this.withStallWatchdog(() => ffmpeg.readFile(probeName, "utf8"));
+        ensureActive();
+        return typeof codec === "string" && /^[a-z0-9_]+\r?\n$/.test(codec) ? codec.trim() : null;
+      } catch (error: unknown) {
+        if (isEncoderStallError(error)) throw error;
+        ensureActive();
+        return null;
+      } finally {
+        await this.withStallWatchdog(() => ffmpeg.deleteFile(probeName)).catch(() => false);
+      }
+    };
+
+    return { transcode, run, prepareFile, readVideoCodec, dispose };
   }
 
   async transcode(
@@ -493,19 +584,18 @@ export class BrowserFfmpegEngine {
   }
 
   /**
-   * Runs one ffmpeg exec with a silence watchdog. The worker-side exec promise
-   * never settles when the browser kills the worker (phones under memory
+   * Bounds one worker request. The worker-side promise can fail to settle when the browser kills the worker (phones under memory
    * pressure do this silently), which used to park exports at 100% on
    * "Continuing…" forever. The watchdog fails loudly instead, and tears the
    * wedged worker down so the next export reloads fresh.
    */
-  private execWithStallWatchdog(exec: () => Promise<number>): Promise<number> {
-    return new Promise<number>((resolve, reject) => {
+  private withStallWatchdog<T>(exec: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
       let settled = false;
       const settle = (fn: () => void) => {
         if (settled) return;
         settled = true;
-        this.disarmStallWatchdog();
+        if (this.stallWatch?.fire === onStall) this.disarmStallWatchdog();
         fn();
       };
       // If the watchdog fires first it rejects with the stall error and the
@@ -519,10 +609,14 @@ export class BrowserFfmpegEngine {
           )
         );
       this.armStallWatchdog(onStall);
-      exec().then(
-        (exitCode) => settle(() => resolve(exitCode)),
-        (error) => settle(() => reject(error))
-      );
+      try {
+        exec().then(
+          (result) => settle(() => resolve(result)),
+          (error) => settle(() => reject(error))
+        );
+      } catch (error) {
+        settle(() => reject(error));
+      }
     });
   }
 
@@ -550,13 +644,8 @@ export class BrowserFfmpegEngine {
     // 100% on "Continuing…" forever. Terminate it to release its memory, then
     // reuse cancel()'s teardown (its controller is already null here) so the
     // next export reloads a fresh worker instead of reusing this one.
-    try {
-      this.ffmpeg?.terminate();
-    } catch {
-      // The worker is already gone; the teardown below still applies.
-    }
-    this.cancel();
     watch?.fire();
+    this.cancel();
   }
 
   cancel(): void {

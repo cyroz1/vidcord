@@ -161,7 +161,8 @@ describe("browser export planning", () => {
     expect(gif).toContain("-an");
     expect(gif.indexOf("-i")).toBeLessThan(gif.indexOf("-ss"));
     expect(gif.indexOf("-ss")).toBeLessThan(gif.indexOf("-t"));
-    expect(gifPalette.indexOf("-ss")).toBeLessThan(gifPalette.indexOf("-t"));
+    expect(gifPalette).not.toContain("-ss");
+    expect(gifPalette[gifPalette.indexOf("-vf") + 1]).toContain("trim=start=2.000,");
     expect(gifPalette.indexOf("-t")).toBeLessThan(gifPalette.indexOf("-i"));
     expect(lossless).toContain("copy");
     expect(lossless).not.toContain("-vf");
@@ -227,7 +228,7 @@ describe("browser export planning", () => {
       3_000,
       2
     );
-    expect(analysis).toContain("volumedetect");
+    expect(analysis[analysis.indexOf("-af") + 1]).toContain("volumedetect");
     expect(analysis.indexOf("-i")).toBeLessThan(analysis.indexOf("-ss"));
     expect(analysis.indexOf("-ss")).toBeLessThan(analysis.indexOf("-t"));
     expect(normalized).toContain("volume=2.000000dB");
@@ -576,6 +577,37 @@ describe("browser export planning", () => {
     expect(operations[1].join(" ")).not.toContain("split[");
     expect(dispose).toHaveBeenCalledOnce();
   });
+
+  it.each(["h264", "av1"])(
+    "seeks late trims at input only for %s when supported",
+    async (codec) => {
+      const commands: string[][] = [];
+      const engine = {
+        createSession: async () => ({
+          readVideoCodec: async () => codec,
+          transcode: async (args: (input: string) => string[]) => {
+            commands.push(args("input.mp4"));
+            return new Uint8Array([1, 2, 3]);
+          },
+          dispose: async () => undefined,
+        }),
+      } as unknown as BrowserFfmpegEngine;
+      await exportBrowserFile({
+        engine,
+        file: { name: "clip.mp4" } as File,
+        metadata,
+        settings: normalizeBrowserSettings({}),
+        mode: "advanced",
+        startTime: 12,
+        endTime: 20,
+      });
+      const order =
+        codec === "h264"
+          ? ["-ss", "12.000", "-i", "input.mp4"]
+          : ["-i", "input.mp4", "-ss", "12.000"];
+      expect(commands[0].slice(0, 4)).toEqual(order);
+    }
+  );
 
   it("maps FFmpeg progress across every adaptive browser encode pass", async () => {
     const progress: number[] = [];

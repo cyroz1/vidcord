@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 
-export function generateFixtures(directory) {
+export function generateFixtures(directory, { includeLongTrim = false } = {}) {
   const ffmpeg = process.env.FFMPEG_PATH || "ffmpeg";
   mkdirSync(directory, { recursive: true });
   const fixtures = [
@@ -26,6 +26,14 @@ export function generateFixtures(directory) {
       audio: "sine=frequency=660:sample_rate=44100:duration=6",
     },
   ];
+  if (includeLongTrim) {
+    fixtures.push({
+      path: path.join(directory, "sample-trim.mp4"),
+      video: "testsrc2=duration=18:size=960x540:rate=30",
+      audio: "sine=frequency=550:sample_rate=44100:duration=18",
+      duration: "18",
+    });
+  }
 
   for (const fixture of fixtures) {
     execFileSync(
@@ -44,7 +52,7 @@ export function generateFixtures(directory) {
         "-i",
         fixture.audio,
         "-t",
-        "6",
+        fixture.duration ?? "6",
         "-c:v",
         "libx264",
         "-preset",

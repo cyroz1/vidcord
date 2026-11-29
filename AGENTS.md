@@ -216,16 +216,16 @@ generated root entries in sync with the source browser code when publishing a br
 
 The WebAssembly binary is larger than Cloudflare's 25 MiB per-file static-asset limit. `web:build`
 therefore publishes the generated `.wasm` as `.wasm.gz`, and `src/web/ffmpegEngine.ts` decompresses
-it in the browser before loading FFmpeg. The desktop build prunes the browser-encoder assets and
-the browser-route chunks from `dist/` before bundling (`scripts/prune-desktop-dist.mjs`, wired
+it as a stream in the browser before loading FFmpeg. The desktop build prunes the browser-encoder
+assets and browser-route chunks from `dist/` before bundling (`scripts/prune-desktop-dist.mjs`, wired
 into `npm run build`), so desktop installers do not ship them; the uncompressed asset remains the
 fallback when the browser app runs outside the hosted site. `npm run preview` therefore builds
 the browser edition into the `site/.browser-build` staging directory and serves that, never the
 pruned desktop `dist/`. `npm run site:check` enforces the same per-file limit for future
 generated output.
 
-Browser encoder loads are abortable and bounded to two minutes. Encoding also has a four-minute
-progress-silence watchdog that tears down a stalled worker, with one automatic export retry.
+Browser encoder loads are abortable and bounded to two minutes. Worker requests also have a four-minute
+silence watchdog that tears down a stalled worker, with one automatic export retry.
 Inputs are capped at 512 MiB (shown as 512 MB), browser queues at 12 files, and exports estimated
 over 256 MiB require a memory-use confirmation. Single Advanced, Lossless Trim, and GIF/WebP
 exports attempt a best-effort browser clipboard write only up to 8 MiB with a two-second deadline;

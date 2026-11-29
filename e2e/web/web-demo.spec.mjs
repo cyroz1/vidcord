@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
   assertGifOutput,
@@ -179,6 +179,14 @@ test("browser demo controls, all export modes, batch, and real output files", as
   await exportAndSave(page, gifPath, { pageErrors, consoleErrors, timeoutMs: 45_000 });
   assertGifOutput(gifPath, { minDuration: 2, maxDuration: 4 });
 
+  await page.getByLabel("Output format").selectOption("webp");
+  const webpPath = path.join(outputDirectory, "browser-animated.webp");
+  await exportAndSave(page, webpPath, { pageErrors, consoleErrors, timeoutMs: 45_000 });
+  const webpBytes = readFileSync(webpPath);
+  expect(webpBytes.toString("ascii", 8, 12)).toBe("WEBP");
+  expect(webpBytes.includes("ANIM")).toBe(true);
+  expect(webpBytes.includes("ANMF")).toBe(true);
+
   // Batch queue selection, ordering, removal, import, and exports for both clips.
   await input.setInputFiles([sampleA, sampleB]);
   try {
@@ -306,3 +314,51 @@ async function exportAndSave(
   await download.saveAs(outputPath);
   await expect(page.locator('input[type="file"]')).toBeEnabled();
 }
+
+test("mobile deep trim shows measured encoding progress before download", async ({ browser }) => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+    userAgent:
+      "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 Chrome/128.0.0.0 Mobile Safari/537.36",
+    acceptDownloads: true,
+  });
+  try {
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    await page.route(/https:\/\/(api\.github\.com|img\.shields\.io)\/.*/, (route) => route.abort());
+    await page.goto("/#web-editor");
+    await expect(page).toHaveTitle(/vidcord/i);
+    await page.locator('input[type="file"]').setInputFiles(process.env.VIDCORD_E2E_SAMPLE_TRIM);
+    await page.getByRole("button", { name: "Advanced", exact: true }).click();
+    await expect(page.locator(".web-preview-time-overlay")).toContainText("18.0s");
+    await page.getByLabel("Trim start time").fill("9");
+    await page.getByLabel("Trim start time").press("Enter");
+    await page.getByLabel("Trim end time").fill("17");
+    await page.getByLabel("Trim end time").press("Enter");
+    await expect(page.getByLabel("Trim start time")).toHaveValue(/9(?:\.0+)?/);
+    await page.locator(".web-export-button").scrollIntoViewIfNeeded();
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+
+    const download = page.waitForEvent("download", { timeout: 120_000 });
+    await page.locator(".web-export-button").click();
+    const progress = page.getByRole("progressbar", { name: "Export progress" });
+    await expect(progress).toHaveAttribute("aria-valuetext", /frames.*speed/, { timeout: 30_000 });
+    await expect(progress).toHaveAttribute("aria-valuenow", /^(?:[1-9]|[1-9][0-9])$/);
+    await page.screenshot({ path: path.join(artifactsDirectory, "mobile-encoding.png") });
+    const outputPath = path.join(outputDirectory, "mobile-trim.mp4");
+    await (await download).saveAs(outputPath);
+    expect(
+      assertVideoOutput(outputPath, { minDuration: 7.8, maxDuration: 8.2 }).video.codec_name
+    ).toBe("h264");
+    await expect(progress).toHaveAttribute("aria-valuenow", "100");
+    await expect(page.locator(".web-progress-line")).toContainText("Downloaded");
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});

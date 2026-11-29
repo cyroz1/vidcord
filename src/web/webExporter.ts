@@ -20,6 +20,8 @@ import {
 } from "./exportPlan";
 import { progressFromMediaTime } from "./browserProgress";
 import {
+  formatClock,
+  formatFileSize,
   isMobileDevice,
   normalizeBrowserAudioTrackIndices,
   type BrowserVideoMetadata,
@@ -40,6 +42,8 @@ export type ExportProgressSegment = {
   start: number;
   /** Overall progress where the current operation ends (0-1). */
   end: number;
+  detail?: string;
+  measured?: boolean;
 };
 
 export type ExportProgressHandler = (
@@ -94,16 +98,34 @@ function operationProgressHandler(
   fullDurationSeconds?: number
 ): FfmpegProgressHandler {
   let lastProgress = 0;
-  return ({ progress, time }) => {
+  return ({ progress, time, frame, speed, bytes, stage }) => {
+    if (stage === "reading") {
+      onProgress?.(end, "Reading encoder output…", { start, end });
+      return;
+    }
     const safeProgress = progressFromMediaTime(
       time,
       durationSeconds,
       progress,
-      fullDurationSeconds
+      Number.isFinite(progress) ? fullDurationSeconds : undefined
     );
-    const monotonicProgress = Math.max(lastProgress, safeProgress);
+    const monotonicProgress = Math.max(lastProgress, Math.min(0.99, safeProgress));
     lastProgress = monotonicProgress;
-    onProgress?.(start + (end - start) * monotonicProgress, status, { start, end });
+    const detail = [];
+    if (Number.isFinite(time) && time >= 0) {
+      detail.push(
+        `${formatClock(Math.min(time / 1_000_000, durationSeconds))} / ${formatClock(durationSeconds)}`
+      );
+    }
+    if (frame && frame > 0) detail.push(`${frame.toLocaleString()} frames`);
+    if (speed && speed > 0) detail.push(`${speed.toFixed(2)}× speed`);
+    if (bytes && bytes > 0) detail.push(formatFileSize(bytes));
+    onProgress?.(start + (end - start) * monotonicProgress, status, {
+      start,
+      end,
+      detail: detail.join(" · "),
+      measured: monotonicProgress > 0,
+    });
   };
 }
 
@@ -157,9 +179,54 @@ export async function exportBrowserFile({
 
   try {
     const createSession = engineWithSession.createSession;
-    if (typeof createSession === "function") {
+    let stallRetries = 0;
+    // One shared stall-recovery budget for every phase (analysis,
+    // preflight, palette, render): a wedged worker is replaced with a
+    // fresh session and the caller retries its phase once. Returns false
+    // when recovery is unavailable or the budget is spent.
+    const recoverFromStall = async (): Promise<boolean> => {
+      if (stallRetries >= 1 || typeof createSession !== "function") return false;
+      stallRetries += 1;
+      await session?.dispose().catch(() => undefined);
       session = await createSession.call(engine, file);
+      return true;
+    };
+
+    if (typeof createSession === "function") {
+      try {
+        session = await createSession.call(engine, file);
+      } catch (error: unknown) {
+        if (!isEncoderStallError(error) || !(await recoverFromStall())) throw error;
+      }
     }
+
+    // H.264 supports accurate input seeking in the bundled core. Other
+    // codecs keep the decode-from-start path, including AV1 streams whose
+    // decoder may need a sequence header from the beginning of the file.
+    let canSeekInput = false;
+    if (mode !== "lossless" && plan.startTime >= 8 && session?.readVideoCodec) {
+      onProgress?.(0, "Checking video format…");
+      const canSeek = async () => (await session?.readVideoCodec?.()) === "h264";
+      try {
+        canSeekInput = await canSeek();
+      } catch (error: unknown) {
+        if (!isEncoderStallError(error) || !(await recoverFromStall())) throw error;
+        canSeekInput = await canSeek();
+      }
+    }
+
+    // Move the trim seek ahead of the first input, keeping other inputs
+    // (such as a GIF palette) and output options in their original order.
+    const seekInput = (args: string[]) => {
+      if (!canSeekInput || args[0] !== "-i") return args;
+      const seekIndex = args.indexOf("-ss", 2);
+      if (seekIndex < 0) return args;
+      return [
+        ...args.slice(seekIndex, seekIndex + 2),
+        ...args.slice(0, seekIndex),
+        ...args.slice(seekIndex + 2),
+      ];
+    };
 
     const transcodeFile = (
       argsForInput: (inputName: string) => string[],
@@ -167,7 +234,11 @@ export async function exportBrowserFile({
       progressHandler?: FfmpegProgressHandler
     ) =>
       session
-        ? session.transcode(argsForInput, outputName, progressHandler)
+        ? session.transcode(
+            (inputName) => seekInput(argsForInput(inputName)),
+            outputName,
+            progressHandler
+          )
         : engine.transcode(file, argsForInput, outputName, progressHandler);
     const runFile = (
       argsForInput: (inputName: string) => string[],
@@ -175,7 +246,11 @@ export async function exportBrowserFile({
       logHandler?: (message: string) => void
     ) =>
       session
-        ? session.run(argsForInput, progressHandler, logHandler)
+        ? session.run(
+            (inputName) => seekInput(argsForInput(inputName)),
+            progressHandler,
+            logHandler
+          )
         : engine.run(file, argsForInput, progressHandler, logHandler);
     const buildAnimatedImageArgs = (
       inputName: string,
@@ -208,25 +283,34 @@ export async function exportBrowserFile({
 
     if (mode === "lossless") {
       onProgress?.(0, "Encoding lossless trim…", { start: 0, end: 1 });
-      let bytes = await transcodeFile(
-        (inputName) =>
-          buildLosslessArgs(
-            inputName,
-            encodedName,
-            plan.startTime,
-            plan.endTime,
-            settings.removeAudio
-          ),
-        encodedName,
-        operationProgressHandler(
-          onProgress,
-          0,
-          1,
-          "Encoding lossless trim…",
-          plan.selectedDuration,
-          metadata.duration
-        )
-      );
+      const trim = () =>
+        transcodeFile(
+          (inputName) =>
+            buildLosslessArgs(
+              inputName,
+              encodedName,
+              plan.startTime,
+              plan.endTime,
+              settings.removeAudio
+            ),
+          encodedName,
+          operationProgressHandler(
+            onProgress,
+            0,
+            1,
+            "Encoding lossless trim…",
+            plan.selectedDuration,
+            metadata.duration
+          )
+        );
+      let bytes: Uint8Array<ArrayBuffer>;
+      try {
+        bytes = await trim();
+      } catch (error: unknown) {
+        if (!isEncoderStallError(error) || !(await recoverFromStall())) throw error;
+        onProgress?.(0, "Encoder stalled; retrying lossless trim…");
+        bytes = await trim();
+      }
       onProgress?.(1, "Finishing export…", { start: 0, end: 1 });
       const outputBytes = bytes.byteLength;
       const blob = new Blob([bytes], { type: extensionMimeType(plan.outputExtension) });
@@ -251,20 +335,7 @@ export async function exportBrowserFile({
     let bestAudioRemovedForCompatibility = false;
     let smallestOversizeBytes: number | null = null;
     let undersizeRetries = 0;
-    let stallRetries = 0;
     let lastOversizedBytes: Uint8Array<ArrayBuffer> | null = null;
-
-    // One shared stall-recovery budget for every phase (analysis,
-    // preflight, palette, render): a wedged worker is replaced with a
-    // fresh session and the caller retries its phase once. Returns false
-    // when recovery is unavailable or the budget is spent.
-    const recoverFromStall = async (): Promise<boolean> => {
-      if (stallRetries >= 1 || typeof createSession !== "function") return false;
-      stallRetries += 1;
-      await session?.dispose().catch(() => undefined);
-      session = await createSession.call(engine, file);
-      return true;
-    };
 
     const shouldAnalyzeAudio =
       settings.audioNormalize && selectedAudioTrackIndices.length > 0 && mode !== "gif";
@@ -278,13 +349,19 @@ export async function exportBrowserFile({
       plan.selectedDuration >=
         (mode === "gif" ? GIF_SAMPLE_MIN_DURATION_SECONDS : SIZE_SAMPLE_MIN_DURATION_SECONDS);
     const preflightSpan = shouldRunSizePreflight ? 0.06 : 0;
-    const encodingSpan = 1 - analysisEnd - preflightSpan;
+    const encodingStart = analysisEnd + preflightSpan;
+    const encodingSpan = 1 - encodingStart;
+    // Each pass can finish the export. Give the first pass most of the bar,
+    // and use the remaining space only when a size retry is actually needed.
+    const passBoundary = (passes: number) =>
+      passes >= maximumAttempts ? 1 : encodingStart + encodingSpan * (1 - 0.2 ** passes);
 
     if (shouldAnalyzeAudio) {
       onProgress?.(0, "Analyzing audio peak…", { start: 0, end: analysisEnd });
       const attemptAnalysis = async (): Promise<number | null> => {
         const analysisLog = await runFile(
-          (inputName) => buildAudioPeakAnalysisArgs(inputName, plan, selectedAudioTrackIndices),
+          (inputName) =>
+            buildAudioPeakAnalysisArgs(inputName, plan, selectedAudioTrackIndices, canSeekInput),
           operationProgressHandler(
             onProgress,
             0,
@@ -332,15 +409,6 @@ export async function exportBrowserFile({
       const preflightStart = analysisEnd;
       const preflightEnd = preflightStart + preflightSpan;
       const sampleOutputName = `size-sample.${plan.outputExtension}`;
-      const sampleProgress = operationProgressHandler(
-        onProgress,
-        preflightStart,
-        preflightEnd,
-        "Estimating output size…",
-        sampleDuration,
-        metadata.duration
-      );
-
       onProgress?.(preflightStart, "Estimating output size…", {
         start: preflightStart,
         end: preflightEnd,
@@ -352,17 +420,26 @@ export async function exportBrowserFile({
         const currentBitrate = bitrate;
         if (currentBitrate === null) return;
         let paletteName: string | undefined;
+        let sampleStart = preflightStart;
         if (mode === "gif" && settings.gifOutputFormat === "gif" && session?.prepareFile) {
           paletteName = "size-sample-palette.png";
-          const paletteEnd = preflightStart + preflightSpan * 0.35;
+          sampleStart = preflightStart + preflightSpan * 0.35;
           await session.prepareFile(
             (inputName) =>
-              buildGifPaletteArgs(inputName, paletteName!, metadata, settings, samplePlan, bitrate),
+              buildGifPaletteArgs(
+                inputName,
+                paletteName!,
+                metadata,
+                settings,
+                samplePlan,
+                bitrate,
+                canSeekInput
+              ),
             paletteName,
             operationProgressHandler(
               onProgress,
               preflightStart,
-              paletteEnd,
+              sampleStart,
               `Estimating ${gifOutputFormatLabel(settings.gifOutputFormat)} size…`,
               sampleDuration,
               metadata.duration
@@ -370,6 +447,10 @@ export async function exportBrowserFile({
           );
         }
 
+        onProgress?.(sampleStart, "Estimating output size…", {
+          start: sampleStart,
+          end: preflightEnd,
+        });
         const sampleBytes = await transcodeFile(
           (inputName) =>
             mode === "gif"
@@ -393,7 +474,14 @@ export async function exportBrowserFile({
                   selectedAudioTrackIndices
                 ),
           sampleOutputName,
-          sampleProgress
+          operationProgressHandler(
+            onProgress,
+            sampleStart,
+            preflightEnd,
+            "Estimating output size…",
+            sampleDuration,
+            metadata.duration
+          )
         );
         const projectedBytes = Math.ceil(
           (sampleBytes.byteLength * plan.selectedDuration * SIZE_SAMPLE_SAFETY_MARGIN) /
@@ -438,10 +526,9 @@ export async function exportBrowserFile({
     }
 
     for (let attempt = 0; attempt < maximumAttempts; attempt += 1) {
-      const attemptLabel = maximumAttempts > 1 ? ` · pass ${attempt + 1}/${maximumAttempts}` : "";
-      const attemptStart = analysisEnd + preflightSpan + (encodingSpan * attempt) / maximumAttempts;
-      const attemptEnd =
-        analysisEnd + preflightSpan + (encodingSpan * (attempt + 1)) / maximumAttempts;
+      const attemptLabel = attempt > 0 ? ` · size retry ${attempt}` : "";
+      const attemptStart = passBoundary(attempt);
+      const attemptEnd = passBoundary(attempt + 1);
       const imageLabel = gifOutputFormatLabel(settings.gifOutputFormat);
       const encodingStatus =
         mode === "gif" ? `Rendering ${imageLabel}${attemptLabel}` : `Encoding${attemptLabel}`;
@@ -453,11 +540,23 @@ export async function exportBrowserFile({
         if (mode !== "gif" || settings.gifOutputFormat !== "gif" || !session?.prepareFile) return;
         paletteName = `palette-${attempt}.png`;
         renderStart = attemptStart + (attemptEnd - attemptStart) * 0.4;
+        onProgress?.(attemptStart, `Building ${imageLabel} palette${attemptLabel}`, {
+          start: attemptStart,
+          end: renderStart,
+        });
         // A separate palette pass avoids buffering the entire decoded clip
         // behind palettegen's end-of-stream output in a split filter graph.
         await session.prepareFile(
           (inputName) =>
-            buildGifPaletteArgs(inputName, paletteName!, metadata, settings, plan, bitrate),
+            buildGifPaletteArgs(
+              inputName,
+              paletteName!,
+              metadata,
+              settings,
+              plan,
+              bitrate,
+              canSeekInput
+            ),
           paletteName,
           operationProgressHandler(
             onProgress,
@@ -481,8 +580,11 @@ export async function exportBrowserFile({
           throw error;
         }
       }
-      const transcode = (encodeSettings: BrowserSettings, gainDb: number | null) =>
-        transcodeFile(
+      const transcode = (encodeSettings: BrowserSettings, gainDb: number | null) => {
+        if (paletteName) {
+          onProgress?.(renderStart, encodingStatus, { start: renderStart, end: attemptEnd });
+        }
+        return transcodeFile(
           (inputName) =>
             mode === "gif"
               ? buildAnimatedImageArgs(
@@ -514,6 +616,7 @@ export async function exportBrowserFile({
             metadata.duration
           )
         );
+      };
       let bytes: Uint8Array<ArrayBuffer>;
       while (true) {
         const encodeSettings = {
@@ -588,9 +691,10 @@ export async function exportBrowserFile({
           mode !== "gif" &&
           bitrate !== null &&
           plan.targetSizeMb !== null &&
-          undersizeRetries < SIZE_UNDERSIZE_RETRY_LIMIT &&
+          undersizeRetries < (preferFastEncode ? 1 : SIZE_UNDERSIZE_RETRY_LIMIT) &&
           attempt + 1 < maximumAttempts &&
-          bytes.byteLength < plan.targetSizeMb * 1024 * 1024 * SIZE_REFINE_RATIO
+          bytes.byteLength <
+            plan.targetSizeMb * 1024 * 1024 * (preferFastEncode ? 0.85 : SIZE_REFINE_RATIO)
         ) {
           const nextBitrate = getFillBitrate(
             bitrate,
@@ -608,7 +712,7 @@ export async function exportBrowserFile({
       }
 
       if (bitrate !== null && plan.targetSizeMb !== null) {
-        lastOversizedBytes = bytes;
+        if (mode === "gif" && bestBytes === null) lastOversizedBytes = bytes;
         smallestOversizeBytes =
           smallestOversizeBytes === null
             ? bytes.byteLength

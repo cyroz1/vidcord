@@ -24,6 +24,7 @@ vi.mock("@ffmpeg/ffmpeg", () => ({
     deleteFile = vi.fn(async () => true);
     readFile = vi.fn(async () => new Uint8Array([1, 2, 3]));
     exec = vi.fn(async () => 0);
+    ffprobe = vi.fn(async () => -1);
   },
 }));
 
@@ -147,6 +148,57 @@ describe("browser encoder lifecycle", () => {
     await vi.advanceTimersByTimeAsync(120_000);
     await result;
     expect(engine.isLoaded).toBe(false);
+  });
+
+  it("reads the completed codec record when the WASM probe returns its default flag", async () => {
+    const session = await engine.createSession(file);
+    const ffmpeg = currentFfmpeg();
+    vi.mocked(ffmpeg.readFile).mockResolvedValueOnce("h264\n");
+    expect(await session.readVideoCodec?.()).toBe("h264");
+    expect(ffmpeg.deleteFile).toHaveBeenCalledWith("video-codec.txt");
+    await session.dispose();
+  });
+
+  it("uses structured reports when available and identifies the output transfer", async () => {
+    const session = await engine.createSession(file);
+    const ffmpeg = currentFfmpeg();
+    const log = (message: string) => {
+      const callbacks = (ffmpeg as unknown as { callbacks: Map<string, (event: unknown) => void> })
+        .callbacks;
+      callbacks.get("log")?.({ type: "stdout", message });
+    };
+    vi.mocked(ffmpeg.exec).mockImplementationOnce(async () => {
+      log("frame=48");
+      log("speed=1.2x");
+      log("total_size=8192\nout_time_us=1600000\nprogress=continue");
+      return 0;
+    });
+    const onProgress = vi.fn();
+    await session.transcode((input) => ["-i", input, "out.mp4"], "out.mp4", onProgress);
+    expect(ffmpeg.exec).toHaveBeenCalledWith(expect.arrayContaining(["-progress", "pipe:1"]));
+    expect(onProgress).toHaveBeenNthCalledWith(1, {
+      progress: Number.NaN,
+      time: 1_600_000,
+      speed: 1.2,
+      frame: 48,
+      bytes: 8192,
+    });
+    expect(onProgress).toHaveBeenNthCalledWith(2, expect.objectContaining({ stage: "reading" }));
+    await session.dispose();
+  });
+
+  it("tears down a worker that stops responding during output transfer", async () => {
+    vi.useFakeTimers();
+    const session = await engine.createSession(file);
+    vi.mocked(currentFfmpeg().readFile).mockImplementationOnce(() => new Promise(() => {}));
+    const output = session.transcode((input) => ["-i", input, "out.mp4"], "out.mp4");
+    const error = output.catch((failure: unknown) => failure);
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    expect(isEncoderStallError(await error)).toBe(true);
+    expect(engine.isLoaded).toBe(false);
+    await session.dispose();
+    await engine.load();
+    expect(engine.isLoaded).toBe(true);
   });
 
   it("mounts the original File without reading it into a full input buffer", async () => {

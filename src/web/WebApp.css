@@ -927,6 +927,7 @@
 
 .web-progress-eta {
   align-self: flex-end;
+  text-align: end;
   color: var(--web-muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -1291,6 +1292,10 @@
   .web-app * {
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .web-progress-track.indeterminate span {
+    animation: none;
   }
 }
 

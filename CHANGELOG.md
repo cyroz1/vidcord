@@ -3,6 +3,17 @@
 Release dates are taken from the corresponding repository release tags. The duplicate
 numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
+## v7.9
+
+### Browser exports
+
+- Live export progress shows encoded time, frames, processing speed, and output size when
+  available. The editor names the current step and shows elapsed time while measuring progress.
+- Long H.264 trims seek directly to the selected range, and phones spend less time rerunning
+  exports that already fit the target. Encoder startup streams decompression to reduce memory use.
+- The editor recovers from stalled output reads and lossless trims, and GIF palette generation
+  uses the selected range without requiring an input seek on AV1 clips.
+
 ## v7.8
 
 ### Desktop interface

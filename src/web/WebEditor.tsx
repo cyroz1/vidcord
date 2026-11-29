@@ -327,6 +327,8 @@ export default function WebEditor({
   const [wasmLoading, setWasmLoading] = useState(false);
   const [encoderPreloading, setEncoderPreloading] = useState(false);
   const [encoderLoadProgress, setEncoderLoadProgress] = useState<number | null>(null);
+  const [encodeDetail, setEncodeDetail] = useState("");
+  const [hasMeasuredEncodeProgress, setHasMeasuredEncodeProgress] = useState(false);
   const [eta, setEta] = useState("Ready");
   const [lastExport, setLastExport] = useState<{ name: string; bytes: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -344,7 +346,11 @@ export default function WebEditor({
   const exportUiUpdatedAtRef = useRef(0);
   const exportUiStatusRef = useRef("");
   const exportSegmentRef = useRef<{ key: string; startedAt: number } | null>(null);
-  const encoderLoadSampleRef = useRef<{ bytes: number; startedAt: number } | null>(null);
+  const encoderLoadSampleRef = useRef<{
+    bytes: number;
+    startedAt: number;
+    updatedAt: number;
+  } | null>(null);
   const encoderWarmupStartedRef = useRef(false);
   const componentMountedRef = useRef(true);
   const engineRef = useRef<BrowserFfmpegEngine | null>(null);
@@ -419,10 +425,13 @@ export default function WebEditor({
       }
 
       const { loadedBytes, totalBytes } = loadProgress;
+      const now = Date.now();
       if (!encoderLoadSampleRef.current || loadedBytes < encoderLoadSampleRef.current.bytes) {
-        encoderLoadSampleRef.current = { bytes: loadedBytes, startedAt: Date.now() };
+        encoderLoadSampleRef.current = { bytes: loadedBytes, startedAt: now, updatedAt: 0 };
       }
       const sample = encoderLoadSampleRef.current;
+      if (now - sample.updatedAt < 100 && loadedBytes !== totalBytes) return;
+      sample.updatedAt = now;
       const percent =
         totalBytes && totalBytes > 0
           ? Math.max(0, Math.min(100, (loadedBytes / totalBytes) * 100))
@@ -435,7 +444,7 @@ export default function WebEditor({
       );
       setEta(
         totalBytes && totalBytes > 0
-          ? formatDownloadEta(loadedBytes, totalBytes, sample.bytes, Date.now() - sample.startedAt)
+          ? formatDownloadEta(loadedBytes, totalBytes, sample.bytes, now - sample.startedAt)
           : "ETA: estimating…"
       );
     },
@@ -452,6 +461,8 @@ export default function WebEditor({
     setProgress(0);
     setExportStatus("Ready");
     setEta("Ready");
+    setEncodeDetail("");
+    setHasMeasuredEncodeProgress(false);
   }, []);
 
   const readCachedMetadata = useCallback(
@@ -1146,7 +1157,7 @@ export default function WebEditor({
       videoRef.current?.pause();
       setIsExporting(true);
       setWasmLoading(true);
-      setEncoderLoadProgress(0);
+      setEncoderLoadProgress(null);
       encoderLoadSampleRef.current = null;
       exportProgressRef.current = 0;
       exportUiUpdatedAtRef.current = 0;
@@ -1154,7 +1165,9 @@ export default function WebEditor({
       exportSegmentRef.current = null;
       setProgress(0);
       setExportStatus("Loading the local browser encoder…");
-      setEta("Downloading encoder…");
+      setEta("Preparing encoder…");
+      setHasMeasuredEncodeProgress(false);
+      setEncodeDetail("");
       setLastExport(null);
       const exportSettings =
         batchMode && !standardFpsOptions.some((option) => option.value === settings.fps)
@@ -1205,6 +1218,9 @@ export default function WebEditor({
             );
             // A finished earlier file must not leave its ETA label behind.
             setEta("ETA: estimating…");
+            setEncodeDetail("");
+            setHasMeasuredEncodeProgress(false);
+            exportSegmentRef.current = null;
             const result = await exportBrowserFile({
               engine,
               file,
@@ -1216,6 +1232,7 @@ export default function WebEditor({
               endTime: fileEnd,
               fileIndex: index,
               onProgress: (value, status, segment) => {
+                if (controller.signal.aborted) return;
                 const fileProgress = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
                 // The bar tracks the whole export, while ETA follows the
                 // current operation segment such as one encoding pass.
@@ -1234,7 +1251,7 @@ export default function WebEditor({
                 // Reserve the last 5% of each file's share for output checks
                 // and browser delivery. This keeps a completed encode pass
                 // from showing 100% while the export is still running.
-                const exportPercent = ((index + Math.min(fileProgress, 0.95)) / totalFiles) * 100;
+                const exportPercent = ((index + fileProgress * 0.95) / totalFiles) * 100;
                 const nextStatus =
                   totalFiles > 1 ? `${status} · ${index + 1}/${totalFiles}` : status;
                 exportProgressRef.current = passPercent;
@@ -1246,7 +1263,9 @@ export default function WebEditor({
                 ) {
                   exportUiUpdatedAtRef.current = now;
                   exportUiStatusRef.current = nextStatus;
-                  setProgress(exportPercent);
+                  setProgress((previous) => Math.max(previous, exportPercent));
+                  setHasMeasuredEncodeProgress(segment?.measured ?? false);
+                  setEncodeDetail(segment?.detail ?? "");
                   setExportStatus(nextStatus);
                   setEta(
                     formatPassEta({
@@ -1438,12 +1457,13 @@ export default function WebEditor({
     : plan
       ? plan.summary
       : "Choose a video to preview the export";
-  const displayedProgress =
-    (wasmLoading || encoderPreloading) && encoderLoadProgress !== null
-      ? encoderLoadProgress
-      : progress;
-  const indeterminateEncoderLoad =
-    (wasmLoading || encoderPreloading) && encoderLoadProgress === null;
+  const encoderLoading = wasmLoading || encoderPreloading;
+  const displayedProgress = encoderLoading ? (encoderLoadProgress ?? 0) : progress;
+  const displayedPercent = Math.floor(Math.max(0, Math.min(100, displayedProgress)));
+  const progressStatus = encoderPreloading ? "Preparing the local browser encoder…" : exportStatus;
+  const indeterminateProgress = encoderLoading
+    ? encoderLoadProgress === null
+    : isExporting && !hasMeasuredEncodeProgress;
 
   return (
     <>
@@ -2198,41 +2218,30 @@ export default function WebEditor({
               </button>
 
               {(isExporting || wasmLoading || encoderPreloading || progress > 0 || lastExport) && (
-                <div className="web-progress-panel" aria-live="polite">
+                <div className="web-progress-panel">
                   <div className="web-progress-line">
-                    <span>
-                      {encoderPreloading ? "Preparing the local browser encoder…" : exportStatus}
-                    </span>
-                    <strong>
-                      {indeterminateEncoderLoad ? "…" : `${Math.round(displayedProgress)}%`}
-                    </strong>
+                    <span role="status">{progressStatus}</span>
+                    <strong>{indeterminateProgress ? "…" : `${displayedPercent}%`}</strong>
                   </div>
                   <div
-                    className={`web-progress-track${indeterminateEncoderLoad ? " indeterminate" : ""}`}
+                    className={`web-progress-track${indeterminateProgress ? " indeterminate" : ""}`}
                     role="progressbar"
-                    aria-label={
-                      wasmLoading || encoderPreloading
-                        ? "Browser encoder loading"
-                        : "Export progress"
-                    }
+                    aria-label={encoderLoading ? "Browser encoder loading" : "Export progress"}
                     aria-valuemin={0}
                     aria-valuemax={100}
-                    aria-valuenow={
-                      indeterminateEncoderLoad
-                        ? undefined
-                        : Math.round(Math.max(0, Math.min(100, displayedProgress)))
-                    }
-                    aria-valuetext={
-                      indeterminateEncoderLoad
-                        ? encoderPreloading
-                          ? "Preparing the local browser encoder"
-                          : exportStatus
-                        : `${Math.round(displayedProgress)}% complete, ${eta}`
-                    }
+                    aria-valuenow={indeterminateProgress ? undefined : displayedPercent}
+                    aria-valuetext={[
+                      progressStatus,
+                      indeterminateProgress ? "" : `${displayedPercent}% complete`,
+                      !encoderPreloading ? eta : "",
+                      isExporting && !encoderLoading ? encodeDetail : "",
+                    ]
+                      .filter(Boolean)
+                      .join(", ")}
                   >
                     <span
                       style={{
-                        width: indeterminateEncoderLoad
+                        width: indeterminateProgress
                           ? undefined
                           : `${Math.max(0, Math.min(100, displayedProgress))}%`,
                       }}
@@ -2240,6 +2249,7 @@ export default function WebEditor({
                   </div>
                   <span className="web-progress-eta">
                     {encoderPreloading ? "Preparing on this device…" : eta}
+                    {isExporting && !encoderLoading && encodeDetail && ` · ${encodeDetail}`}
                   </span>
                   {lastExport && !isExporting && (
                     <span className="web-last-export">

@@ -105,5 +105,8 @@ export function formatPassEta(args: {
   const fileDone = Number.isFinite(args.fileProgress) && args.fileProgress >= 1;
   if (fileDone) return "Finishing export…";
   if (args.passPercent >= 100) return "Checking output…";
+  if (args.passPercent <= 0 && args.elapsedMs >= 1000) {
+    return `Elapsed: ${formatClock(args.elapsedMs / 1000)}`;
+  }
   return formatBrowserEta(args.passPercent, args.elapsedMs);
 }

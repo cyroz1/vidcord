@@ -326,12 +326,15 @@ queue reordering, removal, and retrying failed or cancelled files without
 rerunning completed downloads. Cancellation also stops encoder loading and
 metadata reads. It does not expose per-file batch trim fields or a batch preview
 timeline. After metadata is ready, the editor warms the local encoder and shows
-encoder-load and export-stage progress. It warns before exports estimated to
-need substantial memory; phones use a faster x264 preset to reduce encode time.
+encoder-load and export-stage progress. During encoding, the editor shows
+processed time, frame count, speed, and output size when FFmpeg reports them.
+It shows elapsed time while a stage has no usable progress reading. It warns
+before exports estimated to need substantial memory. Phones use a faster x264
+preset and limit repeat passes when a file already fits the size cap.
 
 If a browser audio decoder or filter is incompatible, the exporter can retry
 without normalization or audio and reports that change. A worker that stops
-emitting progress for four minutes is stopped, with one automatic export retry.
+responding for four minutes is stopped, with one automatic export retry.
 
 The browser encoder is intentionally fixed to `libx264` in WebAssembly. Advanced
 mode can set a custom target size, resolution, and FPS, and can select source

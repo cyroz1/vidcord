@@ -25,7 +25,9 @@ function run(command, args, environment) {
 
 try {
   mkdirSync(artifactsDirectory, { recursive: true });
-  const [sampleA, sampleB] = generateFixtures(path.join(runDirectory, "inputs"));
+  const [sampleA, sampleB, sampleTrim] = generateFixtures(path.join(runDirectory, "inputs"), {
+    includeLongTrim: true,
+  });
   const environment = {
     ...process.env,
     VIDCORD_E2E_ROOT: runDirectory,
@@ -38,7 +40,12 @@ try {
     run(
       process.execPath,
       ["node_modules/@playwright/test/cli.js", "test", "--config", "e2e/web/playwright.config.mjs"],
-      { ...environment, VIDCORD_E2E_SAMPLE_A: sampleA, VIDCORD_E2E_SAMPLE_B: sampleB }
+      {
+        ...environment,
+        VIDCORD_E2E_SAMPLE_A: sampleA,
+        VIDCORD_E2E_SAMPLE_B: sampleB,
+        VIDCORD_E2E_SAMPLE_TRIM: sampleTrim,
+      }
     );
   }
 } finally {

@@ -331,15 +331,19 @@ export function parsePeakNormalizationGain(log: string): number | null {
 export function buildAudioPeakAnalysisArgs(
   inputName: string,
   plan: ExportPlan,
-  audioTrackIndices: readonly number[] = [0]
+  audioTrackIndices: readonly number[] = [0],
+  seekInput = false
 ): string[] {
   // Re-encoded browser passes open the source before applying the selected range.
   // Input-side seeking can hand the AV1 decoder a packet without its sequence header.
+  const seek = ["-ss", plan.startTime.toFixed(3)];
+  const input = ["-i", inputName];
+  const peakFilter =
+    !seekInput && plan.startTime > 0
+      ? `atrim=start=${plan.startTime.toFixed(3)}:end=${plan.endTime.toFixed(3)},volumedetect`
+      : "volumedetect";
   return [
-    "-i",
-    inputName,
-    "-ss",
-    plan.startTime.toFixed(3),
+    ...(seekInput ? [...seek, ...input] : [...input, ...seek]),
     "-t",
     plan.selectedDuration.toFixed(3),
     "-vn",
@@ -347,7 +351,7 @@ export function buildAudioPeakAnalysisArgs(
     "-dn",
     ...audioTrackIndices.flatMap((index) => ["-map", `0:a:${index}?`]),
     "-af",
-    "volumedetect",
+    peakFilter,
     "-f",
     "null",
     "-",
@@ -460,7 +464,8 @@ export function buildGifPaletteArgs(
   metadata: BrowserVideoMetadata,
   settings: BrowserSettings,
   plan: ExportPlan,
-  qualityBitrateKbps: number | null
+  qualityBitrateKbps: number | null,
+  seekInput = false
 ): string[] {
   const { visual, colors } = gifFilters(
     metadata,
@@ -469,15 +474,18 @@ export function buildGifPaletteArgs(
     plan.targetHeight ?? 480,
     qualityBitrateKbps
   );
+  // Limit decoding to the selected end, then feed only selected frames to
+  // palettegen. A codec that needs headers from the beginning never seeks.
+  const start = seekInput ? 0 : plan.startTime;
+  const paletteFilter = `${start > 0 ? `trim=start=${start.toFixed(3)},setpts=PTS-STARTPTS,` : ""}${visual},palettegen=max_colors=${colors}:stats_mode=diff`;
   return [
-    "-ss",
-    plan.startTime.toFixed(3),
+    ...(seekInput ? ["-ss", plan.startTime.toFixed(3)] : []),
     "-t",
-    plan.selectedDuration.toFixed(3),
+    (start + plan.selectedDuration).toFixed(3),
     "-i",
     inputName,
     "-vf",
-    `${visual},palettegen=max_colors=${colors}:stats_mode=diff`,
+    paletteFilter,
     "-frames:v",
     "1",
     paletteName,
