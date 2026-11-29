@@ -1148,8 +1148,9 @@ fn read_clipboard_file_paths_platform(_app: &AppHandle) -> Vec<String> {
     if let Some(items) = pasteboard.pasteboardItems() {
         for item in items.iter() {
             if let Some(url_string) = item.stringForType(&file_url_type) {
-                if let Ok(path) =
-                    url::Url::parse(&url_string.to_string()).and_then(|url| url.to_file_path())
+                if let Some(path) = url::Url::parse(&url_string.to_string())
+                    .ok()
+                    .and_then(|url| url.to_file_path().ok())
                 {
                     paths.push(path.to_string_lossy().into_owned());
                 }
