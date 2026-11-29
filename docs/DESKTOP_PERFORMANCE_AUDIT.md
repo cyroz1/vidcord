@@ -107,7 +107,14 @@ The backend keyframe cache has a separate 100,000-entry limit across its files.
 | Native Linux ARM64 scaled Wayland | The short-display layout scenario passed. |
 | Native Linux ARM64 end-to-end | Startup, import errors, mode and settings controls, snapshot, and standard MP4 export passed during the audit. Full Wayland and X11-backed runs were interrupted by SIGSEGV in the host's WebKitGTK 2.47.3 Web process. Focused native runs reproduced the Web process failure on both builds with H.264 and, independently, with a video-only VP8 WebM using the host GStreamer plugins. |
 | Native Linux ARM64 export commands | Passed. Single HDR conversion and a Batch containing HDR and SDR inputs produced the requested frame rates. Lossless Trim, GIF, and animated WebP outputs passed container or stream inspection. |
-| macOS and Windows | Native validation pending. The macOS scrub sequence is covered by a decoder backpressure unit test and by the real-media WebKit browser check on Linux. |
+| Native CI on `2530950` | All macOS, Windows, Linux, and scaled Wayland UI jobs passed. The macOS log confirmed that repeated scrubs settled at the final drag position. All five installer builds passed. [UI tests](https://github.com/cyroz1/vidcord/actions/runs/46288548942) · [Builds](https://github.com/cyroz1/vidcord/actions/runs/46288548922) |
+
+The first CI run flagged two Rust dependencies in the existing lockfile.
+The follow-up updates `cookie` from 0.18.1 to 0.18.3 and `url` from 2.5.8
+to 2.5.9. Cargo also resolved `form_urlencoded` to the version required by
+`url` 2.5.9. The local Rust audit passed after those updates.
+[Cookie advisory](https://rustsec.org/advisories/RUSTSEC-2026-0594.html) ·
+[URL advisory](https://rustsec.org/advisories/RUSTSEC-2026-0592.html)
 
 The Linux test host gained Oracle Linux GStreamer and desktop test packages. A libav decoder
 from Ubuntu was loaded from a temporary directory for media testing because the host originally
