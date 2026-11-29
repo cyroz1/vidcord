@@ -37,7 +37,12 @@ import {
   type ExportPlan,
 } from "./exportPlan";
 import type { BrowserEncoderLoadProgress, BrowserFfmpegEngine } from "./ffmpegEngine";
-import { describeInputPlaybackError, getInputCompatibility } from "./inputCompatibility";
+import {
+  BrowserAv1ExportError,
+  describeInputPlaybackError,
+  getInputCompatibility,
+  isAv1DecodeError,
+} from "./inputCompatibility";
 import { buildKeyframeProbeArgs, parseKeyframeTimes } from "./keyframes";
 import { formatDownloadEta, formatPassEta, progressInSegment } from "./browserProgress";
 import { effectiveBrowserExportMode, shouldCopyBrowserExport } from "./webExportState";
@@ -728,7 +733,12 @@ export default function WebEditor({
       })
       .catch((error: unknown) => {
         if (generation !== keyframeProbeGenerationRef.current) return;
-        const message = probeLimitError ?? String(error);
+        const diagnostic = String(error);
+        const message =
+          probeLimitError ??
+          (isAv1DecodeError(diagnostic)
+            ? "The browser could not read the AV1 keyframes. Use Lossless Trim in the desktop app."
+            : diagnostic);
         setLosslessKeyframes([]);
         setLosslessKeyframesLoading(false);
         setLosslessKeyframeError(message);
@@ -1198,6 +1208,7 @@ export default function WebEditor({
         setEncoderLoadProgress(null);
         let completed = 0;
         let failed = 0;
+        let av1Failed = 0;
         let oversized = false;
         let normalizationSkipped = false;
         let audioRemovedForCompatibility = false;
@@ -1302,6 +1313,7 @@ export default function WebEditor({
           } catch (error: unknown) {
             if (controller.signal.aborted || !batchMode) throw error;
             failed += 1;
+            if (error instanceof BrowserAv1ExportError) av1Failed += 1;
             setQueueStatuses((current) => ({ ...current, [item.id]: "failed" }));
           }
           // Each completed file advances the batch bar after its browser
@@ -1323,8 +1335,10 @@ export default function WebEditor({
                   : "Downloaded successfully"
         );
         const warnings = [
-          failed > 0 &&
-            `${failed} could not be exported. Retry the failed items or try them in the desktop app.`,
+          av1Failed > 0 &&
+            `${av1Failed} AV1 ${av1Failed === 1 ? "file requires" : "files require"} the desktop app for compression.`,
+          failed > av1Failed &&
+            `${failed - av1Failed} could not be exported. Retry the failed items or try them in the desktop app.`,
           oversized && "Some outputs are still above the selected size target.",
           audioRemovedForCompatibility &&
             "Audio was removed from exports whose source audio could not be encoded in the browser.",
@@ -1360,7 +1374,7 @@ export default function WebEditor({
         } else {
           setExportStatus("Export failed");
           setEta("Unavailable");
-          showNotice("error", String(error));
+          showNotice("error", error instanceof Error ? error.message : String(error));
         }
       } finally {
         exportControllerRef.current = null;
@@ -1496,7 +1510,8 @@ export default function WebEditor({
               <strong>Playback support on this device</strong>
               <p>
                 These checks use common codec profiles. Exact support depends on the file’s profile,
-                container, and audio tracks.
+                container, and audio tracks. Browser export uses a separate encoder. Use the desktop
+                app to re-encode AV1, even when playback is supported.
               </p>
               <dl>
                 {inputCompatibility.map(({ label, reportedSupported }) => (

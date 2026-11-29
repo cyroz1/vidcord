@@ -293,8 +293,10 @@ encoder. Lossless Trim prefers `.mp4` and can use the validated source video
 extension when the source container is the compatible stream-copy choice. GIF
 Mode creates an animated `.gif` or `.webp`, according to the selected output format.
 
-The browser edition accepts video files that the browser can decode. It recognizes
-common video extensions including MP4, MOV, MKV, AVI, WebM, FLV, WMV, M4V, MPEG,
+Browser preview depends on the browser’s playback support. Re-encoding also
+requires a decoder in the bundled FFmpeg WebAssembly build. AV1 can be previewed
+where the browser supports it. Use the desktop app with an AV1-capable FFmpeg
+build to re-encode it. The browser editor recognizes common video extensions including MP4, MOV, MKV, AVI, WebM, FLV, WMV, M4V, MPEG,
 MPG, and OGV, but a browser may reject a container or codec that the desktop
 FFmpeg build can read.
 

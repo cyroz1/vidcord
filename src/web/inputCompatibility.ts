@@ -34,3 +34,18 @@ export function describeInputPlaybackError(file: Pick<File, "type">, code?: numb
       : `This browser could not open ${subject} on this device. Its codec or container may be unsupported, or the file may be damaged.`;
   return `${reason} See Input codec compatibility near the editor heading.`;
 }
+
+export class BrowserAv1ExportError extends Error {
+  constructor() {
+    super(
+      "Browser export can’t re-encode AV1, even if your browser can play it. Use the desktop app with an AV1-capable FFmpeg build."
+    );
+    this.name = "BrowserAv1ExportError";
+  }
+}
+
+export function isAv1DecodeError(message: string): boolean {
+  return /\[av1 @ [^\r\n]*?(missing sequence header|failed to get pixel format|hardware accelerated av1 decoding)/i.test(
+    message
+  );
+}

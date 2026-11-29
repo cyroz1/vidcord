@@ -1199,6 +1199,9 @@
   bottom: 22px;
   z-index: 20;
   max-width: min(420px, calc(100vw - 44px));
+  max-height: min(50dvh, 20rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
   padding: 12px 15px;
   border: 1px solid var(--web-border);
   border-radius: 10px;

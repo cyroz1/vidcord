@@ -18,13 +18,13 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 ### Browser exports
 
 - A popover beside the browser editor lists input codec support reported by the current
-  device. File compatibility errors stay visible next to Export.
+  device. It distinguishes AV1 playback from browser re-encoding. AV1 compression
+  shows a short explanation and points to the desktop app.
 - Live export progress shows encoded time, frames, processing speed, and output size when
   available. The editor names the current step and shows elapsed time while measuring progress.
 - Long H.264 trims seek directly to the selected range, and phones spend less time rerunning
   exports that already fit the target. Encoder startup streams decompression to reduce memory use.
-- The editor recovers from stalled output reads and lossless trims, and GIF palette generation
-  uses the selected range without requiring an input seek on AV1 clips.
+- The editor recovers from stalled output reads and lossless trims.
 
 ## v7.8
 

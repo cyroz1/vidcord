@@ -384,6 +384,7 @@ test.describe("codec compatibility popover", () => {
     await expect(panel).toBeHidden();
     await trigger.click();
     await expect(panel).toBeVisible();
+    await expect(panel).toContainText("Use the desktop app to re-encode AV1");
     await expect(
       compatibility.locator("dl div").filter({ hasText: "HEVC (H.265) in MP4" })
     ).toContainText("Support not reported");

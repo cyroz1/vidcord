@@ -578,7 +578,7 @@ describe("browser export planning", () => {
     expect(dispose).toHaveBeenCalledOnce();
   });
 
-  it.each(["h264", "av1"])(
+  it.each(["h264", "vp9"])(
     "seeks late trims at input only for %s when supported",
     async (codec) => {
       const commands: string[][] = [];
@@ -608,6 +608,55 @@ describe("browser export planning", () => {
       expect(commands[0].slice(0, 4)).toEqual(order);
     }
   );
+
+  it.each(["compress", "advanced", "gif"] as const)(
+    "blocks AV1 %s before starting a decode pass",
+    async (mode) => {
+      const transcode = vi.fn();
+      const dispose = vi.fn(async () => undefined);
+      const engine = {
+        createSession: async () => ({ readVideoCodec: async () => "av1", transcode, dispose }),
+      } as unknown as BrowserFfmpegEngine;
+      await expect(
+        exportBrowserFile({
+          engine,
+          file: { name: "clip.mp4" } as File,
+          metadata,
+          settings,
+          mode,
+          startTime: 0,
+          endTime: 5,
+        })
+      ).rejects.toThrow("Browser export can’t re-encode AV1");
+      expect(transcode).not.toHaveBeenCalled();
+      expect(dispose).toHaveBeenCalledOnce();
+    }
+  );
+
+  it("reports AV1 decode failures when codec probing returns no result", async () => {
+    const transcode = vi.fn(async () => {
+      throw new Error("[av1 @ 0x12] Missing Sequence Header.\n[aac @ 0x23] Error");
+    });
+    const engine = {
+      createSession: async () => ({
+        readVideoCodec: async () => null,
+        transcode,
+        dispose: async () => undefined,
+      }),
+    } as unknown as BrowserFfmpegEngine;
+    await expect(
+      exportBrowserFile({
+        engine,
+        file: { name: "clip.mp4" } as File,
+        metadata,
+        settings,
+        mode: "advanced",
+        startTime: 0,
+        endTime: 5,
+      })
+    ).rejects.toThrow("Browser export can’t re-encode AV1");
+    expect(transcode).toHaveBeenCalledOnce();
+  });
 
   it("maps FFmpeg progress across every adaptive browser encode pass", async () => {
     const progress: number[] = [];

@@ -28,6 +28,7 @@ import {
 } from "./webMedia";
 import type { BrowserMode, BrowserSettings } from "./webSettings";
 import { gifOutputFormatLabel } from "../gifOutputFormat";
+import { BrowserAv1ExportError, isAv1DecodeError } from "./inputCompatibility";
 
 const SIZE_SAMPLE_MIN_DURATION_SECONDS = 120;
 const SIZE_SAMPLE_DURATION_SECONDS = 4;
@@ -200,20 +201,23 @@ export async function exportBrowserFile({
       }
     }
 
-    // H.264 supports accurate input seeking in the bundled core. Other
-    // codecs keep the decode-from-start path, including AV1 streams whose
-    // decoder may need a sequence header from the beginning of the file.
-    let canSeekInput = false;
-    if (mode !== "lossless" && plan.startTime >= 8 && session?.readVideoCodec) {
+    // Probe the actual file because playback support is separate from the
+    // bundled encoder. H.264 can also use fast input-side seeking.
+    let inputCodec: string | null = null;
+    if (mode !== "lossless" && session?.readVideoCodec) {
       onProgress?.(0, "Checking video format…");
-      const canSeek = async () => (await session?.readVideoCodec?.()) === "h264";
+      const readInputCodec = async () => (await session?.readVideoCodec?.()) ?? null;
       try {
-        canSeekInput = await canSeek();
+        inputCodec = await readInputCodec();
       } catch (error: unknown) {
         if (!isEncoderStallError(error) || !(await recoverFromStall())) throw error;
-        canSeekInput = await canSeek();
+        inputCodec = await readInputCodec();
       }
+      // The core only provides FFmpeg's hardware-dependent AV1 decoder.
+      // The browser's playback decoder is separate from the WASM worker.
+      if (inputCodec === "av1") throw new BrowserAv1ExportError();
     }
+    const canSeekInput = plan.startTime >= 8 && inputCodec === "h264";
 
     // Move the trim seek ahead of the first input, keeping other inputs
     // (such as a GIF palette) and output options in their original order.
@@ -647,6 +651,8 @@ export async function exportBrowserFile({
             continue;
           }
 
+          // Decode errors can resemble audio failures elsewhere in the same log.
+          if (!bestBytes && isAv1DecodeError(errorMessage)) throw new BrowserAv1ExportError();
           const audioCompatibilityFailure = isAudioCompatibilityError(errorMessage);
 
           if (shouldAnalyzeAudio && audioCompatibilityFailure && !normalizationSkipped) {
@@ -759,6 +765,11 @@ export async function exportBrowserFile({
       );
     }
     throw new Error("The video export did not produce an output file.");
+  } catch (error: unknown) {
+    if (mode !== "lossless" && isAv1DecodeError(String(error))) {
+      throw new BrowserAv1ExportError();
+    }
+    throw error;
   } finally {
     if (session) await session.dispose().catch(() => undefined);
   }
