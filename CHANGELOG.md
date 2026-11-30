@@ -12,6 +12,9 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
   from a browser or chat app is staged automatically and loads the same way.
 - A new Latest Recording button on the start screen loads the newest game recording from your
   Videos folder, including Game Bar Captures, GeForce Experience, Radeon ReLive, and OBS output.
+- Batch mode's encoding settings row now stacks the Encoder caption above its select, aligned
+  with the Discord target, Crop, and FPS fields, and long encoder names no longer run under
+  the dropdown chevron.
 
 ### Desktop performance
 

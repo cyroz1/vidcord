@@ -1483,7 +1483,7 @@ select optgroup {
 }
 
 /* Chevron clearance for the Compress row in single-file modes (Batch
-   keeps its frozen geometry below): the shared sizing above reserves
+   carries the same clearance in its own rules below): the shared sizing above reserves
    9px of right padding, but the chevron glyph is 12px wide and sits
    3px from the right edge, so a select's label ran underneath it and
    its last glyph was hidden ("AMD (h264_amf)" read as "AMD (h264_amf",
@@ -1533,46 +1533,16 @@ select optgroup {
   background-position: right 2px center;
 }
 
-/* Batch keeps its existing compact geometry by flattening the heading
-   and encoder-row wrappers with display: contents. This leaves the
-   label, badge, select, and buttons in their original single-row order. */
+/* Batch uses the same stacked encoder layout as single-file modes: the
+   Encoder caption sits above its select, aligned with the Discord target,
+   Crop, and FPS captions. Batch previously flattened the heading and
+   encoder-row wrappers with display: contents, which left the caption
+   inline beside the select, vertically centered against the taller
+   stacked fields, so the row read as misaligned. */
 .app[data-workflow-mode="batch"] .compress-settings-row .encoder-field {
-  flex-direction: row;
-  align-items: center;
-  gap: 4px;
-}
-
-.app[data-workflow-mode="batch"]:not([data-compact-narrow]) .compress-settings-row .encoder-field {
-  gap: 2px;
-}
-
-.app[data-workflow-mode="batch"] .compress-settings-row .encoder-heading,
-.app[data-workflow-mode="batch"] .compress-settings-row .encoder-row {
-  display: contents;
-}
-
-.app[data-workflow-mode="batch"] .compress-settings-row .encoder-heading > label {
-  flex: 0 1 auto;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  order: 1;
-}
-
-.app[data-workflow-mode="batch"] .compress-settings-row .encoder-warning {
-  order: 2;
-}
-
-.app[data-workflow-mode="batch"] .compress-settings-row .sized-select {
-  order: 3;
-}
-
-.app[data-workflow-mode="batch"] .compress-settings-row .mute-btn {
-  order: 4;
-}
-
-.app[data-workflow-mode="batch"] .compress-settings-row .norm-btn {
-  order: 5;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
 }
 
 .app[data-workflow-mode="batch"]:not([data-compact-narrow]) .compress-settings-row select,
@@ -1583,19 +1553,22 @@ select optgroup {
   font-size: 12px;
 }
 
+/* Same chevron clearance as single-file modes: the select text ends
+   clear of the 12px chevron instead of running underneath it, so long
+   encoder names like "AMD (h264_amf)" keep their closing glyph. */
 .app[data-workflow-mode="batch"]:not([data-compact-narrow])
   .compress-settings-row
   .sized-select
   > span {
-  padding: 5px 16px 5px 6px;
+  padding: 5px 20px 5px 6px;
 }
 
 .app[data-workflow-mode="batch"]:not([data-compact-narrow])
   .compress-settings-row
   .sized-select
   select {
-  padding: 5px 16px 5px 6px;
-  background-position: right 4px center;
+  padding: 5px 18px 5px 6px;
+  background-position: right 3px center;
 }
 
 .app[data-workflow-mode="batch"]:not([data-compact-narrow]) .compress-settings-row .crop-label {
