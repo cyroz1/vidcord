@@ -51,6 +51,13 @@ a separate `tauri-driver`, ChromeDriver, or WDIO runner is not required. Normal
 installer builds and their setup dialogs are outside this suite. Package-manager
 update routing is disabled for E2E to avoid dependence on the test host's installs.
 
+CI also captures review screenshots of the desktop app: on the Ubuntu 22.04 X11 leg, a
+screenshots-only runner invocation (`VIDCORD_E2E_SCREENSHOTS_ONLY=1`) loads the generated sample
+video and saves one full-window PNG per export mode (Compress, Advanced, Lossless Trim, GIF, and
+Batch with both sample clips queued) into the artifacts directory. The workflow uploads them as
+the `vidcord-mode-screenshots-ubuntu-22.04` artifact with 14-day retention. This is evidence for
+visual review, not pass/fail coverage; it runs as its own step after the desktop scenarios.
+
 CI also runs a layout-only desktop scenario in a headless Weston Wayland compositor
 with a 2× scale and an 853×480 logical work area. It checks the compact layouts,
 multi-track audio paging, and a 32-item queue. Linux X11 runs additionally exercise

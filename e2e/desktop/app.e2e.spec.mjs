@@ -835,7 +835,7 @@ async function invokeTauri(command, args = {}) {
   );
 }
 
-async function dropFiles(paths) {
+export async function dropFiles(paths) {
   const target = await browser.execute((dropPaths) => {
     const zone =
       document.querySelector(".drop-zone") ?? document.querySelector(".loaded-file-card");
@@ -860,7 +860,7 @@ async function pressShortcut(eventInit) {
   }, eventInit);
 }
 
-async function clickMode(name) {
+export async function clickMode(name) {
   const buttons = await browser.$$(".workflow-mode-selector button");
   for (const button of buttons) {
     if ((await button.getText()).trim() === name) {
@@ -1161,7 +1161,7 @@ async function setTauriDialogMocks(openResults, saveResults) {
   );
 }
 
-async function selectedMode() {
+export async function selectedMode() {
   const active = await browser.$('.workflow-mode-selector button[aria-pressed="true"]');
   return (await active.getText()).trim();
 }

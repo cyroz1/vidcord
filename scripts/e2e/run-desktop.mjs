@@ -276,6 +276,7 @@ try {
       const testCases = [];
       registerSpec(testCases);
       await import("../../e2e/desktop/app.e2e.spec.mjs");
+      await import("../../e2e/desktop/screenshots.e2e.spec.mjs");
       if (testCases.length < 1) {
         throw new Error(
           `Expected at least one desktop end-to-end scenario, found ${testCases.length}`
@@ -283,11 +284,17 @@ try {
       }
 
       const layoutOnly = environment.VIDCORD_E2E_LAYOUT_ONLY === "1";
-      for (const { name, callback } of testCases.filter(({ name }) =>
-        layoutOnly
-          ? name === "fits controls on a scaled short display"
-          : name !== "fits controls on a scaled short display"
-      )) {
+      const screenshotsOnly = environment.VIDCORD_E2E_SCREENSHOTS_ONLY === "1";
+      const screenshotsScenario = "captures screenshots of every mode";
+      const selectedCases = testCases.filter(({ name }) => {
+        if (layoutOnly) return name === "fits controls on a scaled short display";
+        if (screenshotsOnly) return name === screenshotsScenario;
+        return name !== "fits controls on a scaled short display" && name !== screenshotsScenario;
+      });
+      if (selectedCases.length < 1) {
+        throw new Error("No desktop end-to-end scenarios matched the runner selection");
+      }
+      for (const { name, callback } of selectedCases) {
         console.log(`Running desktop scenario: ${name}`);
         let scenarioTimeout;
         try {

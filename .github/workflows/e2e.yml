@@ -258,3 +258,25 @@ jobs:
           path: artifacts/e2e-desktop/
           if-no-files-found: ignore
           retention-days: 7
+
+      # Mode screenshots are review evidence, not pass/fail coverage, so they
+      # run as their own step after the real scenarios and their evidence
+      # upload: a capture failure shows up as this step failing without
+      # changing the desktop test result above. One representative leg is
+      # enough: Ubuntu 22.04 X11 is the primary Linux leg (it shares its Rust
+      # cache with build.yml) and renders under the same Xvfb setup as the
+      # main step, so its second app build is mostly cache-warm.
+      - name: Capture mode screenshots (Linux x86_64 only)
+        if: matrix.os == 'ubuntu-22.04' && matrix.display == 'x11'
+        env:
+          VIDCORD_E2E_SCREENSHOTS_ONLY: "1"
+        run: xvfb-run --auto-servernum npm run e2e:desktop
+
+      - name: Upload mode screenshots
+        if: always() && matrix.os == 'ubuntu-22.04' && matrix.display == 'x11'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: vidcord-mode-screenshots-${{ matrix.os }}
+          path: artifacts/e2e-desktop/mode-*.png
+          if-no-files-found: warn
+          retention-days: 14
