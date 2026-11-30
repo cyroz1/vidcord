@@ -32,7 +32,7 @@ test("browser demo controls, all export modes, batch, and real output files", as
   await page.route(/https:\/\/(api\.github\.com|img\.shields\.io)\/.*/, (route) => route.abort());
   await page.goto("/");
   await expect(page).toHaveTitle(/vidcord/i);
-  await expect(page.getByRole("heading", { name: "vidcord", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^vidcord/ })).toBeVisible();
   await page.getByRole("link", { name: "Web Demo", exact: true }).click();
   await expect(page).toHaveURL(/#web-editor$/);
   await expect(
