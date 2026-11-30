@@ -426,26 +426,6 @@ const FOLDER_ICON = (
   </svg>
 );
 
-const PASTE_ICON = (
-  <svg viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true">
-    <rect x="5" y="4.5" width="14" height="17" rx="2.5" stroke="currentColor" strokeWidth="1.6" />
-    <path d="M9 4.5a3 3 0 0 1 6 0" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-  </svg>
-);
-
-const RECORDING_ICON = (
-  <svg viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true">
-    <circle cx="12" cy="12" r="8.5" stroke="currentColor" strokeWidth="1.6" />
-    <path
-      d="M12 7.5V12l3 2"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </svg>
-);
-
 const WorkflowModeSelector = memo(function WorkflowModeSelector({
   mode,
   batchMode,
@@ -4266,8 +4246,7 @@ export default function App() {
                         </span>
                       </button>
                     ) : (
-                      <button
-                        type="button"
+                      <div
                         className="drop-zone"
                         onClick={browseFile}
                         onDragOver={(event) => event.preventDefault()}
@@ -4282,10 +4261,36 @@ export default function App() {
                         }}
                       >
                         <span className="drop-label">{fileName}</span>
-                        <span className="browse-btn" aria-hidden="true">
-                          Browse File
-                        </span>
-                      </button>
+                        <div className="drop-zone-actions">
+                          <button
+                            type="button"
+                            className="drop-action-btn"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void pasteFromClipboard();
+                            }}
+                            aria-label="Paste a video from the clipboard"
+                            title="Paste a video from the clipboard (Ctrl+V)"
+                          >
+                            Paste Video
+                          </button>
+                          <button type="button" className="browse-btn" onClick={browseFile}>
+                            Browse File
+                          </button>
+                          <button
+                            type="button"
+                            className="drop-action-btn"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void loadLatestRecording();
+                            }}
+                            aria-label="Use the latest game recording"
+                            title="Load the newest recording from your Videos folder"
+                          >
+                            Latest Recording
+                          </button>
+                        </div>
+                      </div>
                     )}
                     <button
                       type="button"
@@ -4298,31 +4303,6 @@ export default function App() {
                       <span>Add Folder</span>
                     </button>
                   </div>
-
-                  {!filePath && !isBatchMode && (
-                    <div className="intake-actions">
-                      <button
-                        type="button"
-                        className="folder-import-button intake-action-button"
-                        onClick={() => void pasteFromClipboard()}
-                        aria-label="Paste a video from the clipboard"
-                        title="Paste a video from the clipboard (Ctrl+V)"
-                      >
-                        {PASTE_ICON}
-                        <span>Paste Video</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="folder-import-button intake-action-button"
-                        onClick={() => void loadLatestRecording()}
-                        aria-label="Use the latest game recording"
-                        title="Load the newest recording from your Videos folder"
-                      >
-                        {RECORDING_ICON}
-                        <span>Latest Recording</span>
-                      </button>
-                    </div>
-                  )}
 
                   <WorkflowModeSelector
                     mode={workflowMode}

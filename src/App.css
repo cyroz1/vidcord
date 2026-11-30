@@ -296,17 +296,28 @@
 }
 
 .app[data-compact-narrow][data-compact-tight] .drop-zone {
-  flex-direction: row;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 2px;
   padding: 6px 10px;
 }
 
 .app[data-compact-narrow][data-compact-tight] .drop-label {
-  width: auto;
-  flex: 1 1 auto;
+  width: 100%;
+  flex: 0 0 auto;
   word-break: normal;
+}
+
+.app[data-compact-narrow][data-compact-tight] .drop-zone-actions {
+  gap: 4px;
+}
+
+.app[data-compact-narrow][data-compact-tight] .drop-zone-actions .browse-btn,
+.app[data-compact-narrow][data-compact-tight] .drop-action-btn {
+  min-height: 24px;
+  padding-top: 4px;
+  padding-bottom: 4px;
 }
 
 .app[data-compact-narrow][data-compact-tight] .browse-btn {
@@ -409,18 +420,64 @@
     var(--control-highlight);
 }
 
-/* Start-screen shortcuts under the drop zone: paste and latest recording. */
-.intake-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-top: 8px;
+/* Alternate intake paths inside the drop zone card, flanking the Browse
+   File button: paste a copied video or load the newest game recording.
+   They share the Browse button's row so the start screen keeps the height
+   it had before these shortcuts existed. */
+.drop-zone-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: 100%;
 }
 
-.intake-action-button {
-  flex-direction: row;
-  height: auto;
-  padding: 8px;
+.drop-zone-actions .browse-btn {
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.drop-zone-actions .browse-btn:focus-visible {
+  outline: none;
+  border-color: var(--border-focus);
+  box-shadow:
+    0 0 0 3px var(--accent-glow),
+    var(--control-highlight);
+}
+
+.drop-action-btn {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 10px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    color 0.15s,
+    background 0.15s;
+}
+
+.drop-action-btn:hover {
+  border-color: var(--border);
+  background: var(--surface2);
+  color: var(--text);
+}
+
+.drop-action-btn:focus-visible {
+  outline: none;
+  border-color: var(--border-focus);
+  box-shadow:
+    0 0 0 3px var(--accent-glow),
+    var(--control-highlight);
 }
 
 .drop-zone {
