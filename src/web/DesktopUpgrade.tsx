@@ -788,8 +788,12 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
     <div className="web-marketing">
       <section className="hero" id="desktop-app" aria-labelledby="desktop-app-title">
         <div className="hero-copy">
-          <h1 id="desktop-app-title">vidcord</h1>
-          <p className="hero-lede">The full desktop app for local Discord compression.</p>
+          <h1 id="desktop-app-title">
+            vidcord
+            <span className="hero-lede">
+              The native Discord video compressor for Windows, macOS, and Linux.
+            </span>
+          </h1>
           <p className="hero-body">
             Compress MP4, MOV, MKV, AVI, WebM, FLV, and WMV for Discord&apos;s 20 MB–1 GB limits
             with system FFmpeg. Trim without re-encoding or make target-size animated GIF or WebP
@@ -962,7 +966,7 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <path d="M7 11V8.5a5 5 0 0 1 10 0V11M6 11h12v9H6zM12 15v2" />
           </svg>
-          <h2>100% local</h2>
+          <h2>100% local, no uploads</h2>
           <p>Your files stay on your device. vidcord never uploads video to a server.</p>
         </article>
         <article>
@@ -970,7 +974,7 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
             <path d="M8 7.5 12 5l4 2.5v5L12 15l-4-2.5z" />
             <path d="M8 12.5v4L12 19l4-2.5v-4" />
           </svg>
-          <h2>Discord targets</h2>
+          <h2>Discord size targets</h2>
           <p>
             Auto-calculate for 20, 50, 100, 500 MB, or 1 GB Nitro targets. GIF and WebP exports
             target 5, 10, or 20 MB at 15, 30, or up to 50 FPS.
@@ -990,12 +994,54 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <path d="M13 2 4 14h7l-1 8 10-13h-7z" />
           </svg>
-          <h2>Desktop acceleration</h2>
+          <h2>GPU desktop acceleration</h2>
           <p>
             Detect NVENC, AMF, QSV, VAAPI, and VideoToolbox; prefer working H.264 hardware with CPU
             fallback. The browser uses fixed libx264 WebAssembly.
           </p>
         </article>
+      </section>
+
+      <section className="workflow-section" id="why-native" aria-labelledby="why-native-title">
+        <div className="section-heading">
+          <h2 id="why-native-title">Why use a native Discord video compressor?</h2>
+          <p>
+            Online compressors make you upload the video first. vidcord runs on your machine
+            instead.
+          </p>
+        </div>
+        <div className="workflow-grid">
+          <article>
+            <h3>No upload, no waiting in line</h3>
+            <p>
+              Web tools upload your full clip to a server and queue the encode. vidcord starts
+              encoding locally the moment you add a file, so large clips do not spend minutes
+              uploading before compression even begins.
+            </p>
+          </article>
+          <article>
+            <h3>Your videos stay private</h3>
+            <p>
+              Nothing is sent to a server for compression. Screen recordings, gameplay, and personal
+              clips stay on your device from import to export.
+            </p>
+          </article>
+          <article>
+            <h3>No watermarks, accounts, or daily caps</h3>
+            <p>
+              vidcord is free and open source. There is no sign-up, no watermark on exports, and no
+              per-day limit on how much you can compress.
+            </p>
+          </article>
+          <article>
+            <h3>Built for big files</h3>
+            <p>
+              The desktop app uses system FFmpeg and GPU encoders (NVENC, AMF, QSV, VAAPI,
+              VideoToolbox), so it handles large local files that online tools refuse, cap, or
+              charge for.
+            </p>
+          </article>
+        </div>
       </section>
 
       <section className="workflow-section" id="workflow" aria-labelledby="workflow-title">
@@ -1234,6 +1280,24 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
               not uploaded for compression. No account is required, and vidcord collects no
               automatic usage telemetry. If you submit feedback, your report is sent to the
               developer with diagnostics described in the form.
+            </p>
+          </article>
+          <article>
+            <h3>Why use a native app instead of an online Discord video compressor?</h3>
+            <p>
+              Online compressors upload your whole video to a server, queue the encode, and often
+              add watermarks, file-size caps, or daily limits. vidcord is a native app that encodes
+              on your own machine with system FFmpeg and GPU acceleration: no upload wait, no
+              account, no watermark, and no cap on how much you compress.
+            </p>
+          </article>
+          <article>
+            <h3>How do I compress a video for Discord without uploading it?</h3>
+            <p>
+              Download the desktop app, add your video, pick a Discord target (20 MB to 1 GB), and
+              export. The file never leaves your computer. The{" "}
+              <a href="#web-editor">browser edition</a> also processes files locally on your device
+              when you cannot install the app.
             </p>
           </article>
           <article>
@@ -1596,7 +1660,9 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                     id="linux-install-distro"
                     value={linuxInstallDistro}
                     onChange={(event) =>
-                      setLinuxInstallDistro(event.currentTarget.value as LinuxDistroChoice | "unknown")
+                      setLinuxInstallDistro(
+                        event.currentTarget.value as LinuxDistroChoice | "unknown"
+                      )
                     }
                   >
                     <option value="unknown">Choose your distribution</option>
@@ -1612,7 +1678,9 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                   <select
                     id="linux-install-arch"
                     value={linuxInstallArch}
-                    onChange={(event) => setLinuxInstallArch(event.currentTarget.value as DownloadArch)}
+                    onChange={(event) =>
+                      setLinuxInstallArch(event.currentTarget.value as DownloadArch)
+                    }
                   >
                     <option value="unknown">Choose your architecture</option>
                     <option value="x64">x86_64 (Intel / AMD)</option>
@@ -1642,7 +1710,8 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                   <h4>Other Linux distribution</h4>
                   <p>
                     Choose the package format supported by your distribution below, or use the
-                    portable AppImage. Check the Linux install guide for distribution-specific notes.
+                    portable AppImage. Check the Linux install guide for distribution-specific
+                    notes.
                   </p>
                   <a href={LINUX_INSTALL_GUIDE} target="_blank" rel="noreferrer">
                     Linux install guide
@@ -1687,7 +1756,9 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                             <span className="linux-install-command-hint">
                               Run this from the folder where you saved the package:
                             </span>
-                            <CopyCommand command={localPackageInstallCommand(format, action.assetName)} />
+                            <CopyCommand
+                              command={localPackageInstallCommand(format, action.assetName)}
+                            />
                           </>
                         ) : null}
                       </div>

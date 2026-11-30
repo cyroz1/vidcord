@@ -194,6 +194,10 @@ main {
   line-height: 1.22;
 }
 
+.hero h1 .hero-lede {
+  display: block;
+}
+
 .hero-body {
   max-width: 600px;
   margin: 17px 0 0;
