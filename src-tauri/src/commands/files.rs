@@ -1,7 +1,8 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 #[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Mutex;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::time::Duration;
 use std::time::Instant;
@@ -1190,7 +1191,34 @@ fn read_clipboard_file_paths_platform(app: &AppHandle) -> Vec<String> {
 const MAX_CLIPBOARD_VIDEO_BYTES: usize = 512 * 1024 * 1024;
 const CLIPBOARD_VIDEO_TOO_LARGE_ERROR: &str = "The pasted video exceeds the 512 MB limit.";
 
-fn stage_clipboard_video_blocking(bytes: Vec<u8>, extension: &str) -> Result<String, String> {
+#[derive(Default)]
+pub(crate) struct StagedClipboardVideos(Mutex<HashMap<String, tempfile::TempPath>>);
+
+impl StagedClipboardVideos {
+    pub(crate) fn clear(&self) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    fn release(&self, path: &str) -> Result<(), String> {
+        let mut videos = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(file) = videos.get_mut(path) {
+            match std::fs::remove_file(&*file) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.to_string()),
+            }
+            file.disable_cleanup(true);
+            videos.remove(path);
+        }
+        Ok(())
+    }
+}
+
+fn stage_clipboard_video_blocking(
+    videos: &StagedClipboardVideos,
+    bytes: Vec<u8>,
+    extension: &str,
+) -> Result<String, String> {
     use std::io::Write;
 
     if bytes.len() > MAX_CLIPBOARD_VIDEO_BYTES {
@@ -1205,43 +1233,30 @@ fn stage_clipboard_video_blocking(bytes: Vec<u8>, extension: &str) -> Result<Str
     {
         return Err("The pasted data is not a supported video.".into());
     }
-    let directory = std::env::temp_dir().join("vidcord-clipboard");
-    std::fs::create_dir_all(&directory)
-        .map_err(|error| format!("Failed to create the paste folder: {error}"))?;
-    for attempt in 0..100u32 {
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let candidate = directory.join(format!(
-            "pasted-video-{}-{stamp}-{attempt}.{extension}",
-            std::process::id()
-        ));
-        let mut file = match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => {
-                return Err(format!("Failed to prepare the pasted video: {error}"));
-            }
-        };
-        let result = file
-            .write_all(&bytes)
-            .and_then(|()| file.sync_all())
-            .map_err(|error| format!("Failed to write the pasted video: {error}"));
-        drop(file);
-        match result {
-            Ok(()) => return Ok(candidate.to_string_lossy().into_owned()),
-            Err(error) => {
-                let _ = std::fs::remove_file(&candidate);
-                return Err(error);
-            }
-        }
+    let mut builder = tempfile::Builder::new();
+    let suffix = format!(".{extension}");
+    builder
+        .prefix("pasted-video-")
+        .suffix(&suffix)
+        .rand_bytes(16);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o600));
     }
-    Err("Could not reserve a temporary file for the pasted video.".into())
+    let mut file = builder
+        .tempfile()
+        .map_err(|error| format!("Failed to prepare the pasted video: {error}"))?;
+    file.write_all(&bytes)
+        .map_err(|error| format!("Failed to write the pasted video: {error}"))?;
+    let file = file.into_temp_path();
+    let path = file.to_string_lossy().into_owned();
+    videos
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(path.clone(), file);
+    Ok(path)
 }
 
 /// Pasted video data without a native path (copied from a browser, Discord,
@@ -1249,7 +1264,10 @@ fn stage_clipboard_video_blocking(bytes: Vec<u8>, extension: &str) -> Result<Str
 /// PNGs; the validated extension travels in a header. The bytes are staged
 /// to a unique temp file so the desktop path-based intake can load it.
 #[tauri::command]
-pub async fn stage_clipboard_video(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+pub async fn stage_clipboard_video(
+    app: AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<String, String> {
     let bytes = match request.body() {
         tauri::ipc::InvokeBody::Raw(bytes) => {
             if bytes.len() > MAX_CLIPBOARD_VIDEO_BYTES {
@@ -1267,7 +1285,16 @@ pub async fn stage_clipboard_video(request: tauri::ipc::Request<'_>) -> Result<S
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned)
         .ok_or_else(|| "The pasted video request was malformed.".to_string())?;
-    tokio::task::spawn_blocking(move || stage_clipboard_video_blocking(bytes, &extension))
+    tokio::task::spawn_blocking(move || {
+        stage_clipboard_video_blocking(&app.state::<StagedClipboardVideos>(), bytes, &extension)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn release_staged_clipboard_video(app: AppHandle, path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || app.state::<StagedClipboardVideos>().release(&path))
         .await
         .map_err(|error| error.to_string())?
 }
@@ -2840,15 +2867,22 @@ mod tests {
 
     #[test]
     fn stage_clipboard_video_writes_supported_bytes() {
-        use super::stage_clipboard_video_blocking;
+        use super::{stage_clipboard_video_blocking, StagedClipboardVideos};
 
-        let path = stage_clipboard_video_blocking(b"fake video".to_vec(), "MP4").unwrap();
+        let videos = StagedClipboardVideos::default();
+        let path = stage_clipboard_video_blocking(&videos, b"fake video".to_vec(), "MP4").unwrap();
+        let other =
+            stage_clipboard_video_blocking(&videos, b"other video".to_vec(), "mp4").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"fake video");
         assert!(path.ends_with(".MP4"));
-        std::fs::remove_file(path).ok();
+        videos.release(&path).unwrap();
+        assert!(!std::path::Path::new(&path).exists());
+        assert!(std::path::Path::new(&other).exists());
+        videos.clear();
+        assert!(!std::path::Path::new(&other).exists());
 
-        assert!(stage_clipboard_video_blocking(b"nope".to_vec(), "exe").is_err());
-        assert!(stage_clipboard_video_blocking(Vec::new(), "").is_err());
+        assert!(stage_clipboard_video_blocking(&videos, b"nope".to_vec(), "exe").is_err());
+        assert!(stage_clipboard_video_blocking(&videos, Vec::new(), "").is_err());
     }
 
     #[cfg(unix)]

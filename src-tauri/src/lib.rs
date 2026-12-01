@@ -26,9 +26,10 @@ use commands::feedback::{collect_bug_report, delete_bug_report, send_bug_report}
 use commands::files::{
     copy_file_to_clipboard, copy_files_to_clipboard, discard_staged_output, expand_import_paths,
     find_latest_recording, get_os, publish_batch_staged_outputs, publish_staged_output,
-    read_clipboard_file_paths, resolve_batch_output_paths, resolve_output_path,
-    resolve_staging_output_path, save_snapshot_image, send_system_notification,
-    show_files_in_file_explorer, show_in_file_explorer, stage_clipboard_video, PendingFile,
+    read_clipboard_file_paths, release_staged_clipboard_video, resolve_batch_output_paths,
+    resolve_output_path, resolve_staging_output_path, save_snapshot_image,
+    send_system_notification, show_files_in_file_explorer, show_in_file_explorer,
+    stage_clipboard_video, PendingFile, StagedClipboardVideos,
 };
 use commands::updates::{
     check_for_updates, download_and_open_update_installer, sweep_stale_update_downloads,
@@ -521,6 +522,7 @@ pub fn run() {
 
     let builder = builder
         .manage(PendingFile(Mutex::new(None)))
+        .manage(StagedClipboardVideos::default())
         .manage(WebviewReady(AtomicBool::new(false)))
         .manage(StartupTiming {
             started_at: startup_started_at,
@@ -618,6 +620,7 @@ pub fn run() {
             copy_files_to_clipboard,
             read_clipboard_file_paths,
             stage_clipboard_video,
+            release_staged_clipboard_video,
             find_latest_recording,
             get_vaapi_device,
             resolve_output_path,
@@ -647,6 +650,9 @@ pub fn run() {
         }
     };
     app.run(|app_handle, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            app_handle.state::<StagedClipboardVideos>().clear();
+        }
         // macOS Finder "Open with" delivers files via Apple Events, not CLI args.
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Opened { urls } = event {
@@ -661,7 +667,5 @@ pub fn run() {
                 emit_or_defer_open_files(app_handle, paths);
             }
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = (app_handle, event);
     });
 }

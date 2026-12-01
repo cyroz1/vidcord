@@ -68,6 +68,7 @@ import {
   saveSnapshotImage,
   showFilesInFileExplorer,
   stageClipboardVideo,
+  releaseStagedClipboardVideo,
   showInFileExplorer,
   type ExpandedImportPaths,
   type ImportScanProgress,
@@ -80,6 +81,7 @@ import { managedUpdateChannel, updateChannelLabel } from "./updateChannel";
 import {
   clipboardVideoExtension,
   firstSupportedVideoPath,
+  MAX_CLIPBOARD_VIDEO_BYTES,
   pickClipboardVideoFile,
 } from "./clipboardIntake";
 import {
@@ -584,6 +586,9 @@ export default function App() {
   const [filePath, setFilePath] = useState<string | null>(null);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [batchPaths, setBatchPaths] = useState<string[]>([]);
+  const stagedClipboardPathsRef = useRef(new Set<string>());
+  const clipboardPasteInFlightRef = useRef(false);
+  const [clipboardPasteRevision, setClipboardPasteRevision] = useState(0);
   const [batchQueue, setBatchQueue] = useState<BatchQueueItem[]>([]);
   const [batchSelectionKey, setBatchSelectionKey] = useState(0);
   const [activeBatchProgress, setActiveBatchProgress] = useState<BatchProgressPayload | null>(null);
@@ -1892,7 +1897,7 @@ export default function App() {
       try {
         const videoPath = firstSupportedVideoPath(await readClipboardFilePaths());
         if (videoPath) {
-          await loadSelection([videoPath]);
+          await loadSelectionRef.current([videoPath]);
           return;
         }
       } catch {
@@ -1921,15 +1926,65 @@ export default function App() {
         addToast("info", "Nothing to Paste", "No video was found on the clipboard.");
         return;
       }
+      if (file.size > MAX_CLIPBOARD_VIDEO_BYTES) {
+        addToast("error", "Could Not Paste Video", "The pasted video exceeds the 512 MB limit.");
+        return;
+      }
+      if (clipboardPasteInFlightRef.current) return;
+      clipboardPasteInFlightRef.current = true;
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
-        await loadSelection([await stageClipboardVideo(bytes, extension)]);
+        const path = await stageClipboardVideo(bytes, extension);
+        stagedClipboardPathsRef.current.add(path);
+        await loadSelectionRef.current([path]);
       } catch (error) {
         addToast("error", "Could Not Paste Video", String(error));
+      } finally {
+        clipboardPasteInFlightRef.current = false;
+        setClipboardPasteRevision((revision) => revision + 1);
       }
     },
-    [addToast, loadSelection]
+    [addToast]
   );
+
+  useEffect(() => {
+    if (
+      !settingsLoaded ||
+      clipboardPasteInFlightRef.current ||
+      loadingVideo ||
+      selectionScanning ||
+      compressing ||
+      cancelling ||
+      finalizingOutput
+    ) {
+      return;
+    }
+    const stagedPaths = stagedClipboardPathsRef.current;
+    for (const path of stagedPaths) {
+      // A failed probe can clear filePath while the selected path still
+      // supports retrying the probe.
+      if (path === filePath || path === selectedFilePathRef.current || batchPaths.includes(path)) {
+        continue;
+      }
+      stagedPaths.delete(path);
+      void releaseStagedClipboardVideo(path).catch(() => {
+        // A WebView or FFmpeg can still have the file open on Windows.
+        // Retry after the next selection change, or on application exit.
+        stagedPaths.add(path);
+      });
+    }
+  }, [
+    batchPaths,
+    cancelling,
+    clipboardPasteRevision,
+    compressing,
+    fileLoadGeneration,
+    filePath,
+    finalizingOutput,
+    loadingVideo,
+    selectionScanning,
+    settingsLoaded,
+  ]);
 
   const loadLatestRecording = useCallback(async () => {
     try {

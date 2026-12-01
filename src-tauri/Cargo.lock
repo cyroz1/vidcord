@@ -5097,6 +5097,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-wdio-webdriver",
  "tauri-plugin-window-state",
+ "tempfile",
  "tokio",
  "url",
  "windows-sys 0.61.2",

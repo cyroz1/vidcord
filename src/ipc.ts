@@ -287,6 +287,10 @@ export function stageClipboardVideo(bytes: Uint8Array, extension: string): Promi
   });
 }
 
+export function releaseStagedClipboardVideo(path: string): Promise<void> {
+  return invoke<void>("release_staged_clipboard_video", { path });
+}
+
 export function publishStagedOutput(stagedPath: string, destinationPath: string): Promise<string> {
   return invoke<string>("publish_staged_output", { stagedPath, destinationPath });
 }

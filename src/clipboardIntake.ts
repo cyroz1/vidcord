@@ -9,6 +9,8 @@ export type ClipboardFileLike = {
   type: string;
 };
 
+export const MAX_CLIPBOARD_VIDEO_BYTES = 512 * 1024 * 1024;
+
 const SUPPORTED_EXTENSIONS = new Set(["mp4", "avi", "mov", "mkv", "flv", "wmv", "webm"]);
 
 const MIME_EXTENSIONS: Record<string, string> = {
