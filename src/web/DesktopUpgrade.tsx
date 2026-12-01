@@ -421,7 +421,9 @@ function CopyCommand({ command }: { command: string }) {
         <code>{command}</code>
       </pre>
       <button className="copy-command" type="button" onClick={() => void copy()}>
-        <span>{copied ? "Copied" : "Copy"}</span>
+        <span className="portfolio-ui__button-face">
+          <span>{copied ? "Copied" : "Copy"}</span>
+        </span>
       </button>
     </div>
   );
@@ -444,7 +446,9 @@ function InlineCopyCommand({ command }: { command: string }) {
     <div className="command-block ffmpeg-prereq-command">
       <code>{command}</code>
       <button className="copy-command" type="button" onClick={() => void copy()}>
-        <span>{copied ? "Copied" : "Copy"}</span>
+        <span className="portfolio-ui__button-face">
+          <span>{copied ? "Copied" : "Copy"}</span>
+        </span>
       </button>
     </div>
   );
@@ -482,51 +486,6 @@ function ffmpegInstallInfo(platform: DownloadPlatform): FfmpegInstallInfo {
     instruction: "Install ffmpeg and ffprobe before compressing videos. Use the guide for your OS:",
     command: "",
   };
-}
-
-function downloadStatusText(
-  environment: DownloadEnvironment,
-  release: LatestRelease | null,
-  releaseError: boolean
-): string {
-  const platform = environment.platform;
-
-  if (platform === "unknown") {
-    if (releaseError) {
-      return "Could not check GitHub automatically. The button opens the latest release page.";
-    }
-
-    return "Choose Windows, macOS, or Linux below to get the right latest-release asset.";
-  }
-
-  if (platform === "linux") {
-    return "Linux detected. Open install options for repository commands, a direct package, or the matching AppImage.";
-  }
-
-  const platformLabel = platformDisplayName(platform);
-  const arch = platformArch(platform, environment);
-  const shouldChooseArch = needsArchitectureChoice(platform, arch);
-  const primaryAsset =
-    !shouldChooseArch && release ? selectBestDownloadAsset(platform, arch, release.assets) : null;
-
-  if (release && shouldChooseArch) {
-    return `${platformLabel} detected, but architecture needs confirmation. Choose x64 or ARM64 to download the direct binary.`;
-  }
-
-  if (release && primaryAsset) {
-    const archLabel = arch !== "unknown" ? ` ${archDisplayName(arch)}` : "";
-    return `${platformLabel}${archLabel} detected. The button downloads ${primaryAsset.name}.`;
-  }
-
-  if (release) {
-    return `${platformLabel} detected. Choose a direct latest-release binary below.`;
-  }
-
-  if (releaseError) {
-    return "Could not check GitHub automatically. The button opens the latest release page.";
-  }
-
-  return `${platformLabel} detected. Selecting the latest release asset.`;
 }
 
 type DetailSectionProps = {
@@ -812,13 +771,15 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                 }
               }}
             >
-              <DownloadIcon />
-              <span>
-                {desktopAction.needsArchChoice
-                  ? desktopAction.label
-                  : selectedPlatform === "linux"
-                    ? "Install on Linux"
-                    : "Download for your platform"}
+              <span className="portfolio-ui__button-face">
+                <DownloadIcon />
+                <span>
+                  {desktopAction.needsArchChoice
+                    ? desktopAction.label
+                    : selectedPlatform === "linux"
+                      ? "Install on Linux"
+                      : "Download for your platform"}
+                </span>
               </span>
             </a>
             <a
@@ -827,10 +788,12 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
               rel="noreferrer"
               target="_blank"
             >
-              <svg className="github-mark" aria-hidden="true" viewBox="0 0 24 24">
-                <path d="M12 2.75a9.25 9.25 0 0 0-2.92 18.03c.46.08.63-.2.63-.44v-1.72c-2.57.56-3.11-1.09-3.11-1.09-.42-1.07-1.03-1.36-1.03-1.36-.84-.58.06-.56.06-.56.93.07 1.42.96 1.42.96.83 1.41 2.17 1 2.7.77.08-.6.32-1 .58-1.23-2.05-.23-4.2-1.02-4.2-4.56 0-1 .36-1.83.95-2.48-.1-.23-.41-1.17.09-2.44 0 0 .78-.25 2.55.95A8.8 8.8 0 0 1 12 7.27c.79 0 1.58.1 2.32.31 1.77-1.2 2.55-.95 2.55-.95.5 1.27.19 2.21.09 2.44.59.65.95 1.47.95 2.48 0 3.55-2.16 4.32-4.22 4.55.33.29.63.85.63 1.72v2.52c0 .24.17.52.64.43A9.25 9.25 0 0 0 12 2.75Z" />
-              </svg>
-              <span>View on GitHub</span>
+              <span className="portfolio-ui__button-face">
+                <svg className="github-mark" aria-hidden="true" viewBox="0 0 24 24">
+                  <path d="M12 2.75a9.25 9.25 0 0 0-2.92 18.03c.46.08.63-.2.63-.44v-1.72c-2.57.56-3.11-1.09-3.11-1.09-.42-1.07-1.03-1.36-1.03-1.36-.84-.58.06-.56.06-.56.93.07 1.42.96 1.42.96.83 1.41 2.17 1 2.7.77.08-.6.32-1 .58-1.23-2.05-.23-4.2-1.02-4.2-4.56 0-1 .36-1.83.95-2.48-.1-.23-.41-1.17.09-2.44 0 0 .78-.25 2.55.95A8.8 8.8 0 0 1 12 7.27c.79 0 1.58.1 2.32.31 1.77-1.2 2.55-.95 2.55-.95.5 1.27.19 2.21.09 2.44.59.65.95 1.47.95 2.48 0 3.55-2.16 4.32-4.22 4.55.33.29.63.85.63 1.72v2.52c0 .24.17.52.64.43A9.25 9.25 0 0 0 12 2.75Z" />
+                </svg>
+                <span>View on GitHub</span>
+              </span>
             </a>
           </div>
           <p className="web-demo-callout">
@@ -874,10 +837,6 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
               </div>
             </div>
           </div>
-
-          <p className="download-note" id="downloadStatus">
-            {downloadStatusText(environment, release, releaseError)}
-          </p>
 
           <dl className="hero-facts" aria-label="Project facts">
             <div>
@@ -1459,8 +1418,10 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                     }
                   }}
                 >
-                  <DownloadIcon />
-                  <span>{isLinux ? "Install on Linux" : action.label}</span>
+                  <span className="portfolio-ui__button-face">
+                    <DownloadIcon />
+                    <span>{isLinux ? "Install on Linux" : action.label}</span>
+                  </span>
                 </a>
                 {isLinux ? (
                   <>
@@ -1556,9 +1517,11 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                 aria-label="Close Linux install options"
                 onClick={() => setLinuxInstallOpen(false)}
               >
-                <svg aria-hidden="true" viewBox="0 0 24 24">
-                  <path d="M6 6l12 12M18 6 6 18" />
-                </svg>
+                <span className="portfolio-ui__button-face">
+                  <svg aria-hidden="true" viewBox="0 0 24 24">
+                    <path d="M6 6l12 12M18 6 6 18" />
+                  </svg>
+                </span>
               </button>
               <h3 id="linux-install-title">Install vidcord on Linux</h3>
               <p>
@@ -1577,7 +1540,9 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                     id="linux-install-distro"
                     value={linuxInstallDistro}
                     onChange={(event) =>
-                      setLinuxInstallDistro(event.currentTarget.value as LinuxDistroChoice | "unknown")
+                      setLinuxInstallDistro(
+                        event.currentTarget.value as LinuxDistroChoice | "unknown"
+                      )
                     }
                   >
                     <option value="unknown">Choose your distribution</option>
@@ -1593,7 +1558,9 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                   <select
                     id="linux-install-arch"
                     value={linuxInstallArch}
-                    onChange={(event) => setLinuxInstallArch(event.currentTarget.value as DownloadArch)}
+                    onChange={(event) =>
+                      setLinuxInstallArch(event.currentTarget.value as DownloadArch)
+                    }
                   >
                     <option value="unknown">Choose your architecture</option>
                     <option value="x64">x86_64 (Intel / AMD)</option>
@@ -1623,7 +1590,8 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                   <h4>Other Linux distribution</h4>
                   <p>
                     Choose the package format supported by your distribution below, or use the
-                    portable AppImage. Check the Linux install guide for distribution-specific notes.
+                    portable AppImage. Check the Linux install guide for distribution-specific
+                    notes.
                   </p>
                   <a href={LINUX_INSTALL_GUIDE} target="_blank" rel="noreferrer">
                     Linux install guide
@@ -1654,12 +1622,14 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                             if (action.pending) event.preventDefault();
                           }}
                         >
-                          <span>
-                            {action.direct
-                              ? `Download ${format === "deb" ? ".deb" : format === "rpm" ? ".rpm" : "pacman"}`
-                              : action.pending
-                                ? "Checking latest package…"
-                                : "Browse release packages"}
+                          <span className="portfolio-ui__button-face">
+                            <span>
+                              {action.direct
+                                ? `Download ${format === "deb" ? ".deb" : format === "rpm" ? ".rpm" : "pacman"}`
+                                : action.pending
+                                  ? "Checking latest package…"
+                                  : "Browse release packages"}
+                            </span>
                           </span>
                         </a>
                         <small>{action.assetName ?? label}</small>
@@ -1668,7 +1638,9 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                             <span className="linux-install-command-hint">
                               Run this from the folder where you saved the package:
                             </span>
-                            <CopyCommand command={localPackageInstallCommand(format, action.assetName)} />
+                            <CopyCommand
+                              command={localPackageInstallCommand(format, action.assetName)}
+                            />
                           </>
                         ) : null}
                       </div>
@@ -1697,13 +1669,15 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                       if (directLinuxAppImageAction.pending) event.preventDefault();
                     }}
                   >
-                    <DownloadIcon />
-                    <span>
-                      {directLinuxAppImageAction.direct
-                        ? "Download matching AppImage"
-                        : directLinuxAppImageAction.pending
-                          ? "Checking latest AppImage…"
-                          : "View AppImage releases"}
+                    <span className="portfolio-ui__button-face">
+                      <DownloadIcon />
+                      <span>
+                        {directLinuxAppImageAction.direct
+                          ? "Download matching AppImage"
+                          : directLinuxAppImageAction.pending
+                            ? "Checking latest AppImage…"
+                            : "View AppImage releases"}
+                      </span>
                     </span>
                   </a>
                   {directLinuxAppImageAction.assetName ? (
@@ -1747,9 +1721,11 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                 aria-label="Close"
                 onClick={() => setArchitectureChoice(null)}
               >
-                <svg aria-hidden="true" viewBox="0 0 24 24">
-                  <path d="M6 6l12 12M18 6 6 18" />
-                </svg>
+                <span className="portfolio-ui__button-face">
+                  <svg aria-hidden="true" viewBox="0 0 24 24">
+                    <path d="M6 6l12 12M18 6 6 18" />
+                  </svg>
+                </span>
               </button>
               <h3 id="arch-choice-title">
                 Choose {platformDisplayName(architectureChoice)} download
@@ -1783,8 +1759,10 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                       }}
                       key={arch}
                     >
-                      <span>{label}</span>
-                      <small>{detail}</small>
+                      <span className="portfolio-ui__button-face">
+                        <span>{label}</span>
+                        <small>{detail}</small>
+                      </span>
                     </a>
                   );
                 })}

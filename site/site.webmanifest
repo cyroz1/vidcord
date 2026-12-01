@@ -5,8 +5,8 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#041326",
-  "theme_color": "#041326",
+  "background_color": "#f5f7f9",
+  "theme_color": "#f5f7f9",
   "icons": [
     {
       "src": "/marketing-assets/icon-192.webp",

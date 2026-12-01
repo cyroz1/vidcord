@@ -5,6 +5,10 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ## WIP
 
+### Website
+
+- Restyled the public site with floating navigation, rounded panels, and light and dark palettes.
+
 ### Desktop interface
 
 - Compress uses the fixed 460 × 690 window and scrollable layout from v7.7, with its

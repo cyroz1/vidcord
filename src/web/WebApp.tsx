@@ -21,15 +21,14 @@ const MARKETING_ASSET_BASE = import.meta.env.DEV ? "/site/marketing-assets" : "/
 function Logo() {
   return (
     <a className="web-logo" href="/" aria-label="vidcord home">
-      <picture>
+      <picture className="portfolio-ui__button-face">
         <source
           type="image/webp"
           srcSet={`${MARKETING_ASSET_BASE}/icon-64.webp 64w, ${MARKETING_ASSET_BASE}/icon-128.webp 128w`}
-          sizes="34px"
+          sizes="44px"
         />
-        <img className="web-logo-mark" src="/icon.png" alt="" width={34} height={34} />
+        <img className="web-logo-mark" src="/icon.png" alt="" width={44} height={44} />
       </picture>
-      <span>vidcord</span>
     </a>
   );
 }
@@ -202,6 +201,9 @@ function WebEditorLoader({ dropHandlerRef }: WebEditorLoaderProps) {
 }
 
 function WebApp() {
+  const pageRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
   const dropHandlerRef = useRef<PageDropHandler | null>(null);
   const handlePageDrop = useCallback((event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -287,21 +289,56 @@ function WebApp() {
   }, []);
 
   return (
-    <div className="web-app" onDragOver={(event) => event.preventDefault()} onDrop={handlePageDrop}>
-      <header className="web-header">
+    <div
+      ref={pageRef}
+      className="web-app portfolio-ui"
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={handlePageDrop}
+      onScroll={({ currentTarget }) => {
+        const header = headerRef.current;
+        const main = mainRef.current;
+        if (!header || !main) return;
+
+        const overlaps = main.getBoundingClientRect().top < header.getBoundingClientRect().bottom;
+        currentTarget.toggleAttribute("data-nav-overlap", overlaps);
+        const title = main.querySelector("h1");
+        currentTarget.toggleAttribute(
+          "data-show-back-to-top",
+          !!title && title.getBoundingClientRect().bottom < header.getBoundingClientRect().bottom
+        );
+      }}
+    >
+      <header ref={headerRef} className="web-header">
         <Logo />
         <SiteNavigation className="web-header-nav" />
         <details className="web-mobile-navigation">
           <summary className="web-mobile-menu-button" aria-label="Open navigation">
-            <svg aria-hidden="true" viewBox="0 0 24 24">
-              <path d="M4 7h16M4 12h16M4 17h16" />
-            </svg>
+            <span className="portfolio-ui__button-face">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M4 7h16M4 12h16M4 17h16" />
+              </svg>
+            </span>
           </summary>
           <SiteNavigation className="web-mobile-nav" />
         </details>
+        <button
+          className="back-to-top"
+          type="button"
+          aria-label="Back to top"
+          onClick={() => {
+            headerRef.current
+              ?.querySelector<HTMLElement>(".web-logo")
+              ?.focus({ preventScroll: true });
+            pageRef.current?.scrollTo({ top: 0 });
+          }}
+        >
+          <span className="portfolio-ui__button-face" aria-hidden="true">
+            ↑
+          </span>
+        </button>
       </header>
 
-      <main className="web-main">
+      <main ref={mainRef} className="web-main">
         <DesktopUpgrade>
           <WebEditorLoader dropHandlerRef={dropHandlerRef} />
         </DesktopUpgrade>
@@ -323,10 +360,12 @@ function WebApp() {
               target="_blank"
               rel="noreferrer"
             >
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M8 14C4 10.5 2 8 2 5.8 2 3.8 3.6 2.4 5.4 2.4c1.2 0 2.2.7 2.6 1.8.4-1.1 1.4-1.8 2.6-1.8 1.8 0 3.4 1.4 3.4 3.4 0 2.2-2 4.7-6 8.2Z" />
-              </svg>
-              <span>{link.label}</span>
+              <span className="portfolio-ui__button-face">
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M8 14C4 10.5 2 8 2 5.8 2 3.8 3.6 2.4 5.4 2.4c1.2 0 2.2.7 2.6 1.8.4-1.1 1.4-1.8 2.6-1.8 1.8 0 3.4 1.4 3.4 3.4 0 2.2-2 4.7-6 8.2Z" />
+                </svg>
+                <span>{link.label}</span>
+              </span>
             </a>
           ))}
         </div>
