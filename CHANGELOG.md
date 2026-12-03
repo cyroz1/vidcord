@@ -3,6 +3,12 @@
 Release dates are taken from the corresponding repository release tags. The duplicate
 numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
+## WIP
+
+### Website
+
+- Restyled the public site with floating navigation, rounded panels, and light and dark palettes.
+
 ## v7.8
 
 ### Desktop interface
