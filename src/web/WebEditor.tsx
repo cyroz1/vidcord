@@ -1455,31 +1455,10 @@ export default function WebEditor({
             device while FFmpeg WebAssembly creates a browser download.
           </p>
           <div className="web-hero-actions">
-            <a className="web-marketing-text-link" href="#desktop-app">
-              See the full desktop workflow
+            <a className="button button-compact" href="#desktop-app">
+              <span className="portfolio-ui__button-face">See the full desktop workflow</span>
             </a>
           </div>
-          <ul className="web-hero-points">
-            <li>
-              <Icon name="check" size={16} />
-              <span>
-                <strong>Videos stay local.</strong> FFmpeg WebAssembly runs on this device.
-              </span>
-            </li>
-            <li>
-              <Icon name="check" size={16} />
-              <span>
-                <strong>Discord-ready targets.</strong> Choose 20, 50, 100, or 500 MB, or 1 GB for
-                Nitro.
-              </span>
-            </li>
-            <li>
-              <Icon name="check" size={16} />
-              <span>
-                <strong>Nothing to install.</strong> Finished files download through your browser.
-              </span>
-            </li>
-          </ul>
         </div>
 
         <div className="web-editor-column">

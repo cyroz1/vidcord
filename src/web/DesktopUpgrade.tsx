@@ -752,9 +752,6 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
             with system FFmpeg. Trim without re-encoding or make target-size animated GIF or WebP
             files.
           </p>
-          <p className="hero-body">
-            Download for GPU acceleration, Open With, native outputs, and the full desktop workflow.
-          </p>
 
           <div className="hero-actions">
             <a
@@ -879,41 +876,6 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
         </div>
       </section>
 
-      {children}
-
-      <section className="browser-section" id="browser" aria-labelledby="browser-title">
-        <div className="browser-copy">
-          <span className="eyebrow">Browser edition</span>
-          <h2 id="browser-title">A quick no-install option, when you&apos;re in a pinch.</h2>
-          <p>
-            Use it on a phone, tablet, or desktop without installing. Files stay in your browser as
-            FFmpeg WebAssembly encodes them; videos and PNG snapshots download locally. Use
-            browser-readable files up to 512 MB; speed and format support vary by device.
-          </p>
-        </div>
-        <div className="browser-points">
-          <div>
-            <strong>What works here</strong>
-            <span>
-              Compress, Advanced, Lossless Trim, GIF, trim/crop/zoom/pan/snap, FPS, audio
-              normalization or removal (including lossless), snapshots, keyframe search, and Batch.
-            </span>
-          </div>
-          <div>
-            <strong>Know the limits</strong>
-            <span>
-              Files must be browser-readable and 512 MB or less. Re-encodes use fixed libx264 and
-              the first audio track. Batch supports 12 full-length files on one Compress profile;
-              keyframe search is capped at 60 seconds or 100,000 keys. Desktop adds GPU/encoder
-              choice, track mixing, presets, native folders and completion actions, Open With,
-              notifications, Dock/taskbar progress, and updates. Browser exports show encoder-load
-              and stage progress, warn before exports that may need substantial memory, and use a
-              faster x264 preset on phones.
-            </span>
-          </div>
-        </div>
-      </section>
-
       <section className="feature-band" id="features" aria-label="Features">
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24">
@@ -953,6 +915,41 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
             fallback. The browser uses fixed libx264 WebAssembly.
           </p>
         </article>
+      </section>
+
+      {children}
+
+      <section className="browser-section" id="browser" aria-labelledby="browser-title">
+        <div className="browser-copy">
+          <span className="eyebrow">Browser edition</span>
+          <h2 id="browser-title">A quick no-install option, when you&apos;re in a pinch.</h2>
+          <p>
+            Use it on a phone, tablet, or desktop without installing. Files stay in your browser as
+            FFmpeg WebAssembly encodes them; videos and PNG snapshots download locally. Use
+            browser-readable files up to 512 MB; speed and format support vary by device.
+          </p>
+        </div>
+        <div className="browser-points">
+          <div>
+            <strong>What works here</strong>
+            <span>
+              Compress, Advanced, Lossless Trim, GIF, trim/crop/zoom/pan/snap, FPS, audio
+              normalization or removal (including lossless), snapshots, keyframe search, and Batch.
+            </span>
+          </div>
+          <div>
+            <strong>Know the limits</strong>
+            <span>
+              Files must be browser-readable and 512 MB or less. Re-encodes use fixed libx264 and
+              the first audio track. Batch supports 12 full-length files on one Compress profile;
+              keyframe search is capped at 60 seconds or 100,000 keys. Desktop adds GPU/encoder
+              choice, track mixing, presets, native folders and completion actions, Open With,
+              notifications, Dock/taskbar progress, and updates. Browser exports show encoder-load
+              and stage progress, warn before exports that may need substantial memory, and use a
+              faster x264 preset on phones.
+            </span>
+          </div>
+        </div>
       </section>
 
       <section className="workflow-section" id="workflow" aria-labelledby="workflow-title">
@@ -1375,13 +1372,16 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
             </span>
           </div>
           <div className="ffmpeg-callout-actions">
-            <a href="#ffmpeg-install">Setup steps</a>
+            <a className="button button-compact" href="#ffmpeg-install">
+              <span className="portfolio-ui__button-face">Setup steps</span>
+            </a>
             <a
+              className="button button-compact"
               href="https://github.com/cyroz1/vidcord/blob/main/docs/FFMPEG_SETUP.md"
               target="_blank"
               rel="noreferrer"
             >
-              Full guide
+              <span className="portfolio-ui__button-face">Full guide</span>
             </a>
           </div>
         </div>
@@ -1471,7 +1471,7 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                       </ul>
                     </div>
                     <a
-                      className="download-portable-link"
+                      className="button button-platform download-portable-link"
                       href={action.href}
                       aria-label={
                         action.assetName
@@ -1485,7 +1485,10 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                       data-needs-arch-choice={action.needsArchChoice ? id : undefined}
                       onClick={(event) => handleDownloadClick(event, id, action)}
                     >
-                      Portable AppImage
+                      <span className="portfolio-ui__button-face">
+                        <DownloadIcon />
+                        Portable AppImage
+                      </span>
                     </a>
                   </>
                 ) : null}

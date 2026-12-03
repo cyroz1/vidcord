@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
@@ -53,11 +54,15 @@ function compressWasmAssets(directory) {
 async function formatGeneratedIndex(directory) {
   const entryPath = path.join(directory, "index.html");
   const source = fs.readFileSync(entryPath, "utf8");
-  const marketingStylesheet =
-    '    <link rel="stylesheet" href="/marketing.css" data-vidcord-marketing-styles="true" />';
-  let sourceWithMarketingStylesheet = source.includes('href="/marketing.css"')
-    ? source
-    : source.replace("  </head>", `${marketingStylesheet}\n  </head>`);
+  const marketingVersion = createHash("sha256")
+    .update(fs.readFileSync(path.join(siteDirectory, "marketing.css")))
+    .digest("hex")
+    .slice(0, 12);
+  const marketingStylesheet = `    <link rel="stylesheet" href="/marketing.css?v=${marketingVersion}" data-vidcord-marketing-styles="true" />`;
+  let sourceWithMarketingStylesheet = source.replace(
+    "  </head>",
+    `${marketingStylesheet}\n  </head>`
+  );
   // The browser root is lazy in the shared desktop entry. Discover its static
   // dependencies from Vite so the hosted page can request them alongside the
   // entry script, without preloading the on-demand encoder or desktop app.
