@@ -662,8 +662,6 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
       } catch {
         dialog.setAttribute("open", "");
       }
-    } else if (!linuxInstallOpen && dialog.open) {
-      dialog.close();
     }
   }, [linuxInstallOpen]);
 
@@ -724,6 +722,11 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
       current === "unknown" && environment.archCertain ? environment.arch : current
     );
     setLinuxInstallOpen(true);
+  };
+
+  const closeLinuxInstaller = () => {
+    linuxInstallDialogRef.current?.close();
+    setLinuxInstallOpen(false);
   };
 
   const handleDownloadClick = (
@@ -1423,75 +1426,6 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                     <span>{isLinux ? "Install on Linux" : action.label}</span>
                   </span>
                 </a>
-                {isLinux ? (
-                  <>
-                    <div className="linux-package-downloads" aria-label="Linux package files">
-                      <strong>Direct package downloads</strong>
-                      <ul className="linux-package-link-list">
-                        {LINUX_PACKAGE_DOWNLOADS.map((packageOption) => {
-                          const packageAction = createLinuxPackageAction(
-                            packageOption.label,
-                            packageOption.format,
-                            packageOption.arch,
-                            release,
-                            releaseError
-                          );
-
-                          return (
-                            <li key={packageOption.id}>
-                              <a
-                                className="linux-package-download"
-                                href={packageAction.href}
-                                aria-label={
-                                  packageAction.assetName
-                                    ? `${packageOption.label}: ${packageAction.assetName}`
-                                    : packageOption.label
-                                }
-                                aria-disabled={packageAction.pending ? "true" : undefined}
-                                data-download-for={`linux-package-${packageOption.id}`}
-                                data-direct-download={String(packageAction.direct)}
-                                data-asset-name={packageAction.assetName}
-                                onClick={(event) => {
-                                  if (packageAction.pending) {
-                                    event.preventDefault();
-                                  }
-                                }}
-                              >
-                                <span>{packageOption.label}</span>
-                                <small>
-                                  {packageAction.assetName ??
-                                    (packageAction.pending
-                                      ? "Loading release…"
-                                      : "View release assets")}
-                                </small>
-                              </a>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </div>
-                    <a
-                      className="button button-platform download-portable-link"
-                      href={action.href}
-                      aria-label={
-                        action.assetName
-                          ? `Portable AppImage: ${action.assetName}`
-                          : "Portable Linux AppImage"
-                      }
-                      aria-disabled={action.pending ? "true" : undefined}
-                      data-download-for="linux-appimage"
-                      data-direct-download={String(action.direct)}
-                      data-asset-name={action.assetName}
-                      data-needs-arch-choice={action.needsArchChoice ? id : undefined}
-                      onClick={(event) => handleDownloadClick(event, id, action)}
-                    >
-                      <span className="portfolio-ui__button-face">
-                        <DownloadIcon />
-                        Portable AppImage
-                      </span>
-                    </a>
-                  </>
-                ) : null}
               </article>
             );
           })}
@@ -1505,11 +1439,11 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
             aria-labelledby="linux-install-title"
             onCancel={(event) => {
               event.preventDefault();
-              setLinuxInstallOpen(false);
+              closeLinuxInstaller();
             }}
             onClick={(event) => {
               if (event.target === event.currentTarget) {
-                setLinuxInstallOpen(false);
+                closeLinuxInstaller();
               }
             }}
           >
@@ -1518,7 +1452,7 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                 className="arch-dialog-close"
                 type="button"
                 aria-label="Close Linux install options"
-                onClick={() => setLinuxInstallOpen(false)}
+                onClick={closeLinuxInstaller}
               >
                 <span className="portfolio-ui__button-face">
                   <svg aria-hidden="true" viewBox="0 0 24 24">

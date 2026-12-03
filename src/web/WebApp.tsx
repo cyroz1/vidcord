@@ -51,6 +51,16 @@ const SITE_NAV_LINKS: readonly SiteNavLink[] = [
   { href: "https://github.com/cyroz1/vidcord", label: "GitHub", external: true },
 ] as const;
 
+function getSectionId(): string {
+  const fragment = window.location.hash.slice(1);
+  const path = window.location.pathname.replace(/^\/|\/$/g, "");
+  try {
+    return decodeURIComponent(fragment || (path === "downloads" ? "download" : path));
+  } catch {
+    return "";
+  }
+}
+
 const PAGE_REVEAL_SELECTOR = [
   ".web-marketing > :is(.web-editor-slot, .browser-section)",
   ".web-marketing > .feature-band > article",
@@ -61,9 +71,34 @@ const PAGE_REVEAL_SELECTOR = [
   ":scope > :is(.donate-section, .feedback-section, .site-footer)",
 ].join(", ");
 
-function closeMobileNavigation(event: MouseEvent<HTMLAnchorElement>) {
-  const disclosure = event.currentTarget.closest("details");
+function handleSiteNavigation(event: MouseEvent<HTMLAnchorElement>) {
+  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+    return;
+  }
+
+  const link = event.currentTarget;
+  const disclosure = link.closest("details");
   if (disclosure) disclosure.open = false;
+
+  const target = document.getElementById(link.hash.slice(1));
+  const scroller = link.closest<HTMLElement>(".web-app");
+  if (
+    !target ||
+    !scroller ||
+    link.origin !== window.location.origin ||
+    !("onscrollend" in scroller)
+  )
+    return;
+
+  // The editor can change the page height while a section scroll is in progress.
+  // Settle at the same anchor after the browser finishes that first scroll.
+  scroller.addEventListener(
+    "scrollend",
+    () => {
+      if (window.location.hash === link.hash) target.scrollIntoView({ block: "start" });
+    },
+    { once: true, signal: AbortSignal.timeout(1600) }
+  );
 }
 
 function SiteNavigation({ className }: { className: string }) {
@@ -75,7 +110,7 @@ function SiteNavigation({ className }: { className: string }) {
           href={link.href}
           rel={link.external ? "noreferrer" : undefined}
           target={link.external ? "_blank" : undefined}
-          onClick={closeMobileNavigation}
+          onClick={handleSiteNavigation}
         >
           {link.label}
           {link.external && (
@@ -117,9 +152,7 @@ type WebEditorLoaderProps = {
 };
 
 function WebEditorLoader({ dropHandlerRef }: WebEditorLoaderProps) {
-  const [editorRequested, setEditorRequested] = useState(
-    () => window.location.hash === "#web-editor"
-  );
+  const [editorRequested, setEditorRequested] = useState(() => getSectionId() === "web-editor");
   const [pendingDrop, setPendingDrop] = useState<PendingPageDrop | null>(null);
   const editorSlotRef = useRef<HTMLDivElement>(null);
   const editorDropHandlerRef = useRef<PageDropHandler | null>(null);
@@ -152,7 +185,7 @@ function WebEditorLoader({ dropHandlerRef }: WebEditorLoaderProps) {
 
   useEffect(() => {
     const loadForEditorAnchor = () => {
-      if (window.location.hash === "#web-editor") setEditorRequested(true);
+      if (getSectionId() === "web-editor") setEditorRequested(true);
     };
 
     window.addEventListener("hashchange", loadForEditorAnchor);
@@ -217,23 +250,11 @@ function WebApp() {
   }, []);
 
   useLayoutEffect(() => {
-    const scrollToHash = () => {
-      const hash = window.location.hash;
-      if (!hash || hash === "#") return;
-
-      let targetId = hash.slice(1);
-      try {
-        targetId = decodeURIComponent(targetId);
-      } catch {
-        return;
-      }
-
-      document.getElementById(targetId)?.scrollIntoView({ block: "start", behavior: "instant" });
-    };
-
-    scrollToHash();
-    window.addEventListener("hashchange", scrollToHash);
-    return () => window.removeEventListener("hashchange", scrollToHash);
+    // Initial deep links mount after the browser's native fragment scroll.
+    // Subsequent link clicks use the scroll container's CSS scroll behavior.
+    document
+      .getElementById(getSectionId())
+      ?.scrollIntoView({ block: "start", behavior: "instant" });
   }, []);
 
   useEffect(() => {
