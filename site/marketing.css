@@ -1,4 +1,20 @@
 /* Portfolio palette adapted from cyroz1/portfolio at b8f59ca. */
+/* Safari tints its toolbars from the document's own background and color
+   scheme. Both are declared on the marketing container below, which Safari
+   does not consult for its chrome, so mirror them at the root: without this,
+   Safari keeps light toolbars around the dark page in dark mode. */
+:root {
+  color-scheme: light;
+  background: #f5f7f9;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    background: #090b0e;
+  }
+}
+
 .web-app.portfolio-ui {
   color-scheme: light;
   --bg: #f5f7f9;
