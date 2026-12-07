@@ -1259,6 +1259,7 @@ describe("vidcord desktop end-to-end workflow", function () {
       timeoutMsg: "The sample did not finish probing",
     });
     await clickMode("Lossless Trim");
+    await waitForLosslessProbe();
     await commitTrimTimeUntil('input[aria-label="Trim start time"]', "1.2", "1.0");
     await commitTrimTimeUntil('input[aria-label="Trim end time"]', "3.5", "4.0");
     console.log("Desktop E2E: dense-keyframe trim snapped to 1s and 4s");
@@ -1294,6 +1295,7 @@ describe("vidcord desktop end-to-end workflow", function () {
         })),
       { timeout: 60_000, timeoutMsg: "The trim did not reset to the sparse file's full range" }
     );
+    await waitForLosslessProbe();
     await commitTrimTimeUntil('input[aria-label="Trim start time"]', "1", "0.0");
     await commitTrimTimeUntil('input[aria-label="Trim end time"]', "4", "6.0");
     console.log("Desktop E2E: lossless trim snapped to the new file's keyframes");
@@ -1684,6 +1686,43 @@ async function setTrimRange(start, end) {
       timeoutMsg: `The trim selection did not update to ${expectedDuration} seconds`,
     }
   );
+}
+
+/**
+ * Wait until the lossless keyframe probe for the current file has landed.
+ * Committing a trim while the probe is in flight is fragile: interacting
+ * with the trim controls can supersede the probe, and the snap only
+ * exists once the keyframes arrive. The status pill reads "Finding
+ * keyframes…" while probing and "Keyframe aligned" once the info lands;
+ * require the aligned state to hold across several polls so the brief
+ * pre-probe frame (which also reads aligned) cannot pass.
+ */
+async function waitForLosslessProbe(timeoutMs = 60_000) {
+  const deadline = Date.now() + timeoutMs;
+  let alignedPolls = 0;
+  let lastStatus = "";
+  while (Date.now() < deadline) {
+    const status = await browser.execute(() => {
+      const el = document.querySelector(".trim-lossless-status");
+      return el
+        ? { text: el.textContent?.trim() ?? "", title: el.getAttribute("title") ?? "" }
+        : null;
+    });
+    if (status) {
+      lastStatus = status.text;
+      if (status.text === "Unavailable") {
+        throw new Error(`Lossless keyframe discovery failed: ${status.title}`);
+      }
+      if (status.text === "Keyframe aligned") {
+        alignedPolls += 1;
+        if (alignedPolls >= 6) return;
+      } else {
+        alignedPolls = 0;
+      }
+    }
+    await browser.pause(250);
+  }
+  throw new Error(`The lossless keyframe probe did not land (last status: "${lastStatus}")`);
 }
 
 /**
