@@ -1259,32 +1259,8 @@ describe("vidcord desktop end-to-end workflow", function () {
       timeoutMsg: "The sample did not finish probing",
     });
     await clickMode("Lossless Trim");
-    const denseStart = await browser.$('input[aria-label="Trim start time"]');
-    const denseEnd = await browser.$('input[aria-label="Trim end time"]');
-    // The trim inputs stay disabled until the lossless keyframe probe for
-    // this file lands; committing earlier silently does nothing (slower
-    // ffprobe spawns on Windows made that race visible).
-    await browser.waitUntil(
-      async () =>
-        await browser.execute(() => {
-          const start = document.querySelector('input[aria-label="Trim start time"]');
-          const end = document.querySelector('input[aria-label="Trim end time"]');
-          return Boolean(
-            start && end && !start.disabled && !end.disabled && end.value.includes("6.0")
-          );
-        }),
-      { timeout: 60_000, timeoutMsg: "The lossless trim inputs never became ready" }
-    );
-    await commitTrimTime('input[aria-label="Trim start time"]', "1.2");
-    await browser.waitUntil(async () => (await denseStart.getValue()).includes("1.0"), {
-      timeout: 30_000,
-      timeoutMsg: "The dense-keyframe trim start did not snap to 1s",
-    });
-    await commitTrimTime('input[aria-label="Trim end time"]', "3.5");
-    await browser.waitUntil(async () => (await denseEnd.getValue()).includes("4.0"), {
-      timeout: 30_000,
-      timeoutMsg: "The dense-keyframe trim end did not snap to 4s",
-    });
+    await commitTrimTimeUntil('input[aria-label="Trim start time"]', "1.2", "1.0");
+    await commitTrimTimeUntil('input[aria-label="Trim end time"]', "3.5", "4.0");
     console.log("Desktop E2E: dense-keyframe trim snapped to 1s and 4s");
 
     // Switching files must not reuse the previous file's keyframes: a
@@ -1318,17 +1294,8 @@ describe("vidcord desktop end-to-end workflow", function () {
         })),
       { timeout: 60_000, timeoutMsg: "The trim did not reset to the sparse file's full range" }
     );
-    await commitTrimTime('input[aria-label="Trim start time"]', "1");
-    const sparseStartInput = await browser.$('input[aria-label="Trim start time"]');
-    await browser.waitUntil(async () => (await sparseStartInput.getValue()).includes("0.0"), {
-      timeout: 30_000,
-      timeoutMsg: "The trim start did not snap back to the 0s keyframe",
-    });
-    await commitTrimTime('input[aria-label="Trim end time"]', "4");
-    await browser.waitUntil(async () => (await sparseEndInput.getValue()).includes("6.0"), {
-      timeout: 30_000,
-      timeoutMsg: "The trim end did not snap forward to the 6s keyframe",
-    });
+    await commitTrimTimeUntil('input[aria-label="Trim start time"]', "1", "0.0");
+    await commitTrimTimeUntil('input[aria-label="Trim end time"]', "4", "6.0");
     console.log("Desktop E2E: lossless trim snapped to the new file's keyframes");
 
     const sparseBefore = fileSet(outputDirectory, ".mp4");
@@ -1716,6 +1683,31 @@ async function setTrimRange(start, end) {
       timeout: 10_000,
       timeoutMsg: `The trim selection did not update to ${expectedDuration} seconds`,
     }
+  );
+}
+
+/**
+ * Commit a trim time and keep re-committing until the value sticks. When a
+ * file's lossless keyframe probe lands after the commit (slower ffprobe
+ * spawns on Windows), the app resets the trim to the full range, which
+ * would silently undo a commit that raced it; the snapped value only
+ * settles once the probe has landed.
+ */
+async function commitTrimTimeUntil(selector, time, expected, timeoutMs = 90_000) {
+  const input = await browser.$(selector);
+  const deadline = Date.now() + timeoutMs;
+  let lastValue = "";
+  while (Date.now() < deadline) {
+    await commitTrimTime(selector, time);
+    const settleDeadline = Math.min(Date.now() + 5_000, deadline);
+    while (Date.now() < settleDeadline) {
+      lastValue = await input.getValue();
+      if (lastValue.includes(expected)) return;
+      await browser.pause(200);
+    }
+  }
+  throw new Error(
+    `Trim commit ${selector} = ${time} did not settle on "${expected}" (last value: "${lastValue}")`
   );
 }
 
