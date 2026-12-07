@@ -21,6 +21,8 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 - Batch mode's encoding settings row now stacks the Encoder caption above its select, aligned
   with the Discord target, Crop, and FPS fields, and long encoder names no longer run under
   the dropdown chevron.
+- Fixed the preview play control on Linux, where it could stay on Play while the video was
+  already playing, so pressing it again restarted the segment instead of stopping it.
 
 ### Desktop performance
 

@@ -424,3 +424,83 @@ it("enters the playing state from the element's playing event when play() never 
     await act(async () => root.unmount());
   }
 });
+
+it("enters the playing state from the element's own state when play() never settles and no start event fires", async () => {
+  mocks.prepare.mockReset().mockResolvedValue("http://127.0.0.1:9000/private-a");
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const handle = createRef<PreviewHandle>();
+  const probe = {
+    duration: 6,
+    width: 320,
+    height: 180,
+    bitrate: 1000,
+    codec: "h264",
+    audio_tracks: [],
+  };
+  try {
+    await act(async () =>
+      root.render(
+        <PreviewPane
+          ref={handle}
+          filePath="/a.mp4"
+          probeData={probe}
+          cropAspectRatio=""
+          loadingVideo={false}
+          startTime={0}
+          endTime={6}
+          removeAudio={true}
+          loopPlayback={false}
+        />
+      )
+    );
+    const video = container.querySelector("video")!;
+    expect(video.src).toBe("http://127.0.0.1:9000/private-a");
+    // Engine model matching the user's WebKitGTK build on the loopback
+    // source: play() returns a promise that never settles and neither the
+    // "play" nor the "playing" event is ever delivered, yet the element
+    // itself is playing — its paused state reads false. Only a start
+    // detection grounded in the element's own observable state can enter
+    // the playing state here.
+    let enginePaused = true;
+    Object.defineProperty(video, "paused", {
+      get: () => enginePaused,
+      configurable: true,
+    });
+    Object.defineProperty(video, "ended", { get: () => false, configurable: true });
+    const play = vi.fn(() => new Promise<void>(() => {}));
+    const pause = vi.fn(() => {
+      enginePaused = true;
+    });
+    Object.assign(video, { play, pause });
+    await act(async () => {
+      video.dispatchEvent(new Event("loadedmetadata"));
+    });
+    await act(async () => {
+      handle.current?.startPlayback();
+    });
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('button[aria-label="Stop playback"]')).toBeNull();
+    // The element starts presenting frames; no start event is dispatched
+    // and the play() promise stays pending. The bounded start watch reads
+    // the element's own state and marks the start.
+    enginePaused = false;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    const stopButton = container.querySelector('button[aria-label="Stop playback"]');
+    expect(stopButton).not.toBeNull();
+    expect(handle.current?.isPlaying()).toBe(true);
+    // A second press on the toggle must stop playback, not restart the
+    // segment from its start.
+    await act(async () => {
+      stopButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(pause).toHaveBeenCalledTimes(1);
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(handle.current?.isPlaying()).toBe(false);
+    expect(container.querySelector('button[aria-label="Play trim segment"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

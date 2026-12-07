@@ -23,6 +23,13 @@ import { applyPreviewAudioTrackSelection } from "../audioTracks";
 const PREVIEW_ASPECT_WIDTH = 16;
 const PREVIEW_ASPECT_HEIGHT = 9;
 const MEDIA_SEEK_EPSILON_SECONDS = 1 / 240;
+// Bounds for the post-play() start watch in beginPlayback: how often the
+// element's own paused/ended state is checked, and how many checks pass
+// before the attempt is treated as failed. Short-lived by design — the
+// watch exists only until the start is confirmed or the attempt fails; it
+// never runs for the duration of playback.
+const START_WATCH_INTERVAL_MS = 50;
+const START_WATCH_MAX_CHECKS = 40;
 
 // Module-scope static style objects. Hoisted so React doesn't allocate a
 // fresh object literal per render — PreviewPane re-renders on every
@@ -279,7 +286,10 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
   // setInterval polling of `currentTime`, which kept the main thread warm
   // during every playback.
   const timeUpdateHandlerRef = useRef<(() => void) | null>(null);
-  const playingHandlerRef = useRef<(() => void) | null>(null);
+  const startHandlerRef = useRef<(() => void) | null>(null);
+  const pauseHandlerRef = useRef<(() => void) | null>(null);
+  const startWatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startAttemptSettleRef = useRef<(() => void) | null>(null);
   const endBoundaryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const schedulePlaybackBoundaryRef = useRef<(() => void) | null>(null);
   const playbackSessionRef = useRef(0);
@@ -520,6 +530,13 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
     }
   }, []);
 
+  const clearStartWatch = useCallback(() => {
+    if (startWatchTimerRef.current !== null) {
+      clearTimeout(startWatchTimerRef.current);
+      startWatchTimerRef.current = null;
+    }
+  }, []);
+
   const stopPlayback = useCallback(() => {
     const vid = videoRef.current;
     // Always invalidate the session. A play() request can still be pending
@@ -527,15 +544,22 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
     playbackSessionRef.current += 1;
     pendingScrubVideoSeekRef.current = null;
     clearEndBoundaryTimer();
+    clearStartWatch();
     schedulePlaybackBoundaryRef.current = null;
     if (vid && timeUpdateHandlerRef.current) {
       vid.removeEventListener("timeupdate", timeUpdateHandlerRef.current);
     }
     timeUpdateHandlerRef.current = null;
-    if (vid && playingHandlerRef.current) {
-      vid.removeEventListener("playing", playingHandlerRef.current);
+    if (vid && startHandlerRef.current) {
+      vid.removeEventListener("play", startHandlerRef.current);
+      vid.removeEventListener("playing", startHandlerRef.current);
     }
-    playingHandlerRef.current = null;
+    startHandlerRef.current = null;
+    if (vid && pauseHandlerRef.current) {
+      vid.removeEventListener("pause", pauseHandlerRef.current);
+    }
+    pauseHandlerRef.current = null;
+    startAttemptSettleRef.current = null;
     if (vid) {
       vid.onloadedmetadata = null;
       vid.onseeked = null;
@@ -563,7 +587,7 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
     playingRef.current = false;
     setPlaying(false);
     onTimeUpdateRef.current?.(preservedTime);
-  }, [clearEndBoundaryTimer, getPlaybackTime, syncPlaybackTime]);
+  }, [clearEndBoundaryTimer, clearStartWatch, getPlaybackTime, syncPlaybackTime]);
 
   const handlePlaybackBoundary = useCallback(() => {
     if (!playingRef.current) return;
@@ -690,29 +714,91 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
         assignedCandidateRef.current = captureAssignedCandidate(vid, source);
         vid.load();
       }
-      // The play() promise is not reliable on every engine: WebKitGTK can
-      // leave it pending even though the element is already playing, which
-      // wedged the toggle on "Play" (every click restarted the segment
-      // because the app never entered the playing state). Race the promise
-      // against the element's own "playing" event; whichever fires first
-      // marks the start, the other becomes a no-op.
-      let started = false;
-      const markStarted = () => {
-        if (started || playbackSessionRef.current !== session) return;
-        started = true;
-        if (playingHandlerRef.current) {
-          vid.removeEventListener("playing", playingHandlerRef.current);
-          playingHandlerRef.current = null;
+      // Started detection cannot rely on any single engine signal. The
+      // play() promise can stay pending forever and the "playing" event
+      // may never be delivered either: on WebKitGTK with the loopback
+      // source the element visibly played while both signals were lost, so
+      // the app never entered the playing state, the toggle stayed on
+      // "Play", and every press restarted the segment. Race every signal
+      // against the element's own observable state instead: a short
+      // bounded watch checks paused/ended until the start is confirmed or
+      // the attempt is declared failed. The watch is the only polling here
+      // and it dies with the attempt; it never runs during playback.
+      let attemptSettled = false;
+      const detachStartSignals = () => {
+        if (startHandlerRef.current) {
+          vid.removeEventListener("play", startHandlerRef.current);
+          vid.removeEventListener("playing", startHandlerRef.current);
+          startHandlerRef.current = null;
         }
+        clearStartWatch();
+      };
+      const markStarted = () => {
+        if (attemptSettled || playbackSessionRef.current !== session) return;
+        attemptSettled = true;
+        detachStartSignals();
         playingRef.current = true;
         setPlaying(true);
         ensureStopTimer();
+        // Keep the state honest if the engine later pauses the element on
+        // its own: mirror that into a stop instead of leaving the toggle
+        // claiming playback. stopPlayback removes this listener and clears
+        // playingRef as it runs, so an app-initiated stop never re-enters
+        // through here. End-of-media is left to the ended path
+        // (handlePlaybackBoundary), which owns looping.
+        const onExternalPause = () => {
+          if (playbackSessionRef.current !== session || !playingRef.current || vid.ended) {
+            return;
+          }
+          stopPlayback();
+        };
+        pauseHandlerRef.current = onExternalPause;
+        vid.addEventListener("pause", onExternalPause);
       };
-      if (playingHandlerRef.current) {
-        vid.removeEventListener("playing", playingHandlerRef.current);
+      const failAttempt = () => {
+        if (attemptSettled || playbackSessionRef.current !== session) return;
+        attemptSettled = true;
+        detachStartSignals();
+        if (index + 1 < sources.length) {
+          beginPlayback(index + 1);
+          return;
+        }
+        setVideoLoadFailed(true);
+        onPlaybackErrorRef.current?.("Couldn't play this video in the HTML preview.");
+        stopPlayback();
+      };
+      // The imperative error handler below can advance to the next
+      // candidate while this attempt's start detection is still armed;
+      // settling through here retires this attempt so its watch and late
+      // promise signals can neither mark a start nor fail the candidate
+      // that replaced it.
+      startAttemptSettleRef.current = () => {
+        attemptSettled = true;
+        detachStartSignals();
+      };
+      if (startHandlerRef.current) {
+        vid.removeEventListener("play", startHandlerRef.current);
+        vid.removeEventListener("playing", startHandlerRef.current);
       }
-      playingHandlerRef.current = markStarted;
+      startHandlerRef.current = markStarted;
+      vid.addEventListener("play", markStarted);
       vid.addEventListener("playing", markStarted);
+      let startChecks = 0;
+      const watchForStart = () => {
+        startWatchTimerRef.current = null;
+        if (attemptSettled || playbackSessionRef.current !== session) return;
+        if (!vid.paused && !vid.ended) {
+          markStarted();
+          return;
+        }
+        startChecks += 1;
+        if (startChecks >= START_WATCH_MAX_CHECKS) {
+          failAttempt();
+          return;
+        }
+        startWatchTimerRef.current = setTimeout(watchForStart, START_WATCH_INTERVAL_MS);
+      };
+      startWatchTimerRef.current = setTimeout(watchForStart, START_WATCH_INTERVAL_MS);
       vid
         .play()
         .then(markStarted)
@@ -725,13 +811,7 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
             markStarted();
             return;
           }
-          if (index + 1 < sources.length) {
-            beginPlayback(index + 1);
-            return;
-          }
-          setVideoLoadFailed(true);
-          onPlaybackErrorRef.current?.("Couldn't play this video in the HTML preview.");
-          stopPlayback();
+          failAttempt();
         });
     };
 
@@ -751,6 +831,7 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
         // handler after the fallback has advanced the element to the next
         // candidate; mark it consumed so that delivery is ignored there.
         consumedErrorEventsRef.current += 1;
+        startAttemptSettleRef.current?.();
         beginPlayback(sourceIndex + 1);
         return;
       }
@@ -781,6 +862,7 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
     getPlaybackTime,
     seekVideoElement,
     clearEndBoundaryTimer,
+    clearStartWatch,
     handlePlaybackBoundary,
     syncPlaybackTime,
   ]);
