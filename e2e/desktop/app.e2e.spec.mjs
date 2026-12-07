@@ -1258,6 +1258,16 @@ describe("vidcord desktop end-to-end workflow", function () {
       timeout: 60_000,
       timeoutMsg: "The sample did not finish probing",
     });
+    // The keyboard scenario leaves the timeline snap interval at 0.5s,
+    // which would grid-snap the Advanced commits below (1.2 -> 1.0);
+    // turn snapping off so the requested times are exact.
+    await browser.$('button[aria-label="More trim options"]').click();
+    await browser.$('[role="dialog"][aria-label="More trim options"]').waitForDisplayed();
+    await (
+      await browser.$('select[aria-label="Timeline snap interval"]')
+    ).selectByAttribute("value", "off");
+    await browser.$('button[aria-label="Close trim options"]').click();
+
     // Set the requested trim in Advanced mode, then switch into Lossless
     // Trim: landing the file's keyframe probe snaps the current trim
     // outward to the surrounding keyframes. (Committing times while
