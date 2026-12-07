@@ -1261,6 +1261,20 @@ describe("vidcord desktop end-to-end workflow", function () {
     await clickMode("Lossless Trim");
     const denseStart = await browser.$('input[aria-label="Trim start time"]');
     const denseEnd = await browser.$('input[aria-label="Trim end time"]');
+    // The trim inputs stay disabled until the lossless keyframe probe for
+    // this file lands; committing earlier silently does nothing (slower
+    // ffprobe spawns on Windows made that race visible).
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(() => {
+          const start = document.querySelector('input[aria-label="Trim start time"]');
+          const end = document.querySelector('input[aria-label="Trim end time"]');
+          return Boolean(
+            start && end && !start.disabled && !end.disabled && end.value.includes("6.0")
+          );
+        }),
+      { timeout: 60_000, timeoutMsg: "The lossless trim inputs never became ready" }
+    );
     await commitTrimTime('input[aria-label="Trim start time"]', "1.2");
     await browser.waitUntil(async () => (await denseStart.getValue()).includes("1.0"), {
       timeout: 30_000,
@@ -1290,13 +1304,20 @@ describe("vidcord desktop end-to-end workflow", function () {
       timeout: 60_000,
       timeoutMsg: "The sparse-keyframe file did not finish probing",
     });
-    // The trim reset to the full 9s range proves the new file's probe (and
-    // its keyframe list) landed before the trim commits below are snapped.
+    // The trim reset to the full 9s range (with the inputs enabled) proves
+    // the new file's probe (and its keyframe list) landed before the trim
+    // commits below are snapped.
     const sparseEndInput = await browser.$('input[aria-label="Trim end time"]');
-    await browser.waitUntil(async () => (await sparseEndInput.getValue()).includes("9.0"), {
-      timeout: 60_000,
-      timeoutMsg: "The trim did not reset to the sparse file's full range",
-    });
+    await browser.waitUntil(
+      async () =>
+        (await sparseEndInput.getValue()).includes("9.0") &&
+        (await browser.execute(() => {
+          const start = document.querySelector('input[aria-label="Trim start time"]');
+          const end = document.querySelector('input[aria-label="Trim end time"]');
+          return Boolean(start && end && !start.disabled && !end.disabled);
+        })),
+      { timeout: 60_000, timeoutMsg: "The trim did not reset to the sparse file's full range" }
+    );
     await commitTrimTime('input[aria-label="Trim start time"]', "1");
     const sparseStartInput = await browser.$('input[aria-label="Trim start time"]');
     await browser.waitUntil(async () => (await sparseStartInput.getValue()).includes("0.0"), {
