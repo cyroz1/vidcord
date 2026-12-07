@@ -385,6 +385,40 @@ async function exportAndSave(
   await expect(page.locator('input[type="file"]')).toBeEnabled();
 }
 
+test("uses the multithreaded encoder core on the cross-origin isolated page", async ({ page }) => {
+  test.setTimeout(12 * 60 * 1000);
+  expect(sampleA).toBeTruthy();
+  mkdirSync(outputDirectory, { recursive: true });
+  mkdirSync(artifactsDirectory, { recursive: true });
+  page.setDefaultTimeout(20_000);
+  const pageErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  const requestUrls = [];
+  page.on("request", (request) => requestUrls.push(request.url()));
+  // No page.route() here: request routing makes Chromium stop reporting
+  // the encoder's nested pthread worker loads to the page request event.
+  await page.goto("/#web-editor");
+  await expect(page).toHaveTitle(/vidcord/i);
+  // The e2e server sends COOP/COEP like production hosting, so the page is
+  // cross-origin isolated and the encoder must pick the multithreaded core.
+  // Only the multithreaded core loads a dedicated worker asset; the
+  // single-threaded core has none.
+  expect(await page.evaluate(() => window.crossOriginIsolated)).toBe(true);
+
+  const input = page.locator('input[type="file"]');
+  await input.setInputFiles(sampleA);
+  await expect(
+    page.getByRole("button", { name: "Change selected video, sample-a.mp4" })
+  ).toBeVisible();
+
+  const exportPath = path.join(outputDirectory, "browser-multithreaded-export.mp4");
+  await exportAndSave(page, exportPath, { pageErrors, consoleErrors: [] });
+  const output = assertVideoOutput(exportPath, { minDuration: 5, maxDuration: 7 });
+  expect(output.video.codec_name).toBe("h264");
+  expect(requestUrls.some((url) => /ffmpeg-core\.worker-/.test(url))).toBe(true);
+  expect(pageErrors).toEqual([]);
+});
+
 test("mobile deep trim shows measured encoding progress before download", async ({ browser }) => {
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },

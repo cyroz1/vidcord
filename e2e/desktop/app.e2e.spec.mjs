@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   assertGifOutput,
@@ -542,6 +547,36 @@ describe("vidcord desktop end-to-end workflow", function () {
       timeoutMsg: "The batch queue did not list both imported videos",
     });
     await assertMainFits("batch queue");
+    // The batch settings row stacks the Encoder caption above its select,
+    // aligned with the Discord target, Crop, and FPS captions; batch used
+    // to flatten the field wrappers and leave the caption inline beside
+    // the select, vertically centered against the taller stacked fields.
+    const encoderGeometry = await browser.execute(() => {
+      const field = document.querySelector(
+        '.app[data-workflow-mode="batch"] .compress-settings-row .encoder-field'
+      );
+      const label = field?.querySelector(".encoder-heading > label");
+      const select = field?.querySelector("select");
+      if (!label || !select) return null;
+      const labelRect = label.getBoundingClientRect();
+      const selectRect = select.getBoundingClientRect();
+      return {
+        labelBottom: labelRect.bottom,
+        labelLeft: labelRect.left,
+        selectTop: selectRect.top,
+        selectLeft: selectRect.left,
+      };
+    });
+    assert.ok(encoderGeometry, "The batch encoder field was not rendered");
+    assert.ok(
+      encoderGeometry.labelBottom <= encoderGeometry.selectTop + 1,
+      "The batch Encoder caption should stack above its select"
+    );
+    assert.ok(
+      Math.abs(encoderGeometry.labelLeft - encoderGeometry.selectLeft) <= 2,
+      "The batch Encoder caption should align with its select"
+    );
+    console.log("Desktop E2E: batch encoder caption stacks above its select");
     const moveSampleBUp = await browser.$('button[aria-label="Move sample-b.mp4 up in queue"]');
     await browser.waitUntil(async () => await moveSampleBUp.isEnabled(), {
       timeout: 60_000,
@@ -616,6 +651,165 @@ describe("vidcord desktop end-to-end workflow", function () {
     await browser.$(".batch-queue").waitForDisplayed({ reverse: true });
   });
 
+  it("loads videos through clipboard paste and the latest-recording lookup", async function () {
+    this.timeout(12 * 60 * 1000);
+    const multiAudio = process.env.VIDCORD_E2E_MULTI_AUDIO;
+    assert.ok(sampleA, "sample video fixture was not configured");
+    assert.ok(multiAudio, "multi-track audio fixture was not configured");
+    mkdirSync(outputDirectory, { recursive: true });
+
+    // The workflow scenario ends with the queue cleared, back on the start
+    // screen, where the 7.9 intake actions live inside the drop-zone card.
+    await waitForDisplayed(".drop-zone");
+    const pasteButton = await browser.$('button[aria-label="Paste a video from the clipboard"]');
+    assert.ok(await pasteButton.isDisplayed(), "The Paste Video button is missing");
+    const recordingButton = await browser.$('button[aria-label="Use the latest game recording"]');
+    assert.ok(await recordingButton.isDisplayed(), "The Latest Recording button is missing");
+
+    // Latest Recording picks the newest video in the Videos folder or one
+    // of its capture subfolders, ignoring newer non-video files and older
+    // recordings. Fixture mtimes are relative to now so a real recording
+    // already on the machine cannot win by accident.
+    const videosDirectory = path.join(os.homedir(), "Videos");
+    const capturesDirectory = path.join(videosDirectory, "Captures");
+    const createdDirectories = [];
+    for (const directory of [videosDirectory, capturesDirectory]) {
+      if (!existsSync(directory)) {
+        mkdirSync(directory, { recursive: true });
+        createdDirectories.push(directory);
+      }
+    }
+    const olderRecording = path.join(capturesDirectory, "e2e-older-recording.mp4");
+    const rootRecording = path.join(videosDirectory, "e2e-root-recording.mp4");
+    const newestRecording = path.join(capturesDirectory, "e2e-recording.mp4");
+    const nonVideoFile = path.join(capturesDirectory, "e2e-notes.txt");
+    try {
+      const now = Date.now();
+      copyFileSync(sampleA, olderRecording);
+      copyFileSync(sampleA, rootRecording);
+      copyFileSync(sampleA, newestRecording);
+      writeFileSync(nonVideoFile, "not a recording");
+      utimesSync(
+        olderRecording,
+        new Date(now - 2 * 60 * 60 * 1000),
+        new Date(now - 2 * 60 * 60 * 1000)
+      );
+      utimesSync(rootRecording, new Date(now - 60 * 60 * 1000), new Date(now - 60 * 60 * 1000));
+      utimesSync(newestRecording, new Date(now + 5 * 60 * 1000), new Date(now + 5 * 60 * 1000));
+      utimesSync(nonVideoFile, new Date(now + 10 * 60 * 1000), new Date(now + 10 * 60 * 1000));
+
+      const found = await invokeTauri("find_latest_recording");
+      assert.equal(found, newestRecording);
+      await recordingButton.click();
+      await browser.$(".loaded-file-card").waitForDisplayed({ timeout: 60_000 });
+      await browser.waitUntil(async () => await browser.$(".compress-btn").isEnabled(), {
+        timeout: 60_000,
+        timeoutMsg: "The latest recording did not finish probing",
+      });
+      assert.match(await browser.$(".loaded-file-card").getText(), /e2e-recording\.mp4/);
+      console.log("Desktop E2E: latest recording loaded from the Captures folder");
+    } finally {
+      for (const file of [olderRecording, rootRecording, newestRecording, nonVideoFile]) {
+        rmSync(file, { force: true });
+      }
+      for (const directory of createdDirectories.reverse()) {
+        try {
+          rmSync(directory, { recursive: false });
+        } catch {
+          // Only remove directories this scenario created and left empty.
+        }
+      }
+    }
+
+    // A paste event carrying a video file stages it to a temp file and
+    // loads it, exactly like a drop. The synthetic event mirrors the drop
+    // helper: a plain Event with clipboardData defined on it.
+    const tempDirectory = os.tmpdir();
+    const stagedPattern = /^pasted-video-.*\.mp4$/;
+    const stagedBefore = new Set(
+      readdirSync(tempDirectory).filter((name) => stagedPattern.test(name))
+    );
+    const sampleBase64 = readFileSync(sampleA).toString("base64");
+    await browser.execute((base64) => {
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) {
+        bytes[index] = binary.charCodeAt(index);
+      }
+      const file = new File([bytes], "pasted-clip.mp4", { type: "video/mp4" });
+      const pasteEvent = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(pasteEvent, "clipboardData", { value: { files: [file] } });
+      document.body.dispatchEvent(pasteEvent);
+    }, sampleBase64);
+    await browser.$(".loaded-file-card").waitForDisplayed({ timeout: 60_000 });
+    await browser.waitUntil(
+      async () =>
+        /pasted-video-.*\.mp4/.test(
+          await browser.execute(
+            () => document.querySelector(".loaded-file-card")?.textContent ?? ""
+          )
+        ),
+      { timeout: 60_000, timeoutMsg: "The pasted video was not staged and loaded" }
+    );
+    await browser.waitUntil(async () => await browser.$(".compress-btn").isEnabled(), {
+      timeout: 60_000,
+      timeoutMsg: "The pasted video did not finish probing",
+    });
+    const stagedNames = readdirSync(tempDirectory).filter(
+      (name) => stagedPattern.test(name) && !stagedBefore.has(name)
+    );
+    assert.equal(stagedNames.length, 1, "The paste should stage exactly one temp file");
+    const stagedPath = path.join(tempDirectory, stagedNames[0]);
+    assert.ok(existsSync(stagedPath), "The staged clipboard file should exist while loaded");
+    console.log("Desktop E2E: pasted video staged to a temp file and loaded");
+
+    // Switching to another video releases the staged temp file.
+    await dropFiles([multiAudio]);
+    await browser.waitUntil(
+      async () =>
+        (
+          await browser.execute(
+            () => document.querySelector(".loaded-file-card")?.textContent ?? ""
+          )
+        ).includes("multi-audio.mp4"),
+      { timeout: 60_000, timeoutMsg: "The dropped video did not replace the pasted video" }
+    );
+    await browser.waitUntil(async () => !existsSync(stagedPath), {
+      timeout: 30_000,
+      timeoutMsg: "The staged clipboard file was not cleaned up after switching videos",
+    });
+    console.log("Desktop E2E: staged clipboard file cleaned up after switching videos");
+
+    // The Paste Video button with nothing usable on the clipboard explains
+    // itself instead of failing silently. Return to the start screen the
+    // same way the corrupt-file scenario does.
+    const corruptPath = path.join(outputDirectory, "paste-scenario-corrupt.mp4");
+    writeFileSync(corruptPath, "this is not video data, only garbage bytes");
+    await dropFiles([corruptPath]);
+    await browser.waitUntil(
+      async () =>
+        (await browser.execute(() => document.body.textContent ?? "")).includes(
+          "Error loading video"
+        ),
+      { timeout: 60_000, timeoutMsg: "The corrupt file did not surface a load error" }
+    );
+    await waitForDisplayed(".drop-zone");
+    await dismissAllToasts();
+    // Re-query: the drop zone remounted when the corrupt load reset it.
+    await browser.$('button[aria-label="Paste a video from the clipboard"]').click();
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(() =>
+          [...document.querySelectorAll(".toast")].some((toast) =>
+            toast.textContent?.includes("Nothing to Paste")
+          )
+        ),
+      { timeout: 30_000, timeoutMsg: "Paste Video with an empty clipboard showed no explanation" }
+    );
+    await dismissAllToasts();
+    console.log("Desktop E2E: Paste Video button reports an empty clipboard");
+  });
+
   it("keeps the Linux X11 session responsive during repeated window and backend activity", async function () {
     if (process.platform !== "linux") return;
     for (let iteration = 0; iteration < 20; iteration += 1) {
@@ -685,6 +879,62 @@ describe("vidcord desktop end-to-end workflow", function () {
     );
     assertPngOutput(newestOutput(outputDirectory, pngBefore, ".png"));
     console.log("Desktop E2E: snapshot keyboard shortcut");
+  });
+
+  it("keeps keyboard focus on the preview play and stop control", async function () {
+    this.timeout(12 * 60 * 1000);
+    // Runs after the keyboard scenario with the sample still loaded. The
+    // play/stop control is a single button whose label swaps, so toggling
+    // playback must not drop keyboard focus the way the old pair of
+    // separate Play and Stop buttons did when one replaced the other.
+    await browser.waitUntil(async () => await browser.$(".compress-btn").isEnabled(), {
+      timeout: 60_000,
+      timeoutMsg: "No probed video was ready for the focus scenario",
+    });
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(() => {
+          const video = document.querySelector("video");
+          return Boolean(video) && video.readyState >= 2;
+        }),
+      { timeout: 60_000, timeoutMsg: "The preview video never became ready" }
+    );
+    // The overlay button is transparent until the pane is hovered or
+    // focus-within, so focus it by script first (which is also the state
+    // under test); focus-within then makes it clickable.
+    const activeControlLabel = () =>
+      browser.execute(() => document.activeElement?.getAttribute("aria-label"));
+    await browser.execute(() => {
+      document.querySelector('button[aria-label="Play trim segment"]')?.focus();
+    });
+    assert.equal(await activeControlLabel(), "Play trim segment");
+    await browser.$('button[aria-label="Play trim segment"]').click();
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(() =>
+          Boolean(document.querySelector('button[aria-label="Stop playback"]'))
+        ),
+      { timeout: 60_000, timeoutMsg: "Playback did not start" }
+    );
+    assert.equal(
+      await activeControlLabel(),
+      "Stop playback",
+      "Focus should stay on the play/stop control when playback starts"
+    );
+    await browser.$('button[aria-label="Stop playback"]').click();
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(() =>
+          Boolean(document.querySelector('button[aria-label="Play trim segment"]'))
+        ),
+      { timeout: 60_000, timeoutMsg: "Playback did not stop" }
+    );
+    assert.equal(
+      await activeControlLabel(),
+      "Play trim segment",
+      "Focus should stay on the play/stop control when playback stops"
+    );
+    console.log("Desktop E2E: play/stop control keeps keyboard focus");
   });
 
   it("checks for updates against the release feed", async function () {
@@ -900,6 +1150,138 @@ describe("vidcord desktop end-to-end workflow", function () {
     const separate = assertVideoOutput(separatePath, { minDuration: 5, maxDuration: 7 });
     assert.equal(separate.audioCount, 5, "Separate export should keep every selected stream");
     console.log("Desktop E2E: separate audio export verified");
+  });
+
+  it("snaps lossless trims to the current file's keyframes after switching files", async function () {
+    this.timeout(12 * 60 * 1000);
+    assert.ok(sampleA, "sample video fixture was not configured");
+    mkdirSync(outputDirectory, { recursive: true });
+    mkdirSync(artifactsDirectory, { recursive: true });
+
+    // A sparse-keyframe fixture: keyframes only at 0s, 3s, and 6s, so a
+    // 1s-4s trim must snap outward to 0s-6s for a stream-copy export.
+    const fixtureDirectory = path.join(outputDirectory, "keyframe-fixtures");
+    mkdirSync(fixtureDirectory, { recursive: true });
+    const sparsePath = path.join(fixtureDirectory, "sparse-keyframes.mp4");
+    execFileSync(
+      "ffmpeg",
+      [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=duration=9:size=320x180:rate=30",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=9",
+        "-map",
+        "0:v:0",
+        "-map",
+        "1:a:0",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-crf",
+        "30",
+        "-pix_fmt",
+        "yuv420p",
+        "-g",
+        "90",
+        "-keyint_min",
+        "90",
+        "-sc_threshold",
+        "0",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "64k",
+        sparsePath,
+      ],
+      { stdio: "pipe" }
+    );
+
+    await setTauriDialogMocks([outputDirectory], []);
+    const outputSelect = await browser.$("#output-destination-select");
+    await outputSelect.selectByAttribute("value", "custom");
+    await browser.waitUntil(async () => (await outputSelect.getValue()) === "custom", {
+      timeout: 60_000,
+      timeoutMsg: "The output destination did not switch to the custom folder option",
+    });
+
+    // Control: on the dense-keyframe sample (one keyframe per second) a
+    // mid-GOP request snaps to the surrounding 1s and 4s keyframes. (The
+    // values sit between keyframes so the snap direction is unambiguous;
+    // an end time typed exactly on a keyframe is a separate pre-existing
+    // rounding behavior of the slider conversion, unchanged by 7.9.)
+    await dropFiles([sampleA]);
+    await browser.$(".loaded-file-card").waitForDisplayed({ timeout: 60_000 });
+    await browser.waitUntil(async () => await browser.$(".compress-btn").isEnabled(), {
+      timeout: 60_000,
+      timeoutMsg: "The sample did not finish probing",
+    });
+    await clickMode("Lossless Trim");
+    const denseStart = await browser.$('input[aria-label="Trim start time"]');
+    const denseEnd = await browser.$('input[aria-label="Trim end time"]');
+    await commitTrimTime('input[aria-label="Trim start time"]', "1.2");
+    await browser.waitUntil(async () => (await denseStart.getValue()).includes("1.0"), {
+      timeout: 30_000,
+      timeoutMsg: "The dense-keyframe trim start did not snap to 1s",
+    });
+    await commitTrimTime('input[aria-label="Trim end time"]', "3.5");
+    await browser.waitUntil(async () => (await denseEnd.getValue()).includes("4.0"), {
+      timeout: 30_000,
+      timeoutMsg: "The dense-keyframe trim end did not snap to 4s",
+    });
+    console.log("Desktop E2E: dense-keyframe trim snapped to 1s and 4s");
+
+    // Switching files must not reuse the previous file's keyframes: a
+    // 1s-4s request snaps outward to the sparse file's 0s and 6s
+    // keyframes, and the export is the snapped 6s stream copy.
+    await dropFiles([sparsePath]);
+    await browser.waitUntil(
+      async () =>
+        (
+          await browser.execute(
+            () => document.querySelector(".loaded-file-card")?.textContent ?? ""
+          )
+        ).includes("sparse-keyframes.mp4"),
+      { timeout: 60_000, timeoutMsg: "The sparse-keyframe file did not load" }
+    );
+    await browser.waitUntil(async () => await browser.$(".compress-btn").isEnabled(), {
+      timeout: 60_000,
+      timeoutMsg: "The sparse-keyframe file did not finish probing",
+    });
+    // The trim reset to the full 9s range proves the new file's probe (and
+    // its keyframe list) landed before the trim commits below are snapped.
+    const sparseEndInput = await browser.$('input[aria-label="Trim end time"]');
+    await browser.waitUntil(async () => (await sparseEndInput.getValue()).includes("9.0"), {
+      timeout: 60_000,
+      timeoutMsg: "The trim did not reset to the sparse file's full range",
+    });
+    await commitTrimTime('input[aria-label="Trim start time"]', "1");
+    const sparseStartInput = await browser.$('input[aria-label="Trim start time"]');
+    await browser.waitUntil(async () => (await sparseStartInput.getValue()).includes("0.0"), {
+      timeout: 30_000,
+      timeoutMsg: "The trim start did not snap back to the 0s keyframe",
+    });
+    await commitTrimTime('input[aria-label="Trim end time"]', "4");
+    await browser.waitUntil(async () => (await sparseEndInput.getValue()).includes("6.0"), {
+      timeout: 30_000,
+      timeoutMsg: "The trim end did not snap forward to the 6s keyframe",
+    });
+    console.log("Desktop E2E: lossless trim snapped to the new file's keyframes");
+
+    const sparseBefore = fileSet(outputDirectory, ".mp4");
+    await startExport(sparseBefore, outputDirectory, ".mp4");
+    const snappedPath = newestOutput(outputDirectory, sparseBefore, ".mp4");
+    const snapped = assertLosslessOutput(snappedPath, { minDuration: 5.5, maxDuration: 6.6 });
+    assert.equal(snapped.audio?.codec_name, "aac");
+    console.log("Desktop E2E: snapped lossless export verified");
   });
 });
 

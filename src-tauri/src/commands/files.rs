@@ -1390,7 +1390,17 @@ fn find_latest_recording_in(videos_dir: &std::path::Path) -> Option<std::path::P
 #[tauri::command]
 pub async fn find_latest_recording(app: AppHandle) -> Result<Option<String>, String> {
     tokio::task::spawn_blocking(move || {
-        let videos_dir = app.path().video_dir().map_err(|error| error.to_string())?;
+        // The platform video directory comes from the XDG user-dirs file on
+        // Linux, which minimal installs may not have; fall back to the
+        // conventional ~/Videos so the lookup still works there.
+        let videos_dir = match app.path().video_dir() {
+            Ok(dir) => dir,
+            Err(_) => app
+                .path()
+                .home_dir()
+                .map(|home| home.join("Videos"))
+                .map_err(|error| error.to_string())?,
+        };
         Ok(find_latest_recording_in(&videos_dir).map(|path| path.to_string_lossy().into_owned()))
     })
     .await

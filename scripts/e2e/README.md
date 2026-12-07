@@ -6,6 +6,12 @@ resulting media with `ffprobe`. The tests check MP4, lossless stream-copy, anima
 PNG snapshot outputs as well as the editor's mode, settings, trim, preview, and queue controls.
 Both suites also export a multi-track sample with the audio-track merge option on and off and
 verify the resulting audio stream counts (one merged stream versus every selected stream kept).
+The desktop suite additionally covers the start-screen intake paths (clipboard paste staging and
+cleanup, the latest-recording lookup in the Videos folder and its capture subfolders, and the
+empty-clipboard explanation), keyboard focus surviving the preview play/stop toggle, the batch
+settings row's stacked Encoder caption, and lossless trims snapping to the current file's
+keyframes after switching files. The browser suite also verifies the multithreaded encoder core
+is selected on the cross-origin isolated page.
 
 ## Run locally
 
