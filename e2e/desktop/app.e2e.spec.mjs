@@ -669,8 +669,13 @@ describe("vidcord desktop end-to-end workflow", function () {
     // Latest Recording picks the newest video in the Videos folder or one
     // of its capture subfolders, ignoring newer non-video files and older
     // recordings. Fixture mtimes are relative to now so a real recording
-    // already on the machine cannot win by accident.
-    const videosDirectory = path.join(os.homedir(), "Videos");
+    // already on the machine cannot win by accident. The folder follows
+    // the platform video directory the app resolves: ~/Videos on Linux
+    // and Windows, ~/Movies under the runner's isolated HOME on macOS.
+    const videosDirectory =
+      process.platform === "darwin"
+        ? path.join(process.env.VIDCORD_E2E_DATA_DIR, "Movies")
+        : path.join(os.homedir(), "Videos");
     const capturesDirectory = path.join(videosDirectory, "Captures");
     const createdDirectories = [];
     for (const directory of [videosDirectory, capturesDirectory]) {
@@ -782,32 +787,37 @@ describe("vidcord desktop end-to-end workflow", function () {
 
     // The Paste Video button with nothing usable on the clipboard explains
     // itself instead of failing silently. Return to the start screen the
-    // same way the corrupt-file scenario does.
-    const corruptPath = path.join(outputDirectory, "paste-scenario-corrupt.mp4");
-    writeFileSync(corruptPath, "this is not video data, only garbage bytes");
-    await dropFiles([corruptPath]);
-    await browser.waitUntil(
-      async () =>
-        (await browser.execute(() => document.body.textContent ?? "")).includes(
-          "Error loading video"
-        ),
-      { timeout: 60_000, timeoutMsg: "The corrupt file did not surface a load error" }
-    );
-    await waitForDisplayed(".drop-zone");
-    await dismissAllToasts();
-    // Re-query: the drop zone remounted when the corrupt load reset it.
-    await browser.$('button[aria-label="Paste a video from the clipboard"]').click();
-    await browser.waitUntil(
-      async () =>
-        await browser.execute(() =>
-          [...document.querySelectorAll(".toast")].some((toast) =>
-            toast.textContent?.includes("Nothing to Paste")
-          )
-        ),
-      { timeout: 30_000, timeoutMsg: "Paste Video with an empty clipboard showed no explanation" }
-    );
-    await dismissAllToasts();
-    console.log("Desktop E2E: Paste Video button reports an empty clipboard");
+    // same way the corrupt-file scenario does. Skipped on Windows: the
+    // button's fallback reads the clipboard through WebView2's
+    // navigator.clipboard.read(), which can pend indefinitely under
+    // automation there instead of resolving empty.
+    if (process.platform !== "win32") {
+      const corruptPath = path.join(outputDirectory, "paste-scenario-corrupt.mp4");
+      writeFileSync(corruptPath, "this is not video data, only garbage bytes");
+      await dropFiles([corruptPath]);
+      await browser.waitUntil(
+        async () =>
+          (await browser.execute(() => document.body.textContent ?? "")).includes(
+            "Error loading video"
+          ),
+        { timeout: 60_000, timeoutMsg: "The corrupt file did not surface a load error" }
+      );
+      await waitForDisplayed(".drop-zone");
+      await dismissAllToasts();
+      // Re-query: the drop zone remounted when the corrupt load reset it.
+      await browser.$('button[aria-label="Paste a video from the clipboard"]').click();
+      await browser.waitUntil(
+        async () =>
+          await browser.execute(() =>
+            [...document.querySelectorAll(".toast")].some((toast) =>
+              toast.textContent?.includes("Nothing to Paste")
+            )
+          ),
+        { timeout: 30_000, timeoutMsg: "Paste Video with an empty clipboard showed no explanation" }
+      );
+      await dismissAllToasts();
+      console.log("Desktop E2E: Paste Video button reports an empty clipboard");
+    }
   });
 
   it("keeps the Linux X11 session responsive during repeated window and backend activity", async function () {
