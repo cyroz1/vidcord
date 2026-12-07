@@ -1767,6 +1767,15 @@ async function typeTrimTime(selector, time) {
     );
   }, selector);
   await browser.pause(250);
+  // In WebView2 the dispatched Enter does not blur the input, leaving the
+  // typed text as an uncommitted draft; a real click on the inert status
+  // pill moves DOM focus for real and commits through the blur handler.
+  try {
+    await browser.$(".trim-lossless-status").click();
+  } catch {
+    // The settle poll in commitTrimTimeUntil reports a commit that never lands.
+  }
+  await browser.pause(250);
 }
 
 /**
