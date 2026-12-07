@@ -674,7 +674,7 @@ describe("vidcord desktop end-to-end workflow", function () {
     // and Windows, ~/Movies under the runner's isolated HOME on macOS.
     const videosDirectory =
       process.platform === "darwin"
-        ? path.join(process.env.VIDCORD_E2E_DATA_DIR, "Movies")
+        ? path.join(process.env.VIDCORD_E2E_ROOT, "app-data", "Movies")
         : path.join(os.homedir(), "Videos");
     const capturesDirectory = path.join(videosDirectory, "Captures");
     const createdDirectories = [];
@@ -1110,6 +1110,30 @@ describe("vidcord desktop end-to-end workflow", function () {
     });
     assert.match(await browser.$(".loaded-file-card").getText(), /multi-audio\.mp4/);
     await clickMode("Advanced");
+
+    // The workflow scenario leaves a 0.5 MB Advanced target size behind.
+    // A capped export may legitimately fail to reach it (five audio
+    // streams have a floor size that varies by encoder build, and the
+    // export then produces no file), so clear it: both merge exports run
+    // at the source bitrate, like the web merge test.
+    await browser.execute(() => {
+      const label = [...document.querySelectorAll("label")].find((candidate) =>
+        candidate.textContent?.replace(/\s+/g, " ").trim().startsWith("Size (MB)")
+      );
+      const input = label?.querySelector("input");
+      if (!input) return;
+      const setter = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        "value"
+      )?.set;
+      setter?.call(input, "");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await browser.waitUntil(
+      async () => (await browser.$(".compress-btn").getText()).includes("Compress Video"),
+      { timeout: 30_000, timeoutMsg: "The Advanced target size did not clear" }
+    );
 
     const openAudioSettings = async () => {
       await browser.$('button[aria-label$="open audio settings"]').click();
