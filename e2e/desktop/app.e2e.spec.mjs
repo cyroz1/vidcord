@@ -1260,6 +1260,24 @@ describe("vidcord desktop end-to-end workflow", function () {
     });
     await clickMode("Lossless Trim");
     await waitForLosslessProbe();
+    console.log(
+      "Desktop E2E: lossless state before trim commit:",
+      JSON.stringify(
+        await browser.execute(() => {
+          const start = document.querySelector('input[aria-label="Trim start time"]');
+          const status = document.querySelector(".trim-lossless-status");
+          return {
+            startDisabled: start?.disabled ?? null,
+            startValue: start?.value ?? null,
+            activeElement: document.activeElement?.getAttribute("aria-label") ?? null,
+            statusText: status?.textContent?.trim() ?? null,
+            statusTitle: status?.getAttribute("title") ?? null,
+            selectionMeta:
+              document.querySelector(".trim-selection-meta")?.textContent?.trim() ?? null,
+          };
+        })
+      )
+    );
     await commitTrimTimeUntil('input[aria-label="Trim start time"]', "1.2", "1.0");
     await commitTrimTimeUntil('input[aria-label="Trim end time"]', "3.5", "4.0");
     console.log("Desktop E2E: dense-keyframe trim snapped to 1s and 4s");
