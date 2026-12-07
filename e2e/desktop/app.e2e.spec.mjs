@@ -1258,28 +1258,35 @@ describe("vidcord desktop end-to-end workflow", function () {
       timeout: 60_000,
       timeoutMsg: "The sample did not finish probing",
     });
+    // Set the requested trim in Advanced mode, then switch into Lossless
+    // Trim: landing the file's keyframe probe snaps the current trim
+    // outward to the surrounding keyframes. (Committing times while
+    // already in Lossless mode proved unreliable under WebView2
+    // automation; the mode-entry snap exercises the same probe + snap
+    // path a user gets when they set a trim and switch modes.)
+    await clickMode("Advanced");
+    await commitTrimTime('input[aria-label="Trim start time"]', "1.2");
+    const denseStart = await browser.$('input[aria-label="Trim start time"]');
+    await browser.waitUntil(async () => (await denseStart.getValue()).includes("1.2"), {
+      timeout: 30_000,
+      timeoutMsg: "The dense trim start did not commit in Advanced mode",
+    });
+    await commitTrimTime('input[aria-label="Trim end time"]', "3.5");
+    const denseEnd = await browser.$('input[aria-label="Trim end time"]');
+    await browser.waitUntil(async () => (await denseEnd.getValue()).includes("3.5"), {
+      timeout: 30_000,
+      timeoutMsg: "The dense trim end did not commit in Advanced mode",
+    });
     await clickMode("Lossless Trim");
     await waitForLosslessProbe();
-    console.log(
-      "Desktop E2E: lossless state before trim commit:",
-      JSON.stringify(
-        await browser.execute(() => {
-          const start = document.querySelector('input[aria-label="Trim start time"]');
-          const status = document.querySelector(".trim-lossless-status");
-          return {
-            startDisabled: start?.disabled ?? null,
-            startValue: start?.value ?? null,
-            activeElement: document.activeElement?.getAttribute("aria-label") ?? null,
-            statusText: status?.textContent?.trim() ?? null,
-            statusTitle: status?.getAttribute("title") ?? null,
-            selectionMeta:
-              document.querySelector(".trim-selection-meta")?.textContent?.trim() ?? null,
-          };
-        })
-      )
-    );
-    await commitTrimTimeUntil('input[aria-label="Trim start time"]', "1.2", "1.0");
-    await commitTrimTimeUntil('input[aria-label="Trim end time"]', "3.5", "4.0");
+    await browser.waitUntil(async () => (await denseStart.getValue()).includes("1.0"), {
+      timeout: 30_000,
+      timeoutMsg: "The dense-keyframe trim start did not snap to 1s",
+    });
+    await browser.waitUntil(async () => (await denseEnd.getValue()).includes("4.0"), {
+      timeout: 30_000,
+      timeoutMsg: "The dense-keyframe trim end did not snap to 4s",
+    });
     console.log("Desktop E2E: dense-keyframe trim snapped to 1s and 4s");
 
     // Switching files must not reuse the previous file's keyframes: a
@@ -1299,9 +1306,11 @@ describe("vidcord desktop end-to-end workflow", function () {
       timeout: 60_000,
       timeoutMsg: "The sparse-keyframe file did not finish probing",
     });
-    // The trim reset to the full 9s range (with the inputs enabled) proves
-    // the new file's probe (and its keyframe list) landed before the trim
-    // commits below are snapped.
+    // Same pattern as the dense control: set the requested trim in
+    // Advanced mode (the reset to the full 9s range with enabled inputs
+    // proves the new file's probe landed), then switch into Lossless Trim
+    // so this file's keyframe probe snaps the trim outward.
+    await clickMode("Advanced");
     const sparseEndInput = await browser.$('input[aria-label="Trim end time"]');
     await browser.waitUntil(
       async () =>
@@ -1313,9 +1322,27 @@ describe("vidcord desktop end-to-end workflow", function () {
         })),
       { timeout: 60_000, timeoutMsg: "The trim did not reset to the sparse file's full range" }
     );
+    await commitTrimTime('input[aria-label="Trim start time"]', "1");
+    const sparseStartInput = await browser.$('input[aria-label="Trim start time"]');
+    await browser.waitUntil(async () => (await sparseStartInput.getValue()).includes("1.0"), {
+      timeout: 30_000,
+      timeoutMsg: "The sparse trim start did not commit in Advanced mode",
+    });
+    await commitTrimTime('input[aria-label="Trim end time"]', "4");
+    await browser.waitUntil(async () => (await sparseEndInput.getValue()).includes("4.0"), {
+      timeout: 30_000,
+      timeoutMsg: "The sparse trim end did not commit in Advanced mode",
+    });
+    await clickMode("Lossless Trim");
     await waitForLosslessProbe();
-    await commitTrimTimeUntil('input[aria-label="Trim start time"]', "1", "0.0");
-    await commitTrimTimeUntil('input[aria-label="Trim end time"]', "4", "6.0");
+    await browser.waitUntil(async () => (await sparseStartInput.getValue()).includes("0.0"), {
+      timeout: 30_000,
+      timeoutMsg: "The trim start did not snap back to the 0s keyframe",
+    });
+    await browser.waitUntil(async () => (await sparseEndInput.getValue()).includes("6.0"), {
+      timeout: 30_000,
+      timeoutMsg: "The trim end did not snap forward to the 6s keyframe",
+    });
     console.log("Desktop E2E: lossless trim snapped to the new file's keyframes");
 
     const sparseBefore = fileSet(outputDirectory, ".mp4");
@@ -1741,66 +1768,6 @@ async function waitForLosslessProbe(timeoutMs = 60_000) {
     await browser.pause(250);
   }
   throw new Error(`The lossless keyframe probe did not land (last status: "${lastStatus}")`);
-}
-
-/**
- * Type a trim time with real keyboard input and commit it with Enter. The
- * synthetic focus/blur commit used elsewhere never fires the input's blur
- * handler in WebView2 when the app window has not taken OS focus, leaving
- * the typed text as an uncommitted draft; real typing plus the input's own
- * Enter-to-blur path commits on every platform.
- */
-async function typeTrimTime(selector, time) {
-  const input = await browser.$(selector);
-  await input.click();
-  await input.setValue(String(time));
-  // The input commits on Enter through its own keydown handler, which
-  // blurs the element itself; dispatch that keydown the same way the
-  // keyboard-shortcut scenario dispatches its keys.
-  await browser.execute((inputSelector) => {
-    const el = document.querySelector(inputSelector);
-    if (!(el instanceof HTMLInputElement)) {
-      throw new Error(`Missing trim time input: ${inputSelector}`);
-    }
-    el.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true })
-    );
-  }, selector);
-  await browser.pause(250);
-  // In WebView2 the dispatched Enter does not blur the input, leaving the
-  // typed text as an uncommitted draft; a real click on the inert status
-  // pill moves DOM focus for real and commits through the blur handler.
-  try {
-    await browser.$(".trim-lossless-status").click();
-  } catch {
-    // The settle poll in commitTrimTimeUntil reports a commit that never lands.
-  }
-  await browser.pause(250);
-}
-
-/**
- * Commit a trim time and keep re-committing until the value sticks. When a
- * file's lossless keyframe probe lands after the commit (slower ffprobe
- * spawns on Windows), the app resets the trim to the full range, which
- * would silently undo a commit that raced it; the snapped value only
- * settles once the probe has landed.
- */
-async function commitTrimTimeUntil(selector, time, expected, timeoutMs = 90_000) {
-  const input = await browser.$(selector);
-  const deadline = Date.now() + timeoutMs;
-  let lastValue = "";
-  while (Date.now() < deadline) {
-    await typeTrimTime(selector, time);
-    const settleDeadline = Math.min(Date.now() + 5_000, deadline);
-    while (Date.now() < settleDeadline) {
-      lastValue = await input.getValue();
-      if (lastValue.includes(expected)) return;
-      await browser.pause(200);
-    }
-  }
-  throw new Error(
-    `Trim commit ${selector} = ${time} did not settle on "${expected}" (last value: "${lastValue}")`
-  );
 }
 
 async function commitTrimTime(selector, time) {
