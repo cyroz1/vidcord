@@ -1697,7 +1697,18 @@ async function typeTrimTime(selector, time) {
   const input = await browser.$(selector);
   await input.click();
   await input.setValue(String(time));
-  await input.keys("Enter");
+  // The input commits on Enter through its own keydown handler, which
+  // blurs the element itself; dispatch that keydown the same way the
+  // keyboard-shortcut scenario dispatches its keys.
+  await browser.execute((inputSelector) => {
+    const el = document.querySelector(inputSelector);
+    if (!(el instanceof HTMLInputElement)) {
+      throw new Error(`Missing trim time input: ${inputSelector}`);
+    }
+    el.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true })
+    );
+  }, selector);
   await browser.pause(250);
 }
 
