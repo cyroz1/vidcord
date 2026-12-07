@@ -279,6 +279,7 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
   // setInterval polling of `currentTime`, which kept the main thread warm
   // during every playback.
   const timeUpdateHandlerRef = useRef<(() => void) | null>(null);
+  const playingHandlerRef = useRef<(() => void) | null>(null);
   const endBoundaryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const schedulePlaybackBoundaryRef = useRef<(() => void) | null>(null);
   const playbackSessionRef = useRef(0);
@@ -531,6 +532,10 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
       vid.removeEventListener("timeupdate", timeUpdateHandlerRef.current);
     }
     timeUpdateHandlerRef.current = null;
+    if (vid && playingHandlerRef.current) {
+      vid.removeEventListener("playing", playingHandlerRef.current);
+    }
+    playingHandlerRef.current = null;
     if (vid) {
       vid.onloadedmetadata = null;
       vid.onseeked = null;
@@ -568,7 +573,9 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
       schedulePlaybackBoundaryRef.current?.();
       const vid = videoRef.current;
       if (vid) {
-        void vid.play().catch(() => stopPlayback());
+        void vid.play().catch(() => {
+          if (vid.paused) stopPlayback();
+        });
       }
       return;
     }
@@ -683,16 +690,41 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
         assignedCandidateRef.current = captureAssignedCandidate(vid, source);
         vid.load();
       }
+      // The play() promise is not reliable on every engine: WebKitGTK can
+      // leave it pending even though the element is already playing, which
+      // wedged the toggle on "Play" (every click restarted the segment
+      // because the app never entered the playing state). Race the promise
+      // against the element's own "playing" event; whichever fires first
+      // marks the start, the other becomes a no-op.
+      let started = false;
+      const markStarted = () => {
+        if (started || playbackSessionRef.current !== session) return;
+        started = true;
+        if (playingHandlerRef.current) {
+          vid.removeEventListener("playing", playingHandlerRef.current);
+          playingHandlerRef.current = null;
+        }
+        playingRef.current = true;
+        setPlaying(true);
+        ensureStopTimer();
+      };
+      if (playingHandlerRef.current) {
+        vid.removeEventListener("playing", playingHandlerRef.current);
+      }
+      playingHandlerRef.current = markStarted;
+      vid.addEventListener("playing", markStarted);
       vid
         .play()
-        .then(() => {
-          if (playbackSessionRef.current !== session) return;
-          playingRef.current = true;
-          setPlaying(true);
-          ensureStopTimer();
-        })
+        .then(markStarted)
         .catch(() => {
           if (playbackSessionRef.current !== session) return;
+          // A rejected promise while the element is actually playing is a
+          // spurious engine error (e.g. an AbortError racing the load), not
+          // a failed start.
+          if (!vid.paused && !vid.ended) {
+            markStarted();
+            return;
+          }
           if (index + 1 < sources.length) {
             beginPlayback(index + 1);
             return;

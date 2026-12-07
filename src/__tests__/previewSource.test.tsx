@@ -368,3 +368,59 @@ it("does not seek back to the scrub point when playback stops mid-clip", async (
     await act(async () => root.unmount());
   }
 });
+
+it("enters the playing state from the element's playing event when play() never settles", async () => {
+  mocks.prepare.mockReset().mockResolvedValue("http://127.0.0.1:9000/private-a");
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const handle = createRef<PreviewHandle>();
+  const probe = {
+    duration: 6,
+    width: 320,
+    height: 180,
+    bitrate: 1000,
+    codec: "h264",
+    audio_tracks: [],
+  };
+  try {
+    await act(async () =>
+      root.render(
+        <PreviewPane
+          ref={handle}
+          filePath="/a.mp4"
+          probeData={probe}
+          cropAspectRatio=""
+          loadingVideo={false}
+          startTime={0}
+          endTime={6}
+          removeAudio={true}
+          loopPlayback={false}
+        />
+      )
+    );
+    const video = container.querySelector("video");
+    expect(video?.src).toBe("http://127.0.0.1:9000/private-a");
+    // WebKitGTK can leave the play() promise pending while the element is
+    // already playing; keep it pending so only the "playing" event can
+    // mark the start.
+    Object.assign(video!, { play: () => new Promise(() => {}) });
+    await act(async () => {
+      video?.dispatchEvent(new Event("loadedmetadata"));
+    });
+    await act(async () => {
+      handle.current?.startPlayback();
+    });
+    expect(container.querySelector('button[aria-label="Stop playback"]')).toBeNull();
+    await act(async () => {
+      video?.dispatchEvent(new Event("playing"));
+    });
+    const stopButton = container.querySelector('button[aria-label="Stop playback"]');
+    expect(stopButton).not.toBeNull();
+    await act(async () => {
+      stopButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(container.querySelector('button[aria-label="Play trim segment"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
