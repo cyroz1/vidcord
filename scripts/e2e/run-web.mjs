@@ -25,9 +25,13 @@ function run(command, args, environment) {
 
 try {
   mkdirSync(artifactsDirectory, { recursive: true });
-  const [sampleA, sampleB, sampleTrim] = generateFixtures(path.join(runDirectory, "inputs"), {
-    includeLongTrim: true,
-  });
+  const [sampleA, sampleB, sampleTrim, sampleMulti] = generateFixtures(
+    path.join(runDirectory, "inputs"),
+    {
+      includeLongTrim: true,
+      includeMultiTrack: true,
+    }
+  );
   const environment = {
     ...process.env,
     VIDCORD_E2E_ROOT: runDirectory,
@@ -45,6 +49,7 @@ try {
         VIDCORD_E2E_SAMPLE_A: sampleA,
         VIDCORD_E2E_SAMPLE_B: sampleB,
         VIDCORD_E2E_SAMPLE_TRIM: sampleTrim,
+        VIDCORD_E2E_SAMPLE_MULTI: sampleMulti,
       }
     );
   }

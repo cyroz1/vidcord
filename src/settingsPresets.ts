@@ -19,6 +19,7 @@ export type PresetSettings = {
   advanced_encoder: string;
   remove_audio: boolean;
   audio_normalize: boolean;
+  audio_merge_tracks: boolean;
   crop_aspect_ratio: string;
   batch_trim_start_seconds: number;
   batch_trim_end_seconds: number;
@@ -46,6 +47,7 @@ const DEFAULT_PRESET_SETTINGS: PresetSettings = {
   advanced_encoder: "",
   remove_audio: false,
   audio_normalize: false,
+  audio_merge_tracks: false,
   crop_aspect_ratio: "off",
   batch_trim_start_seconds: 0,
   batch_trim_end_seconds: 0,

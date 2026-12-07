@@ -499,6 +499,11 @@
   accent-color: var(--web-accent);
 }
 
+.web-audio-merge-option {
+  padding-left: 12px;
+  border-left: 1px solid var(--web-border);
+}
+
 .web-audio-track-picker small {
   color: var(--web-muted);
   font-size: 10px;

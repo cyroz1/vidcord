@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, memo } from "react";
 import {
   AUDIO_TRACK_BITRATE_KBPS,
+  effectiveAudioTrackCount,
   formatAudioTrackSize,
   normalizeAudioTrackIndices,
 } from "../audioTracks";
@@ -12,10 +13,12 @@ type Props = {
   selection: number[] | null;
   removeAudio: boolean;
   audioNormalize: boolean;
+  audioMergeTracks: boolean;
   disabled?: boolean;
   onChange: (selection: number[]) => void;
   onRemoveAudioChange: (removeAudio: boolean) => void;
   onAudioNormalizeChange: (audioNormalize: boolean) => void;
+  onAudioMergeChange: (audioMergeTracks: boolean) => void;
 };
 
 const MIXER_ICON = (
@@ -46,10 +49,12 @@ export default memo(function AudioTrackPicker({
   selection,
   removeAudio,
   audioNormalize,
+  audioMergeTracks,
   disabled = false,
   onChange,
   onRemoveAudioChange,
   onAudioNormalizeChange,
+  onAudioMergeChange,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState(0);
@@ -106,6 +111,7 @@ export default memo(function AudioTrackPicker({
 
   const selectionLabel =
     tracks.length === 0 ? "No audio tracks" : `${selectedIndices.length} selected`;
+  const mergeActive = audioMergeTracks && !removeAudio && selectedIndices.length > 1;
   const buttonLabel = removeAudio ? "Audio muted" : selectionLabel;
   const pageSize = tightWindow ? 1 : TRACKS_PER_PAGE;
   const pageCount = Math.max(1, Math.ceil(tracks.length / pageSize));
@@ -118,7 +124,7 @@ export default memo(function AudioTrackPicker({
         ref={triggerRef}
         type="button"
         className={`audio-settings-btn${
-          removeAudio || audioNormalize || selection !== null ? " active" : ""
+          removeAudio || audioNormalize || audioMergeTracks || selection !== null ? " active" : ""
         }`}
         title={`${buttonLabel}; open audio settings`}
         aria-label={`${buttonLabel}; open audio settings`}
@@ -163,6 +169,15 @@ export default memo(function AudioTrackPicker({
                 onChange={(event) => onAudioNormalizeChange(event.target.checked)}
               />
               <span>Peak normalize to 0 dB</span>
+            </label>
+            <label className="audio-settings-toggle">
+              <input
+                type="checkbox"
+                checked={audioMergeTracks && !removeAudio}
+                disabled={disabled || removeAudio}
+                onChange={(event) => onAudioMergeChange(event.target.checked)}
+              />
+              <span>Merge selected tracks into one</span>
             </label>
           </div>
           <div className="audio-track-popup-mode">
@@ -236,7 +251,7 @@ export default memo(function AudioTrackPicker({
             <span>
               {removeAudio
                 ? "Audio muted · video bitrate reserves 0 kbps"
-                : `${selectionLabel} · video bitrate reserves ${AUDIO_TRACK_BITRATE_KBPS * selectedIndices.length} kbps`}
+                : `${selectionLabel}${mergeActive ? " · merged into one track" : ""} · video bitrate reserves ${AUDIO_TRACK_BITRATE_KBPS * effectiveAudioTrackCount(selectedIndices.length, mergeActive)} kbps`}
             </span>
             <span className="audio-track-preview-note">
               Preview plays the first selected track.

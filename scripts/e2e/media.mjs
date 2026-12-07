@@ -11,7 +11,10 @@ import {
 } from "node:fs";
 import path from "node:path";
 
-export function generateFixtures(directory, { includeLongTrim = false } = {}) {
+export function generateFixtures(
+  directory,
+  { includeLongTrim = false, includeMultiTrack = false } = {}
+) {
   const ffmpeg = process.env.FFMPEG_PATH || "ffmpeg";
   mkdirSync(directory, { recursive: true });
   const fixtures = [
@@ -79,6 +82,62 @@ export function generateFixtures(directory, { includeLongTrim = false } = {}) {
     );
   }
 
+  if (includeMultiTrack) {
+    const multiPath = path.join(directory, "sample-multi.mp4");
+    execFileSync(
+      ffmpeg,
+      [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=duration=6:size=320x180:rate=30",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:sample_rate=44100:duration=6",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=880:sample_rate=44100:duration=6",
+        "-map",
+        "0:v:0",
+        "-map",
+        "1:a:0",
+        "-map",
+        "2:a:0",
+        "-t",
+        "6",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-crf",
+        "30",
+        "-pix_fmt",
+        "yuv420p",
+        "-g",
+        "30",
+        "-keyint_min",
+        "30",
+        "-sc_threshold",
+        "0",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "64k",
+        "-movflags",
+        "+faststart",
+        multiPath,
+      ],
+      { stdio: "inherit" }
+    );
+    fixtures.push({ path: multiPath });
+  }
+
   return fixtures.map((fixture) => fixture.path);
 }
 
@@ -109,6 +168,7 @@ export function probeMedia(filePath) {
     duration: Number(result.format?.duration ?? 0),
     video,
     audio,
+    audioCount: streams.filter((stream) => stream.codec_type === "audio").length,
   };
 }
 

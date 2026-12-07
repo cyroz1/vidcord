@@ -14,6 +14,7 @@ export type BrowserSettings = {
   fps: string;
   removeAudio: boolean;
   audioNormalize: boolean;
+  audioMergeTracks: boolean;
   crop: string;
 };
 
@@ -37,6 +38,7 @@ export const DEFAULT_BROWSER_SETTINGS: BrowserSettings = {
   fps: "off",
   removeAudio: false,
   audioNormalize: false,
+  audioMergeTracks: false,
   crop: "off",
 };
 
@@ -111,6 +113,7 @@ export function normalizeBrowserSettings(value: unknown): BrowserSettings {
     fps,
     removeAudio: record.removeAudio === true,
     audioNormalize: record.audioNormalize === true,
+    audioMergeTracks: record.audioMergeTracks === true,
     crop,
   };
 }

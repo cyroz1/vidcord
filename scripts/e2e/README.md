@@ -4,6 +4,8 @@ The end-to-end suites run the built browser demo and the real Tauri desktop app.
 short H.264/AAC sample videos with FFmpeg, export them through the product UI, then inspect the
 resulting media with `ffprobe`. The tests check MP4, lossless stream-copy, animated GIF, batch, and
 PNG snapshot outputs as well as the editor's mode, settings, trim, preview, and queue controls.
+Both suites also export a multi-track sample with the audio-track merge option on and off and
+verify the resulting audio stream counts (one merged stream versus every selected stream kept).
 
 ## Run locally
 

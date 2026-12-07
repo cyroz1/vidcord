@@ -74,7 +74,10 @@ const limits = {
   // browser chunks are pruned from the desktop dist this checker runs
   // against (and hard-fail above if present); the hosted browser bundle
   // is built and size-checked separately by the site pipeline.
-  desktopEntryGzip: 110 * 1024,
+  // The 7.9 audio track merge option (picker toggle, persisted setting,
+  // preset capture, and one-track bitrate budgeting) adds a small amount
+  // of desktop-route code; allow 1 KiB for it.
+  desktopEntryGzip: 111 * 1024,
 };
 
 if (!fs.existsSync(assetDir)) {

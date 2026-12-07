@@ -183,7 +183,9 @@ and retry oversized results with safer bitrates and CPU fallback.
   desktop app starts with the first source track, switches to a later track only
   when it is at least 20% larger by estimated data, and can retain multiple separate tracks
   in Advanced mode; each selected track is encoded at 128 kbps and included in
-  the video bitrate budget. Browser Advanced shows track choices when its media
+  the video bitrate budget. Both editions can instead merge the selected tracks
+  into one mixed track, which reserves a single 128 kbps stream in the budget.
+  Browser Advanced shows track choices when its media
   APIs expose them, otherwise it keeps the first stream. Preview plays only the
   first selected track.
 - **Frame snapshots** — save the current frame as a full-resolution PNG with the preview overlay.

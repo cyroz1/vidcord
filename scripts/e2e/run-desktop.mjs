@@ -91,7 +91,7 @@ try {
   copyFileSync(sampleA, path.join(batchInputsDirectory, "sample-a.mp4"));
   copyFileSync(sampleB, path.join(batchInputsDirectory, "sample-b.mp4"));
   const multiAudio = path.join(runDirectory, "multi-audio.mp4");
-  if (process.env.VIDCORD_E2E_LAYOUT_ONLY === "1") {
+  {
     const fixtureStatus = run(
       process.env.FFMPEG_PATH || "ffmpeg",
       [

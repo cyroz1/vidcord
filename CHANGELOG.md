@@ -5,6 +5,12 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ## v7.9
 
+### Audio
+
+- The audio track picker can now merge the selected tracks into a single mixed track
+  instead of keeping them as separate streams, on both the desktop app and the browser
+  editor. Merging is opt-in; the default still keeps each selected track separate.
+
 ### Desktop interface
 
 - Paste a video straight from the clipboard with Ctrl+V / Cmd+V, or with the new Paste Video

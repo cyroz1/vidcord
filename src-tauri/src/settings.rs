@@ -57,6 +57,8 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio_normalize: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_merge_tracks: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub crop_aspect_ratio: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub batch_trim_start_seconds: Option<f64>,

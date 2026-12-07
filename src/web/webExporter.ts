@@ -384,7 +384,13 @@ export async function exportBrowserFile({
       const attemptAnalysis = async (): Promise<number | null> => {
         const analysisLog = await runFile(
           (inputName) =>
-            buildAudioPeakAnalysisArgs(inputName, plan, selectedAudioTrackIndices, canSeekInput),
+            buildAudioPeakAnalysisArgs(
+              inputName,
+              plan,
+              selectedAudioTrackIndices,
+              canSeekInput,
+              settings.audioMergeTracks
+            ),
           operationProgressHandler(
             onProgress,
             0,

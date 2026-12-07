@@ -778,6 +778,7 @@ pub struct CompressOptions {
     pub remove_audio: bool,
     pub audio_track_indices: Option<Vec<usize>>,
     pub audio_normalize: Option<bool>,
+    pub audio_merge_tracks: Option<bool>,
     pub crop_aspect_ratio: Option<String>,
     pub output_fps: Option<f64>,
     pub source_fps: Option<f64>,
@@ -2243,6 +2244,49 @@ fn selected_audio_maps(audio_indices: Option<&[usize]>) -> Vec<String> {
     }
 }
 
+/// Merging applies only to an explicit selection of two or more tracks in a
+/// re-encode; the default single-track selection and audio removal keep the
+/// existing per-track mapping untouched.
+fn should_merge_audio(opts: &CompressOptions) -> bool {
+    opts.audio_merge_tracks == Some(true)
+        && !opts.remove_audio
+        && opts
+            .audio_track_indices
+            .as_deref()
+            .is_some_and(|indices| indices.len() > 1)
+}
+
+/// Filter graph that mixes the selected tracks into one output stream.
+/// `normalize=0` keeps each track at its own level: amix's default
+/// normalization scales every input by 1/inputs, which would make a merged
+/// track unexpectedly quiet. `duration=longest` keeps the full length of
+/// the longest track instead of cutting at the shortest.
+fn merged_audio_filter(audio_indices: &[usize], gain_db: Option<f64>) -> String {
+    let inputs: String = audio_indices
+        .iter()
+        .map(|index| format!("[0:a:{index}]"))
+        .collect();
+    let mut filter = format!(
+        "{inputs}amix=inputs={}:duration=longest:normalize=0",
+        audio_indices.len()
+    );
+    if let Some(gain_db) = gain_db {
+        filter.push_str(&format!(",{}", peak_normalization_filter(gain_db)));
+    }
+    format!("{filter}[aout]")
+}
+
+fn merged_audio_peak_filter(audio_indices: &[usize]) -> String {
+    let inputs: String = audio_indices
+        .iter()
+        .map(|index| format!("[0:a:{index}]"))
+        .collect();
+    format!(
+        "{inputs}amix=inputs={}:duration=longest:normalize=0,volumedetect[aout]",
+        audio_indices.len()
+    )
+}
+
 fn should_peak_normalize_audio(opts: &CompressOptions) -> bool {
     opts.audio_normalize == Some(true)
         && !opts.remove_audio
@@ -2322,16 +2366,23 @@ fn measure_audio_peak_gain_db(opts: &CompressOptions, job_id: u64) -> Result<Opt
         "-sn".to_string(),
         "-dn".to_string(),
     ];
-    for audio_map in selected_audio_maps(opts.audio_track_indices.as_deref()) {
-        cmd_args.extend(["-map".to_string(), audio_map]);
+    if should_merge_audio(opts) {
+        // Measure the mixed stream so peak normalization targets the level
+        // listeners will actually hear, not the loudest single track.
+        let audio_indices = opts.audio_track_indices.as_deref().unwrap_or(&[]);
+        cmd_args.extend([
+            "-filter_complex".to_string(),
+            merged_audio_peak_filter(audio_indices),
+            "-map".to_string(),
+            "[aout]".to_string(),
+        ]);
+    } else {
+        for audio_map in selected_audio_maps(opts.audio_track_indices.as_deref()) {
+            cmd_args.extend(["-map".to_string(), audio_map]);
+        }
+        cmd_args.extend(["-af".to_string(), "volumedetect".to_string()]);
     }
-    cmd_args.extend([
-        "-af".to_string(),
-        "volumedetect".to_string(),
-        "-f".to_string(),
-        "null".to_string(),
-        "-".to_string(),
-    ]);
+    cmd_args.extend(["-f".to_string(), "null".to_string(), "-".to_string()]);
 
     let mut cmd = Command::new("ffmpeg");
     cmd.args(&cmd_args)
@@ -2642,6 +2693,18 @@ async fn run_ffmpeg_pass(
 
         if opts.remove_audio {
             cmd_args.push("-an".into());
+        } else if should_merge_audio(opts) {
+            let audio_indices = opts.audio_track_indices.as_deref().unwrap_or(&[]);
+            cmd_args.extend([
+                "-filter_complex".into(),
+                merged_audio_filter(audio_indices, context.audio_gain_db),
+                "-map".into(),
+                "[aout]".into(),
+                "-c:a".into(),
+                "aac".into(),
+                "-b:a".into(),
+                "128k".into(),
+            ]);
         } else {
             let audio_maps = selected_audio_maps(opts.audio_track_indices.as_deref());
             if audio_maps.is_empty() {
@@ -5204,6 +5267,36 @@ mod tests {
     }
 
     #[test]
+    fn merged_audio_filter_mixes_selected_tracks_at_full_level() {
+        assert_eq!(
+            merged_audio_filter(&[0, 2], None),
+            "[0:a:0][0:a:2]amix=inputs=2:duration=longest:normalize=0[aout]"
+        );
+        assert_eq!(
+            merged_audio_filter(&[1, 0, 3], Some(-3.5)),
+            "[0:a:1][0:a:0][0:a:3]amix=inputs=3:duration=longest:normalize=0,volume=-3.500000dB[aout]"
+        );
+        assert_eq!(
+            merged_audio_peak_filter(&[0, 1]),
+            "[0:a:0][0:a:1]amix=inputs=2:duration=longest:normalize=0,volumedetect[aout]"
+        );
+    }
+
+    #[test]
+    fn merge_requires_an_explicit_multi_track_selection() {
+        let mut opts = retry_test_options("libx264", None);
+        assert!(!should_merge_audio(&opts));
+        opts.audio_merge_tracks = Some(true);
+        assert!(!should_merge_audio(&opts));
+        opts.audio_track_indices = Some(vec![1]);
+        assert!(!should_merge_audio(&opts));
+        opts.audio_track_indices = Some(vec![0, 1]);
+        assert!(should_merge_audio(&opts));
+        opts.remove_audio = true;
+        assert!(!should_merge_audio(&opts));
+    }
+
+    #[test]
     fn max_volume_parser_chooses_the_highest_sample_peak() {
         let stderr = b"[Parsed_volumedetect_0] max_volume: -12.5 dB\n[Parsed_volumedetect_1] max_volume: -2.0 dB\n";
         assert_eq!(parse_max_volume_db(stderr), Ok(Some(-2.0)));
@@ -5325,6 +5418,7 @@ mod tests {
             remove_audio: false,
             audio_track_indices: None,
             audio_normalize: None,
+            audio_merge_tracks: None,
             crop_aspect_ratio: None,
             output_fps: None,
             source_fps: None,

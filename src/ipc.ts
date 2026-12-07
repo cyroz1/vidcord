@@ -101,6 +101,7 @@ export type CompressOptions = {
   remove_audio: boolean;
   audio_track_indices?: number[] | null;
   audio_normalize?: boolean;
+  audio_merge_tracks?: boolean;
   crop_aspect_ratio?: string;
   output_fps: number | null;
   source_fps?: number;

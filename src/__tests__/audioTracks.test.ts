@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   audioTrackSelectionScore,
   defaultAudioTrackIndices,
+  effectiveAudioTrackCount,
   formatAudioTrackSize,
   normalizeAudioTrackIndices,
   type AudioTrack,
@@ -31,6 +32,13 @@ const tracks: AudioTrack[] = [
 describe("audio track selection", () => {
   it("uses the largest track when it is at least 20% larger", () => {
     expect(defaultAudioTrackIndices(tracks)).toEqual([1]);
+  });
+
+  it("budgets a merged multi-track selection as one output stream", () => {
+    expect(effectiveAudioTrackCount(3, true)).toBe(1);
+    expect(effectiveAudioTrackCount(3, false)).toBe(3);
+    expect(effectiveAudioTrackCount(1, true)).toBe(1);
+    expect(effectiveAudioTrackCount(0, true)).toBe(0);
   });
 
   it("keeps the first track when the largest track is less than 20% larger", () => {

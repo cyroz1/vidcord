@@ -264,6 +264,76 @@ test("browser demo controls, all export modes, batch, and real output files", as
   });
 });
 
+test("merges selected audio tracks into one stream in Advanced mode", async ({ page }) => {
+  test.setTimeout(12 * 60 * 1000);
+  const sampleMulti = process.env.VIDCORD_E2E_SAMPLE_MULTI;
+  expect(sampleMulti).toBeTruthy();
+  expect(outputDirectory).toBeTruthy();
+  expect(artifactsDirectory).toBeTruthy();
+  mkdirSync(outputDirectory, { recursive: true });
+  mkdirSync(artifactsDirectory, { recursive: true });
+  page.setDefaultTimeout(20_000);
+  const pageErrors = [];
+  const consoleErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  // Chromium does not implement the WebKit audioTracks API the editor reads
+  // source track lists from, so report the fixture's two real tracks through
+  // it. The export itself still runs against the real two-track file.
+  await page.addInitScript(() => {
+    Object.defineProperty(HTMLMediaElement.prototype, "audioTracks", {
+      configurable: true,
+      get() {
+        return [
+          { label: "Track 1", language: "" },
+          { label: "Track 2", language: "" },
+        ];
+      },
+    });
+  });
+  await page.route(/https:\/\/(api\.github\.com|img\.shields\.io)\/.*/, (route) => route.abort());
+  await page.goto("/#web-editor");
+  await expect(page).toHaveTitle(/vidcord/i);
+  const input = page.locator('input[type="file"]');
+  await input.setInputFiles(sampleMulti);
+  await page.getByRole("button", { name: "Advanced", exact: true }).click();
+
+  const picker = page.locator(".web-audio-track-picker");
+  await expect(picker).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Track 1" })).toBeChecked();
+  const secondTrack = page.getByRole("checkbox", { name: "Track 2" });
+  await expect(secondTrack).not.toBeChecked();
+  await secondTrack.check();
+
+  const merge = page.getByRole("checkbox", { name: "Merge selected tracks into one" });
+  await expect(merge).not.toBeChecked();
+  await merge.check();
+  await expect(merge).toBeChecked();
+  await picker.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(artifactsDirectory, "web-merge-audio-tracks.png") });
+
+  const mergedPath = path.join(outputDirectory, "browser-merged-audio.mp4");
+  await exportAndSave(page, mergedPath, { pageErrors, consoleErrors });
+  const merged = assertVideoOutput(mergedPath, { minDuration: 5, maxDuration: 7 });
+  expect(merged.video.codec_name).toBe("h264");
+  expect(merged.audio?.codec_name).toBe("aac");
+  expect(merged.audioCount).toBe(1);
+
+  // Turning merge back off keeps the same selection as separate streams.
+  await merge.uncheck();
+  const separatePath = path.join(outputDirectory, "browser-separate-audio.mp4");
+  await exportAndSave(page, separatePath, { pageErrors, consoleErrors });
+  const separate = assertVideoOutput(separatePath, { minDuration: 5, maxDuration: 7 });
+  expect(separate.audioCount).toBe(2);
+
+  expect(pageErrors).toEqual([]);
+  expect(
+    consoleErrors.filter((message) => !message.startsWith("Failed to load resource:"))
+  ).toEqual([]);
+});
+
 async function exportAndSave(
   page,
   outputPath,

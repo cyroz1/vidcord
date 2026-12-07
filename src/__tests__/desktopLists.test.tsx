@@ -45,9 +45,11 @@ it("pages audio tracks while preserving selections on other pages", async () => 
         selection={selected}
         removeAudio={false}
         audioNormalize={false}
+        audioMergeTracks={false}
         onChange={setSelected}
         onRemoveAudioChange={vi.fn()}
         onAudioNormalizeChange={vi.fn()}
+        onAudioMergeChange={vi.fn()}
       />
     );
   }
@@ -112,9 +114,11 @@ it("uses shorter pages for audio tracks and encoders on a very short display", a
           selection={[]}
           removeAudio={false}
           audioNormalize={false}
+          audioMergeTracks={false}
           onChange={vi.fn()}
           onRemoveAudioChange={vi.fn()}
           onAudioNormalizeChange={vi.fn()}
+          onAudioMergeChange={vi.fn()}
         />
         <EncodersDialog text={lines} onClose={vi.fn()} />
       </>

@@ -14,6 +14,7 @@ vi.mock("@ffmpeg/ffmpeg", () => ({
 
 import { EncoderStallError } from "../web/ffmpegEngine";
 import {
+  buildAudioMixFilter,
   buildAudioPeakAnalysisArgs,
   buildCompressionArgs,
   buildGifArgs,
@@ -243,6 +244,101 @@ describe("browser export planning", () => {
     expect(seekedAnalysis.indexOf("-ss")).toBeLessThan(seekedAnalysis.indexOf("-i"));
     expect(seekedAnalysis[seekedAnalysis.indexOf("-af") + 1]).toBe("volumedetect");
     expect(normalized).toContain("volume=2.000000dB");
+  });
+
+  it("merges selected tracks into one mixed stream only when enabled", () => {
+    const multiTrackMetadata: BrowserVideoMetadata = {
+      ...metadata,
+      audioTrackCount: 2,
+      audioTracks: [
+        { index: 0, label: "Track 1", language: "" },
+        { index: 1, label: "Track 2", language: "" },
+      ],
+    };
+    const merging = normalizeBrowserSettings({
+      mode: "advanced",
+      advancedTargetSize: "5",
+      audioMergeTracks: true,
+    });
+    const separate = normalizeBrowserSettings({ mode: "advanced", advancedTargetSize: "5" });
+    const mergedPlan = createExportPlan(multiTrackMetadata, merging, "advanced", 2, 20, [0, 1]);
+    const separatePlan = createExportPlan(multiTrackMetadata, separate, "advanced", 2, 20, [0, 1]);
+
+    // The merged plan reserves one audio stream in the video bitrate budget.
+    expect(mergedPlan.bitrateKbps).toBe(targetBitrateKbps(5, 18, false, 1, 4_000));
+    expect(separatePlan.bitrateKbps).toBe(targetBitrateKbps(5, 18, false, 2, 4_000));
+
+    const mergedArgs = buildCompressionArgs(
+      "input.mp4",
+      "output.mp4",
+      multiTrackMetadata,
+      merging,
+      mergedPlan,
+      3_000,
+      null,
+      false,
+      [0, 1]
+    );
+    expect(mergedArgs[mergedArgs.indexOf("-filter_complex") + 1]).toBe(
+      "[0:a:0][0:a:1]amix=inputs=2:duration=longest:normalize=0[aout]"
+    );
+    expect(mergedArgs).toContain("[aout]");
+    expect(mergedArgs).not.toContain("0:a:0?");
+    expect(mergedArgs).not.toContain("-af");
+    expect(mergedArgs.filter((argument) => argument === "128k")).toHaveLength(1);
+
+    // Default behavior is unchanged: selected tracks stay separate streams.
+    const separateArgs = buildCompressionArgs(
+      "input.mp4",
+      "output.mp4",
+      multiTrackMetadata,
+      separate,
+      separatePlan,
+      3_000,
+      null,
+      false,
+      [0, 1]
+    );
+    expect(separateArgs).not.toContain("-filter_complex");
+    expect(separateArgs).toContain("0:a:0?");
+    expect(separateArgs).toContain("0:a:1?");
+
+    // Peak normalization chains onto the mix instead of using -af.
+    const normalizedMerged = buildCompressionArgs(
+      "input.mp4",
+      "output.mp4",
+      multiTrackMetadata,
+      { ...merging, audioNormalize: true },
+      mergedPlan,
+      3_000,
+      2,
+      false,
+      [0, 1]
+    );
+    expect(normalizedMerged[normalizedMerged.indexOf("-filter_complex") + 1]).toBe(
+      "[0:a:0][0:a:1]amix=inputs=2:duration=longest:normalize=0,volume=2.000000dB[aout]"
+    );
+    expect(buildAudioMixFilter([2, 0])).toBe(
+      "[0:a:2][0:a:0]amix=inputs=2:duration=longest:normalize=0[aout]"
+    );
+
+    // Peak analysis measures the mixed stream, trimming each input first
+    // when the analysis window does not use an input-side seek.
+    const mergedAnalysis = buildAudioPeakAnalysisArgs("input.mp4", mergedPlan, [0, 1], false, true);
+    expect(mergedAnalysis[mergedAnalysis.indexOf("-filter_complex") + 1]).toBe(
+      "[0:a:0]atrim=start=2.000:end=20.000[atrim0];[0:a:1]atrim=start=2.000:end=20.000[atrim1];[atrim0][atrim1]amix=inputs=2:duration=longest:normalize=0,volumedetect[aout]"
+    );
+    expect(mergedAnalysis).toContain("[aout]");
+    const seekedMergedAnalysis = buildAudioPeakAnalysisArgs(
+      "input.mp4",
+      mergedPlan,
+      [0, 1],
+      true,
+      true
+    );
+    expect(seekedMergedAnalysis[seekedMergedAnalysis.indexOf("-filter_complex") + 1]).toBe(
+      "[0:a:0][0:a:1]amix=inputs=2:duration=longest:normalize=0,volumedetect[aout]"
+    );
   });
 
   it("uses literal encoded heights and applies Advanced FPS without source metadata", () => {

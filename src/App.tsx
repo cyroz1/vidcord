@@ -123,6 +123,7 @@ import { MAX_SETTINGS_PRESETS, type SettingsPreset } from "./settingsPresets";
 import {
   audioTrackOrdinals,
   defaultAudioTrackIndices,
+  effectiveAudioTrackCount,
   normalizeAudioTrackIndices,
 } from "./audioTracks";
 import { GIF_PRESETS } from "./gifPresets";
@@ -530,6 +531,8 @@ export default function App() {
     setRemoveAudio,
     audioNormalize,
     setAudioNormalize,
+    audioMergeTracks,
+    setAudioMergeTracks,
     cropAspectRatio,
     setCropAspectRatio,
     batchTrimStartSeconds,
@@ -579,6 +582,13 @@ export default function App() {
       saveSettings({ audio_normalize: next });
     },
     [saveSettings, setAudioNormalize]
+  );
+  const handleAudioMergeChange = useCallback(
+    (next: boolean) => {
+      setAudioMergeTracks(next);
+      saveSettings({ audio_merge_tracks: next });
+    },
+    [saveSettings, setAudioMergeTracks]
   );
 
   // File state is declared before encoder discovery so the startup refresh can
@@ -2595,7 +2605,7 @@ export default function App() {
             clipDuration,
             effectiveRemoveAudio,
             data.bitrate,
-            audioTrackIndices.length
+            effectiveAudioTrackCount(audioTrackIndices.length, audioMergeTracks)
           );
           if (videoBitrate === null) {
             const message = "Source bitrate is unavailable for this video.";
@@ -2692,7 +2702,7 @@ export default function App() {
                 item.clipDuration,
                 item.removeAudio,
                 item.probe.bitrate,
-                item.audioTrackIndices.length
+                effectiveAudioTrackCount(item.audioTrackIndices.length, audioMergeTracks)
               ) ?? 100,
             source_video_bitrate_k: resolveSourceBitrateCeiling(item.probe.bitrate),
             target_size_mb: item.targetSize,
@@ -2701,6 +2711,7 @@ export default function App() {
             remove_audio: item.removeAudio,
             audio_track_indices: item.audioTrackIndices,
             audio_normalize: audioNormalize,
+            audio_merge_tracks: audioMergeTracks,
             crop_aspect_ratio: cropAspectRatio,
             output_fps: item.outputFps,
             source_fps: item.probe.frame_rate,
@@ -2937,6 +2948,7 @@ export default function App() {
     },
     [
       addToast,
+      audioMergeTracks,
       audioNormalize,
       batchQueue,
       batchTrimEndSeconds,
@@ -3170,7 +3182,7 @@ export default function App() {
       clipDuration,
       effectiveRemoveAudio,
       gifMode ? 0 : probeData.bitrate,
-      audioTrackCount
+      effectiveAudioTrackCount(audioTrackCount, audioMergeTracks)
     );
     if (videoBitrate === null) {
       if (!losslessTrim) {
@@ -3244,6 +3256,7 @@ export default function App() {
       remove_audio: effectiveRemoveAudio,
       audio_track_indices: audioTrackIndicesForExport,
       audio_normalize: losslessTrim ? false : audioNormalize,
+      audio_merge_tracks: losslessTrim ? false : audioMergeTracks,
       crop_aspect_ratio: losslessTrim ? "off" : cropAspectRatio,
       output_fps: losslessTrim ? null : outputFps,
       source_fps: probeData.frame_rate,
@@ -3347,6 +3360,7 @@ export default function App() {
     encoders,
     removeAudio,
     audioNormalize,
+    audioMergeTracks,
     gifOutputFormat,
     activeAudioTrackIndices,
     audioTrackSelection,
@@ -4205,6 +4219,9 @@ export default function App() {
                 audioNormalize,
                 setAudioNormalize,
                 handleAudioNormalizeChange,
+                audioMergeTracks,
+                setAudioMergeTracks,
+                handleAudioMergeChange,
                 audioTracks,
                 audioTrackSelection,
                 setAudioTrackSelection,
@@ -4941,10 +4958,12 @@ export default function App() {
                             selection={audioTrackSelection}
                             removeAudio={removeAudio}
                             audioNormalize={audioNormalize}
+                            audioMergeTracks={audioMergeTracks}
                             disabled={!probeData}
                             onChange={setAudioTrackSelection}
                             onRemoveAudioChange={handleRemoveAudioChange}
                             onAudioNormalizeChange={handleAudioNormalizeChange}
+                            onAudioMergeChange={handleAudioMergeChange}
                           />
                           <button
                             type="button"

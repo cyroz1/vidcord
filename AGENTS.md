@@ -464,8 +464,13 @@ values; invalid or older persisted values must fall back to safe defaults.
 
 ### Audio, color, and adaptive encoding
 
-Audio-track selection retains separate AAC streams at 128 kbps each; it does not mix them into one
-stream. `audioTracks.ts` chooses the first track unless a later track has at least 20% more estimated
+Audio-track selection retains separate AAC streams at 128 kbps each by default. The opt-in
+`audio_merge_tracks` setting instead mixes the selected tracks into one 128 kbps stream through an
+`amix` filter graph with `normalize=0` (tracks keep their own levels) and `duration=longest`; the
+merged stream budgets as one track (`effectiveAudioTrackCount` in `audioTracks.ts`), and peak
+normalization measures the mixed stream. Merging applies only to re-encodes with two or more
+selected tracks, in both the desktop (`run_ffmpeg_pass` in `compression.rs`) and browser
+(`buildCompressionArgs` in `exportPlan.ts`) paths. `audioTracks.ts` chooses the first track unless a later track has at least 20% more estimated
 data, and budgets every selected stream. Preview plays only the first selected track when the
 platform exposes track switching. GIF has no audio; Lossless Trim can remove all audio with `-an`.
 

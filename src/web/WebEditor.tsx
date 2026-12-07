@@ -18,7 +18,7 @@ import {
   formatVideoDuration,
 } from "../videoMetadata";
 import { normalizeLosslessKeyframes, snapLosslessTrimRange } from "../losslessTrim";
-import { applyPreviewAudioTrackSelection } from "../audioTracks";
+import { applyPreviewAudioTrackSelection, effectiveAudioTrackCount } from "../audioTracks";
 import { GIF_OUTPUT_FORMATS, gifOutputFormatLabel } from "../gifOutputFormat";
 import {
   isQueueItemDrag,
@@ -420,7 +420,14 @@ export default function WebEditor({
       ? 0
       : activeMode === "lossless" || plan.bitrateKbps === null
         ? metadata.sizeBytes * (plan.selectedDuration / Math.max(metadata.duration, 0.1))
-        : (plan.bitrateKbps + (settings.removeAudio ? 0 : 128 * selectedAudioTrackIndices.length)) *
+        : (plan.bitrateKbps +
+            (settings.removeAudio
+              ? 0
+              : 128 *
+                effectiveAudioTrackCount(
+                  selectedAudioTrackIndices.length,
+                  settings.audioMergeTracks
+                ))) *
           125 *
           plan.selectedDuration *
           SIZE_SAMPLE_SAFETY_MARGIN;
@@ -1807,6 +1814,18 @@ export default function WebEditor({
                       </label>
                     ))}
                   </div>
+                  <label className="web-audio-track-option web-audio-merge-option">
+                    <input
+                      type="checkbox"
+                      checked={settings.audioMergeTracks && !settings.removeAudio}
+                      disabled={settings.removeAudio}
+                      onChange={(event) => {
+                        patchSettings({ audioMergeTracks: event.target.checked });
+                        resetExportFeedback();
+                      }}
+                    />
+                    <span>Merge selected tracks into one</span>
+                  </label>
                   <small>Preview plays the first selected track.</small>
                 </fieldset>
               )}

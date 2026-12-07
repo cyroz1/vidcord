@@ -56,6 +56,7 @@ export function useSettings() {
   const [advEncoder, setAdvEncoder] = useState("");
   const [removeAudio, setRemoveAudio] = useState(false);
   const [audioNormalize, setAudioNormalize] = useState(false);
+  const [audioMergeTracks, setAudioMergeTracks] = useState(false);
   const [cropAspectRatio, setCropAspectRatio] = useState("off");
   const [batchTrimStartSeconds, setBatchTrimStartSeconds] = useState(0);
   const [batchTrimEndSeconds, setBatchTrimEndSeconds] = useState(0);
@@ -155,6 +156,7 @@ export function useSettings() {
         if (typeof s.advanced_encoder === "string") setAdvEncoder(s.advanced_encoder);
         if (typeof s.remove_audio === "boolean") setRemoveAudio(s.remove_audio);
         if (typeof s.audio_normalize === "boolean") setAudioNormalize(s.audio_normalize);
+        if (typeof s.audio_merge_tracks === "boolean") setAudioMergeTracks(s.audio_merge_tracks);
         if (typeof s.crop_aspect_ratio === "string") setCropAspectRatio(s.crop_aspect_ratio);
         if (
           typeof s.batch_trim_start_seconds === "number" &&
@@ -265,6 +267,7 @@ export function useSettings() {
       advanced_encoder: advEncoder,
       remove_audio: removeAudio,
       audio_normalize: audioNormalize,
+      audio_merge_tracks: audioMergeTracks,
       crop_aspect_ratio: cropAspectRatio,
       batch_trim_start_seconds: batchTrimStartSeconds,
       batch_trim_end_seconds: batchTrimEndSeconds,
@@ -277,6 +280,7 @@ export function useSettings() {
       advResolution,
       advSize,
       advancedMode,
+      audioMergeTracks,
       audioNormalize,
       batchTrimEndSeconds,
       batchTrimStartSeconds,
@@ -308,6 +312,7 @@ export function useSettings() {
     setAdvEncoder(restored.advanced_encoder);
     setRemoveAudio(restored.remove_audio);
     setAudioNormalize(restored.audio_normalize);
+    setAudioMergeTracks(restored.audio_merge_tracks);
     setCropAspectRatio(restored.crop_aspect_ratio);
     setBatchTrimStartSeconds(restored.batch_trim_start_seconds);
     setBatchTrimEndSeconds(restored.batch_trim_end_seconds);
@@ -407,6 +412,8 @@ export function useSettings() {
     setRemoveAudio,
     audioNormalize,
     setAudioNormalize,
+    audioMergeTracks,
+    setAudioMergeTracks,
     cropAspectRatio,
     setCropAspectRatio,
     batchTrimStartSeconds,

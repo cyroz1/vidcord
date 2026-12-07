@@ -343,15 +343,20 @@ describe("vidcord desktop end-to-end workflow", function () {
     assert.equal(await audioChecks[1].isSelected(), !initialNormalize);
     await audioChecks[1].click();
     assert.equal(await audioChecks[1].isSelected(), initialNormalize);
+    const initialMerge = await audioChecks[2].isSelected();
+    await audioChecks[2].click();
+    assert.equal(await audioChecks[2].isSelected(), !initialMerge);
+    await audioChecks[2].click();
+    assert.equal(await audioChecks[2].isSelected(), initialMerge);
     const selectAllLabel = await audioDialog.$(".audio-track-select-all span");
     const initialSelectAllLabel = (await selectAllLabel.getText()).trim();
-    await audioChecks[2].click();
+    await audioChecks[3].click();
     await browser.waitUntil(
       async () => (await selectAllLabel.getText()).trim() !== initialSelectAllLabel,
       { timeout: 10_000, timeoutMsg: "Select all tracks did not toggle its label" }
     );
     const toggledSelectAllLabel = (await selectAllLabel.getText()).trim();
-    await audioChecks[2].click();
+    await audioChecks[3].click();
     await browser.waitUntil(
       async () => (await selectAllLabel.getText()).trim() === initialSelectAllLabel,
       { timeout: 10_000, timeoutMsg: "Select all tracks did not restore its initial state" }
@@ -820,6 +825,81 @@ describe("vidcord desktop end-to-end workflow", function () {
       "Desktop E2E: reveal-in-explorer",
       revealError ? `returned: ${revealError}` : "succeeded"
     );
+  });
+
+  it("merges selected audio tracks into one stream on export", async function () {
+    this.timeout(12 * 60 * 1000);
+    const multiAudio = process.env.VIDCORD_E2E_MULTI_AUDIO;
+    assert.ok(multiAudio, "multi-track audio fixture was not configured");
+    mkdirSync(outputDirectory, { recursive: true });
+    mkdirSync(artifactsDirectory, { recursive: true });
+
+    await setTauriDialogMocks([outputDirectory], []);
+    const outputSelect = await browser.$("#output-destination-select");
+    await outputSelect.selectByAttribute("value", "custom");
+    await browser.waitUntil(async () => (await outputSelect.getValue()) === "custom", {
+      timeout: 60_000,
+      timeoutMsg: "The output destination did not switch to the custom folder option",
+    });
+
+    await dropFiles([multiAudio]);
+    await browser.$(".loaded-file-card").waitForDisplayed({ timeout: 60_000 });
+    await browser.waitUntil(async () => await browser.$(".compress-btn").isEnabled(), {
+      timeout: 60_000,
+      timeoutMsg: "The multi-track sample did not finish probing",
+    });
+    assert.match(await browser.$(".loaded-file-card").getText(), /multi-audio\.mp4/);
+    await clickMode("Advanced");
+
+    const openAudioSettings = async () => {
+      await browser.$('button[aria-label$="open audio settings"]').click();
+      const dialog = await browser.$('[role="dialog"][aria-label="Audio settings"]');
+      await dialog.waitForDisplayed();
+      return dialog;
+    };
+
+    // Select every track and merge them: the pop-up budgets one stream and
+    // the export must contain exactly one audio stream.
+    let audioDialog = await openAudioSettings();
+    let audioChecks = await audioDialog.$$('input[type="checkbox"]');
+    const selectAllLabel = await audioDialog.$(".audio-track-select-all span");
+    if ((await selectAllLabel.getText()).trim() === "Select all tracks") {
+      await audioChecks[3].click();
+    }
+    audioChecks = await audioDialog.$$('input[type="checkbox"]');
+    if (!(await audioChecks[2].isSelected())) await audioChecks[2].click();
+    assert.equal(await audioChecks[2].isSelected(), true);
+    const mergedFooter = await browser.$(".audio-track-popup-footer").getText();
+    assert.match(mergedFooter, /5 selected/);
+    assert.match(mergedFooter, /merged into one track/);
+    assert.match(mergedFooter, /reserves 128 kbps/);
+    await browser.saveScreenshot(path.join(artifactsDirectory, "desktop-merge-audio-tracks.png"));
+    await browser.$('button[aria-label="Close audio settings"]').click();
+
+    const mergedBefore = fileSet(outputDirectory, ".mp4");
+    await startExport(mergedBefore, outputDirectory, ".mp4");
+    const mergedPath = newestOutput(outputDirectory, mergedBefore, ".mp4");
+    const merged = assertVideoOutput(mergedPath, { minDuration: 5, maxDuration: 7 });
+    assert.equal(merged.video.codec_name, "h264");
+    assert.equal(merged.audio?.codec_name, "aac");
+    assert.equal(merged.audioCount, 1, "Merged export should contain one audio stream");
+    console.log("Desktop E2E: merged audio export verified");
+
+    // Turning merge back off keeps the same selection as separate streams.
+    audioDialog = await openAudioSettings();
+    audioChecks = await audioDialog.$$('input[type="checkbox"]');
+    assert.equal(await audioChecks[2].isSelected(), true);
+    await audioChecks[2].click();
+    audioChecks = await audioDialog.$$('input[type="checkbox"]');
+    assert.equal(await audioChecks[2].isSelected(), false);
+    await browser.$('button[aria-label="Close audio settings"]').click();
+
+    const separateBefore = fileSet(outputDirectory, ".mp4");
+    await startExport(separateBefore, outputDirectory, ".mp4");
+    const separatePath = newestOutput(outputDirectory, separateBefore, ".mp4");
+    const separate = assertVideoOutput(separatePath, { minDuration: 5, maxDuration: 7 });
+    assert.equal(separate.audioCount, 5, "Separate export should keep every selected stream");
+    console.log("Desktop E2E: separate audio export verified");
   });
 });
 

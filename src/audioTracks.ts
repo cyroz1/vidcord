@@ -5,6 +5,15 @@ export type { AudioTrack } from "./ipc";
 export const AUDIO_TRACK_BITRATE_KBPS = 128;
 const AUTOMATIC_TRACK_SWITCH_RATIO = 1.2;
 
+/**
+ * How many output audio streams a selection produces, for bitrate budgeting:
+ * merging mixes every selected track into one stream, so a merged selection
+ * of two or more tracks reserves a single track's bitrate.
+ */
+export function effectiveAudioTrackCount(trackCount: number, mergeTracks: boolean): number {
+  return mergeTracks && trackCount > 1 ? 1 : trackCount;
+}
+
 export function audioTrackSelectionScore(track: AudioTrack): number {
   if (track.bitrate_kbps > 0 && track.duration > 0) {
     return track.bitrate_kbps * track.duration;
