@@ -1687,6 +1687,21 @@ async function setTrimRange(start, end) {
 }
 
 /**
+ * Type a trim time with real keyboard input and commit it with Enter. The
+ * synthetic focus/blur commit used elsewhere never fires the input's blur
+ * handler in WebView2 when the app window has not taken OS focus, leaving
+ * the typed text as an uncommitted draft; real typing plus the input's own
+ * Enter-to-blur path commits on every platform.
+ */
+async function typeTrimTime(selector, time) {
+  const input = await browser.$(selector);
+  await input.click();
+  await input.setValue(String(time));
+  await input.keys("Enter");
+  await browser.pause(250);
+}
+
+/**
  * Commit a trim time and keep re-committing until the value sticks. When a
  * file's lossless keyframe probe lands after the commit (slower ffprobe
  * spawns on Windows), the app resets the trim to the full range, which
@@ -1698,7 +1713,7 @@ async function commitTrimTimeUntil(selector, time, expected, timeoutMs = 90_000)
   const deadline = Date.now() + timeoutMs;
   let lastValue = "";
   while (Date.now() < deadline) {
-    await commitTrimTime(selector, time);
+    await typeTrimTime(selector, time);
     const settleDeadline = Math.min(Date.now() + 5_000, deadline);
     while (Date.now() < settleDeadline) {
       lastValue = await input.getValue();
