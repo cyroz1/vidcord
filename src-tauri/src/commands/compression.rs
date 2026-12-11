@@ -2345,18 +2345,51 @@ fn peak_normalization_filter(gain_db: f64) -> String {
     format!("volume={gain_db:.6}dB")
 }
 
-fn measure_audio_peak_gain_db(
+// Filter teardown order depends on the decoder. Associate each report
+// with its output ordinal, including when the selection skips tracks.
+fn audio_peak_gains(stderr: &[u8], count: usize) -> Result<Vec<Option<f64>>, String> {
+    if count == 1 {
+        return Ok(vec![peak_normalization_gain_db(parse_max_volume_db(
+            stderr,
+        )?)]);
+    }
+    let mut reports = vec![None; count];
+    for line in String::from_utf8_lossy(stderr).lines() {
+        let Some((_, tag)) = line.split_once("volumedetect@peak") else {
+            continue;
+        };
+        if !tag.contains("max_volume:") {
+            continue;
+        }
+        let Some(slot) = tag
+            .split_whitespace()
+            .next()
+            .and_then(|n| n.parse::<usize>().ok())
+            .and_then(|index| reports.get_mut(index))
+        else {
+            continue;
+        };
+        *slot = Some(peak_normalization_gain_db(parse_max_volume_db(
+            line.as_bytes(),
+        )?));
+    }
+    reports
+        .into_iter()
+        .collect::<Option<_>>()
+        .ok_or_else(|| "FFmpeg did not report all selected audio peaks.".to_string())
+}
+
+fn measure_audio_peak_gains_db(
     opts: &CompressOptions,
     job_id: u64,
-    audio_map: String,
-) -> Result<Option<f64>, String> {
+) -> Result<Vec<Option<f64>>, String> {
     if was_cancelled(job_id) {
         return Err("Cancelled".to_string());
     }
 
     let duration = format!("{:.3}", opts.end_time - opts.start_time);
     let start_time = format!("{:.3}", opts.start_time);
-    let cmd_args = vec![
+    let mut cmd_args = vec![
         "-hide_banner".to_string(),
         "-nostdin".to_string(),
         "-ss".to_string(),
@@ -2368,14 +2401,18 @@ fn measure_audio_peak_gain_db(
         "-vn".to_string(),
         "-sn".to_string(),
         "-dn".to_string(),
-        "-map".to_string(),
-        audio_map,
-        "-af".to_string(),
-        "volumedetect".to_string(),
-        "-f".to_string(),
-        "null".to_string(),
-        "-".to_string(),
+        "-nostats".to_string(),
     ];
+    let maps = selected_audio_maps(opts.audio_track_indices.as_deref());
+    for (ordinal, map) in maps.iter().enumerate() {
+        cmd_args.extend([
+            "-map".into(),
+            map.clone(),
+            format!("-filter:a:{ordinal}"),
+            format!("volumedetect@peak{ordinal}"),
+        ]);
+    }
+    cmd_args.extend(["-f".into(), "null".into(), "-".into()]);
 
     let mut cmd = Command::new("ffmpeg");
     cmd.args(&cmd_args)
@@ -2434,7 +2471,7 @@ fn measure_audio_peak_gain_db(
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         if contains_ascii_ci(&stderr, b"output file does not contain any stream") {
-            return Ok(None);
+            return Ok(Vec::new());
         }
         return Err(format!(
             "FFmpeg audio peak analysis failed: {}",
@@ -2442,7 +2479,7 @@ fn measure_audio_peak_gain_db(
         ));
     }
 
-    parse_max_volume_db(&output.stderr).map(peak_normalization_gain_db)
+    audio_peak_gains(&output.stderr, maps.len())
 }
 
 async fn analyze_audio_peak_gains_db(
@@ -2450,14 +2487,9 @@ async fn analyze_audio_peak_gains_db(
     job_id: u64,
 ) -> Result<Vec<Option<f64>>, String> {
     let opts = opts.clone();
-    tokio::task::spawn_blocking(move || {
-        selected_audio_maps(opts.audio_track_indices.as_deref())
-            .into_iter()
-            .map(|audio_map| measure_audio_peak_gain_db(&opts, job_id, audio_map))
-            .collect()
-    })
-    .await
-    .map_err(|error| format!("Audio peak analysis worker failed: {error}"))?
+    tokio::task::spawn_blocking(move || measure_audio_peak_gains_db(&opts, job_id))
+        .await
+        .map_err(|error| format!("Audio peak analysis worker failed: {error}"))?
 }
 
 async fn run_ffmpeg_attempt(
@@ -5296,6 +5328,13 @@ mod tests {
         assert!(should_merge_audio(&opts));
         opts.remove_audio = true;
         assert!(!should_merge_audio(&opts));
+    }
+
+    #[test]
+    fn audio_peak_reports_follow_selection_order_and_require_all_tracks() {
+        let stderr = b"[volumedetect@peak1 @ 0x2] max_volume: -inf dB\n[volumedetect@peak0 @ 0x1] max_volume: -6.1 dB\n";
+        assert_eq!(audio_peak_gains(stderr, 2), Ok(vec![Some(6.1), None]));
+        assert!(audio_peak_gains(stderr, 3).is_err());
     }
 
     #[test]

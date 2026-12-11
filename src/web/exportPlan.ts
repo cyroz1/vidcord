@@ -370,31 +370,48 @@ export function buildAudioMixFilter(
   return chains.join(";");
 }
 
+// Each filter reports independently, potentially out of order. Tags use
+// the output ordinal so a sparse selection still maps to contiguous gains.
+export function parseTrackPeakGains(log: string, count: number): (number | null)[] {
+  if (count === 1) return [parsePeakNormalizationGain(log)];
+  const gains = Array<number | null>(count).fill(null);
+  for (const match of log.matchAll(/volumedetect@peak(\d+)\s.*max_volume:.*$/gm)) {
+    const ordinal = Number(match[1]);
+    if (ordinal < count) gains[ordinal] = parsePeakNormalizationGain(match[0]);
+  }
+  return gains;
+}
+
 export function buildAudioPeakAnalysisArgs(
   inputName: string,
   plan: ExportPlan,
-  audioTrackIndex = 0,
+  audioTrackIndices: readonly number[] = [0],
   seekInput = false
 ): string[] {
-  // Re-encoded browser passes open the source before applying the selected range.
-  // Input-side seeking can hand the AV1 decoder a packet without its sequence header.
-  const seek = ["-ss", plan.startTime.toFixed(3)];
-  const input = ["-i", inputName];
-  const needsTrim = !seekInput && plan.startTime > 0;
-  const peakFilter = needsTrim
-    ? `atrim=start=${plan.startTime.toFixed(3)}:end=${plan.endTime.toFixed(3)},volumedetect`
-    : "volumedetect";
+  // Bound the filter itself: output -ss/-t apply after volumedetect and
+  // can include samples just beyond the desired end in the measurement.
+  const start = seekInput ? 0 : plan.startTime;
+  const end = start + plan.selectedDuration;
+  const trim = `atrim=start=${start.toFixed(3)}:end=${end.toFixed(3)}`;
   return [
-    ...(seekInput ? [...seek, ...input] : [...input, ...seek]),
+    ...(seekInput ? ["-ss", plan.startTime.toFixed(3)] : []),
     "-t",
-    plan.selectedDuration.toFixed(3),
+    end.toFixed(3),
+    "-i",
+    inputName,
+    // The WASM core shares FFprobe's previous "-v error" setting. Restore
+    // info for volumedetect or a successful scan returns no peak reports.
+    "-loglevel",
+    "info",
     "-vn",
     "-sn",
     "-dn",
-    "-map",
-    `0:a:${audioTrackIndex}?`,
-    "-af",
-    peakFilter,
+    ...audioTrackIndices.flatMap((index, ordinal) => [
+      "-map",
+      `0:a:${index}?`,
+      `-filter:a:${ordinal}`,
+      `${trim},asetpts=PTS-STARTPTS,volumedetect@peak${ordinal}`,
+    ]),
     "-f",
     "null",
     "-",

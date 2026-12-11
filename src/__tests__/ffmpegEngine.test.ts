@@ -67,6 +67,16 @@ describe("browser encoder lifecycle", () => {
     expect(engine.isLoaded).toBe(true);
   });
 
+  it("keeps the single-threaded core when shared memory is unavailable", async () => {
+    vi.stubGlobal("crossOriginIsolated", true);
+    vi.stubGlobal("SharedArrayBuffer", undefined);
+    await engine.load();
+    expect(currentFfmpeg().load).toHaveBeenCalledWith(
+      { coreURL: "/assets/core.js", wasmURL: "/assets/core.wasm" },
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
+  });
+
   it("loads the multithreaded core when the page is cross-origin isolated", async () => {
     vi.stubGlobal("crossOriginIsolated", true);
     await engine.load();

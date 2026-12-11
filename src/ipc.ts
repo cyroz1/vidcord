@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { createImportScanId } from "./importScanId";
 import type { LosslessTrimInfo, LosslessVideoExtension } from "./losslessTrim";
 
 export type Settings = Record<string, unknown>;
@@ -280,12 +281,34 @@ export function findLatestRecording(): Promise<string | null> {
   return invoke<string | null>("find_latest_recording");
 }
 
-export function stageClipboardVideo(bytes: Uint8Array, extension: string): Promise<string> {
-  // Raw binary IPC like saveSnapshotImage: the video bytes cross once and
-  // unencoded; the validated extension travels in a header.
-  return invoke<string>("stage_clipboard_video", bytes, {
-    headers: { "x-vidcord-extension": extension },
-  });
+// Await each write before reading the next slice, bounding both the WebView
+// allocation and Tauri's copies of the raw request body.
+export async function stageClipboardVideo(
+  file: Blob,
+  extension: string,
+  isCurrent: () => boolean
+): Promise<string | null> {
+  const chunkSize = 4 * 1024 * 1024;
+  const id = createImportScanId();
+  let path: string | null = null;
+  try {
+    for (let offset = 0; offset < file.size; offset += chunkSize) {
+      const bytes = await file.slice(offset, offset + chunkSize).arrayBuffer();
+      if (!isCurrent()) return null;
+      path = await invoke<string | null>("stage_clipboard_video", new Uint8Array(bytes), {
+        headers: {
+          "x-vidcord-extension": extension,
+          "x-vidcord-id": id,
+          "x-vidcord-offset": String(offset),
+          "x-vidcord-total": String(file.size),
+        },
+      });
+      if (path) return path;
+    }
+    throw new Error("The pasted video is empty or incomplete.");
+  } finally {
+    if (!path) await releaseStagedClipboardVideo(id).catch(() => {});
+  }
 }
 
 export function releaseStagedClipboardVideo(path: string): Promise<void> {

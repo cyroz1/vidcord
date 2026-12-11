@@ -41,7 +41,8 @@ export function firstSupportedVideoPath(paths: readonly string[]): string | null
 export function clipboardVideoExtension(file: ClipboardFileLike): string | null {
   const fromName = extensionOf(file.name);
   if (SUPPORTED_EXTENSIONS.has(fromName)) return fromName;
-  return MIME_EXTENSIONS[file.type.toLowerCase()] ?? null;
+  const type = file.type.split(";", 1)[0].trim().toLowerCase();
+  return type.startsWith("video/") ? (MIME_EXTENSIONS[type] ?? null) : null;
 }
 
 /** The first pasted file that carries a usable video, or null. */
@@ -50,4 +51,29 @@ export function pickClipboardVideoFile<T extends ClipboardFileLike>(files: reado
     if (clipboardVideoExtension(file) !== null) return file;
   }
   return null;
+}
+
+// Some WebViews never settle a clipboard permission request. Bound the
+// fallback so another paste can be attempted even if the prompt is lost.
+export async function readClipboardVideo(): Promise<File | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const read = async () => {
+    for (const item of await navigator.clipboard.read()) {
+      const type = item.types.find((type) => clipboardVideoExtension({ name: "", type }));
+      if (type) return new File([await item.getType(type)], "", { type });
+    }
+    return null;
+  };
+  try {
+    return await Promise.race([
+      read(),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), 5000);
+      }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }

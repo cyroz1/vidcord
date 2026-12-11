@@ -188,7 +188,13 @@ export function useDesktopWindowSizing(appRef: RefObject<HTMLDivElement>): void 
           // Some native window managers deliver a viewport wider than the
           // last request. Preserve the width the user actually saw when
           // switching modes, rather than shrinking to the earlier request.
-          if (narrowBaseWidth > 0 && app.hasAttribute("data-compact-narrow")) {
+          // Never promote a temporary expansion (e.g. enlarged labels)
+          // into the permanent floor while a resize is still in flight.
+          if (
+            narrowBaseWidth > 0 &&
+            lastSettledWidth === narrowBaseWidth &&
+            app.hasAttribute("data-compact-narrow")
+          ) {
             narrowBaseWidth = Math.max(
               narrowBaseWidth,
               Math.min(window.innerWidth - 2, availableCssWidth)
@@ -364,8 +370,10 @@ export function useDesktopWindowSizing(appRef: RefObject<HTMLDivElement>): void 
       attributes: true,
       attributeFilter: ["class", "hidden", "open", "data-workflow-mode"],
     });
-    const onResize = () => {
-      if (lastIssued?.scale === (window.devicePixelRatio || 1)) lastApplied = lastIssued;
+    const onResize = (event: UIEvent) => {
+      // A synthetic layout notification is not a native resize acknowledgement.
+      if (event.isTrusted && lastIssued?.scale === (window.devicePixelRatio || 1))
+        lastApplied = lastIssued;
       schedule();
     };
     window.addEventListener("resize", onResize);

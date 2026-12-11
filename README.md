@@ -30,8 +30,10 @@ The desktop app additionally supports folder imports from drag-and-drop, the
 folder picker, and file-manager context menus, plus Open With, command-line file
 arguments, second-instance forwarding, per-video batch trims, native output
 handling, and native parallel workers. You can also paste a video from the
-clipboard (Ctrl+V / Cmd+V or the Paste Video button) and load the latest
-recording with the Latest Recording button, which checks dedicated capture folders before falling back to the system video folder and its immediate subfolders.
+clipboard (Ctrl+V / Cmd+V or the Paste Video button). Copied files open in
+place. Videos pasted as raw clipboard data can be up to 512 MiB.
+Latest Recording checks dedicated capture folders before falling back to the
+system video folder and its immediate subfolders.
 On macOS, the last search covers the top level of Pictures and Desktop. Folder
 imports scan subfolders up to a safety limit, queue supported videos, report
 skipped files, and warn when a large scan stops early.

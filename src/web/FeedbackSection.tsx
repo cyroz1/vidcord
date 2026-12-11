@@ -72,7 +72,9 @@ export default function FeedbackSection() {
               onClick={() => void handleSend()}
               disabled={sending || description.trim() === ""}
             >
-              {sending ? "Sending…" : "Send report"}
+              <span className="portfolio-ui__button-face">
+                {sending ? "Sending…" : "Send report"}
+              </span>
             </button>
           </>
         )}

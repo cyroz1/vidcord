@@ -423,7 +423,9 @@ function CopyCommand({ command }: { command: string }) {
         <code>{command}</code>
       </pre>
       <button className="copy-command" type="button" onClick={() => void copy()}>
-        <span>{copied ? "Copied" : "Copy"}</span>
+        <span className="portfolio-ui__button-face">
+          <span>{copied ? "Copied" : "Copy"}</span>
+        </span>
       </button>
     </div>
   );
@@ -446,7 +448,9 @@ function InlineCopyCommand({ command }: { command: string }) {
     <div className="command-block ffmpeg-prereq-command">
       <code>{command}</code>
       <button className="copy-command" type="button" onClick={() => void copy()}>
-        <span>{copied ? "Copied" : "Copy"}</span>
+        <span className="portfolio-ui__button-face">
+          <span>{copied ? "Copied" : "Copy"}</span>
+        </span>
       </button>
     </div>
   );
@@ -484,51 +488,6 @@ function ffmpegInstallInfo(platform: DownloadPlatform): FfmpegInstallInfo {
     instruction: "Install ffmpeg and ffprobe before compressing videos. Use the guide for your OS:",
     command: "",
   };
-}
-
-function downloadStatusText(
-  environment: DownloadEnvironment,
-  release: LatestRelease | null,
-  releaseError: boolean
-): string {
-  const platform = environment.platform;
-
-  if (platform === "unknown") {
-    if (releaseError) {
-      return "Could not check GitHub automatically. The button opens the latest release page.";
-    }
-
-    return "Choose Windows, macOS, or Linux below to get the right latest-release asset.";
-  }
-
-  if (platform === "linux") {
-    return "Linux detected. Open install options for repository commands, a direct package, or the matching AppImage.";
-  }
-
-  const platformLabel = platformDisplayName(platform);
-  const arch = platformArch(platform, environment);
-  const shouldChooseArch = needsArchitectureChoice(platform, arch);
-  const primaryAsset =
-    !shouldChooseArch && release ? selectBestDownloadAsset(platform, arch, release.assets) : null;
-
-  if (release && shouldChooseArch) {
-    return `${platformLabel} detected, but architecture needs confirmation. Choose x64 or ARM64 to download the direct binary.`;
-  }
-
-  if (release && primaryAsset) {
-    const archLabel = arch !== "unknown" ? ` ${archDisplayName(arch)}` : "";
-    return `${platformLabel}${archLabel} detected. The button downloads ${primaryAsset.name}.`;
-  }
-
-  if (release) {
-    return `${platformLabel} detected. Choose a direct latest-release binary below.`;
-  }
-
-  if (releaseError) {
-    return "Could not check GitHub automatically. The button opens the latest release page.";
-  }
-
-  return `${platformLabel} detected. Selecting the latest release asset.`;
 }
 
 type DetailSectionProps = {
@@ -705,8 +664,6 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
       } catch {
         dialog.setAttribute("open", "");
       }
-    } else if (!linuxInstallOpen && dialog.open) {
-      dialog.close();
     }
   }, [linuxInstallOpen]);
 
@@ -769,6 +726,11 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
     setLinuxInstallOpen(true);
   };
 
+  const closeLinuxInstaller = () => {
+    linuxInstallDialogRef.current?.close();
+    setLinuxInstallOpen(false);
+  };
+
   const handleDownloadClick = (
     event: MouseEvent<HTMLAnchorElement>,
     platform: Exclude<DownloadPlatform, "unknown">,
@@ -799,9 +761,6 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
             with system FFmpeg. Trim without re-encoding or make target-size animated GIF or WebP
             files.
           </p>
-          <p className="hero-body">
-            Download for GPU acceleration, Open With, native outputs, and the full desktop workflow.
-          </p>
 
           <div className="hero-actions">
             <a
@@ -818,13 +777,15 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                 }
               }}
             >
-              <DownloadIcon />
-              <span>
-                {desktopAction.needsArchChoice
-                  ? desktopAction.label
-                  : selectedPlatform === "linux"
-                    ? "Install on Linux"
-                    : "Download for your platform"}
+              <span className="portfolio-ui__button-face">
+                <DownloadIcon />
+                <span>
+                  {desktopAction.needsArchChoice
+                    ? desktopAction.label
+                    : selectedPlatform === "linux"
+                      ? "Install on Linux"
+                      : "Download for your platform"}
+                </span>
               </span>
             </a>
             <a
@@ -833,10 +794,12 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
               rel="noreferrer"
               target="_blank"
             >
-              <svg className="github-mark" aria-hidden="true" viewBox="0 0 24 24">
-                <path d="M12 2.75a9.25 9.25 0 0 0-2.92 18.03c.46.08.63-.2.63-.44v-1.72c-2.57.56-3.11-1.09-3.11-1.09-.42-1.07-1.03-1.36-1.03-1.36-.84-.58.06-.56.06-.56.93.07 1.42.96 1.42.96.83 1.41 2.17 1 2.7.77.08-.6.32-1 .58-1.23-2.05-.23-4.2-1.02-4.2-4.56 0-1 .36-1.83.95-2.48-.1-.23-.41-1.17.09-2.44 0 0 .78-.25 2.55.95A8.8 8.8 0 0 1 12 7.27c.79 0 1.58.1 2.32.31 1.77-1.2 2.55-.95 2.55-.95.5 1.27.19 2.21.09 2.44.59.65.95 1.47.95 2.48 0 3.55-2.16 4.32-4.22 4.55.33.29.63.85.63 1.72v2.52c0 .24.17.52.64.43A9.25 9.25 0 0 0 12 2.75Z" />
-              </svg>
-              <span>View on GitHub</span>
+              <span className="portfolio-ui__button-face">
+                <svg className="github-mark" aria-hidden="true" viewBox="0 0 24 24">
+                  <path d="M12 2.75a9.25 9.25 0 0 0-2.92 18.03c.46.08.63-.2.63-.44v-1.72c-2.57.56-3.11-1.09-3.11-1.09-.42-1.07-1.03-1.36-1.03-1.36-.84-.58.06-.56.06-.56.93.07 1.42.96 1.42.96.83 1.41 2.17 1 2.7.77.08-.6.32-1 .58-1.23-2.05-.23-4.2-1.02-4.2-4.56 0-1 .36-1.83.95-2.48-.1-.23-.41-1.17.09-2.44 0 0 .78-.25 2.55.95A8.8 8.8 0 0 1 12 7.27c.79 0 1.58.1 2.32.31 1.77-1.2 2.55-.95 2.55-.95.5 1.27.19 2.21.09 2.44.59.65.95 1.47.95 2.48 0 3.55-2.16 4.32-4.22 4.55.33.29.63.85.63 1.72v2.52c0 .24.17.52.64.43A9.25 9.25 0 0 0 12 2.75Z" />
+                </svg>
+                <span>View on GitHub</span>
+              </span>
             </a>
           </div>
           <p className="web-demo-callout">
@@ -881,10 +844,6 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
             </div>
           </div>
 
-          <p className="download-note" id="downloadStatus">
-            {downloadStatusText(environment, release, releaseError)}
-          </p>
-
           <dl className="hero-facts" aria-label="Project facts">
             <div>
               <dt>Tauri 2</dt>
@@ -922,42 +881,6 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
               alt="vidcord desktop app with Compress mode, video preview, trim timeline, and Discord target controls"
               sizes="(max-width: 760px) calc(100vw - 36px), (max-width: 1040px) 560px, 500px"
             />
-          </div>
-        </div>
-      </section>
-
-      {children}
-
-      <section className="browser-section" id="browser" aria-labelledby="browser-title">
-        <div className="browser-copy">
-          <span className="eyebrow">Browser edition</span>
-          <h2 id="browser-title">A quick no-install option, when you&apos;re in a pinch.</h2>
-          <p>
-            Use it on a phone, tablet, or desktop without installing. Files stay in your browser as
-            FFmpeg WebAssembly encodes them; videos and PNG snapshots download locally. Use
-            browser-readable files up to 512 MB; speed and format support vary by device.
-          </p>
-        </div>
-        <div className="browser-points">
-          <div>
-            <strong>What works here</strong>
-            <span>
-              Compress, Advanced, Lossless Trim, GIF, trim/crop/zoom/pan/snap, FPS, audio
-              normalization or removal (including lossless), snapshots, keyframe search, and Batch.
-            </span>
-          </div>
-          <div>
-            <strong>Know the limits</strong>
-            <span>
-              Files must be browser-readable and 512 MB or less. Re-encodes use libx264. Advanced
-              can select and mix audio tracks when the browser exposes them. Batch supports 12
-              full-length files on one Compress profile; keyframe search is capped at 60 seconds or
-              100,000 keys. Desktop adds GPU/encoder choice, full source-track selection, presets,
-              native folders and completion actions, Open With, notifications, Dock/taskbar
-              progress, and updates. Browser exports show encoder-load and stage progress, warn
-              before exports that may need substantial memory, and use a faster x264 preset on
-              phones.
-            </span>
           </div>
         </div>
       </section>
@@ -1003,21 +926,53 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
         </article>
       </section>
 
+      {children}
+
+      <section className="browser-section" id="browser" aria-labelledby="browser-title">
+        <div className="browser-copy">
+          <span className="eyebrow">Browser edition</span>
+          <h2 id="browser-title">A quick no-install option, when you&apos;re in a pinch.</h2>
+          <p>
+            Use it on a phone, tablet, or desktop without installing. Files stay in your browser as
+            FFmpeg WebAssembly encodes them; videos and PNG snapshots download locally. Use
+            browser-readable files up to 512 MB; speed and format support vary by device.
+          </p>
+        </div>
+        <div className="browser-points">
+          <div>
+            <strong>What works here</strong>
+            <span>
+              Compress, Advanced, Lossless Trim, GIF, trim/crop/zoom/pan/snap, FPS, audio
+              normalization or removal (including lossless), snapshots, keyframe search, and Batch.
+            </span>
+          </div>
+          <div>
+            <strong>Know the limits</strong>
+            <span>
+              Files must be browser-readable and 512 MB or less. Re-encodes use libx264. Advanced
+              can select and mix audio tracks when the browser exposes them. Batch supports 12
+              full-length files on one Compress profile; keyframe search is capped at 60 seconds or
+              100,000 keys. Desktop adds GPU/encoder choice, full source-track selection, presets,
+              native folders and completion actions, Open With, notifications, Dock/taskbar
+              progress, and updates. Browser exports show encoder-load and stage progress, warn
+              before exports that may need substantial memory, and use a faster x264 preset on
+              phones.
+            </span>
+          </div>
+        </div>
+      </section>
+
       <section className="workflow-section" id="why-native" aria-labelledby="why-native-title">
         <div className="section-heading">
           <h2 id="why-native-title">Why use a native Discord video compressor?</h2>
-          <p>
-            Online compressors make you upload the video first. vidcord runs on your machine
-            instead.
-          </p>
+          <p>The desktop app uses your computer’s hardware and works offline.</p>
         </div>
         <div className="workflow-grid">
           <article>
             <h3>No upload, no waiting in line</h3>
             <p>
-              Web tools upload your full clip to a server and queue the encode. vidcord starts
-              encoding locally the moment you add a file, so large clips do not spend minutes
-              uploading before compression even begins.
+              Choose your clip, set a target size, and start encoding on your device. Even large
+              recordings can skip the upload queue.
             </p>
           </article>
           <article>
@@ -1501,13 +1456,16 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
             </span>
           </div>
           <div className="ffmpeg-callout-actions">
-            <a href="#ffmpeg-install">Setup steps</a>
+            <a className="button button-compact" href="#ffmpeg-install">
+              <span className="portfolio-ui__button-face">Setup steps</span>
+            </a>
             <a
+              className="button button-compact"
               href="https://github.com/cyroz1/vidcord/blob/main/docs/FFMPEG_SETUP.md"
               target="_blank"
               rel="noreferrer"
             >
-              Full guide
+              <span className="portfolio-ui__button-face">Full guide</span>
             </a>
           </div>
         </div>
@@ -1544,75 +1502,11 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                     }
                   }}
                 >
-                  <DownloadIcon />
-                  <span>{isLinux ? "Install on Linux" : action.label}</span>
+                  <span className="portfolio-ui__button-face">
+                    <DownloadIcon />
+                    <span>{isLinux ? "Install on Linux" : action.label}</span>
+                  </span>
                 </a>
-                {isLinux ? (
-                  <>
-                    <div className="linux-package-downloads" aria-label="Linux package files">
-                      <strong>Direct package downloads</strong>
-                      <ul className="linux-package-link-list">
-                        {LINUX_PACKAGE_DOWNLOADS.map((packageOption) => {
-                          const packageAction = createLinuxPackageAction(
-                            packageOption.label,
-                            packageOption.format,
-                            packageOption.arch,
-                            release,
-                            releaseError
-                          );
-
-                          return (
-                            <li key={packageOption.id}>
-                              <a
-                                className="linux-package-download"
-                                href={packageAction.href}
-                                aria-label={
-                                  packageAction.assetName
-                                    ? `${packageOption.label}: ${packageAction.assetName}`
-                                    : packageOption.label
-                                }
-                                aria-disabled={packageAction.pending ? "true" : undefined}
-                                data-download-for={`linux-package-${packageOption.id}`}
-                                data-direct-download={String(packageAction.direct)}
-                                data-asset-name={packageAction.assetName}
-                                onClick={(event) => {
-                                  if (packageAction.pending) {
-                                    event.preventDefault();
-                                  }
-                                }}
-                              >
-                                <span>{packageOption.label}</span>
-                                <small>
-                                  {packageAction.assetName ??
-                                    (packageAction.pending
-                                      ? "Loading release…"
-                                      : "View release assets")}
-                                </small>
-                              </a>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </div>
-                    <a
-                      className="download-portable-link"
-                      href={action.href}
-                      aria-label={
-                        action.assetName
-                          ? `Portable AppImage: ${action.assetName}`
-                          : "Portable Linux AppImage"
-                      }
-                      aria-disabled={action.pending ? "true" : undefined}
-                      data-download-for="linux-appimage"
-                      data-direct-download={String(action.direct)}
-                      data-asset-name={action.assetName}
-                      data-needs-arch-choice={action.needsArchChoice ? id : undefined}
-                      onClick={(event) => handleDownloadClick(event, id, action)}
-                    >
-                      Portable AppImage
-                    </a>
-                  </>
-                ) : null}
               </article>
             );
           })}
@@ -1626,11 +1520,11 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
             aria-labelledby="linux-install-title"
             onCancel={(event) => {
               event.preventDefault();
-              setLinuxInstallOpen(false);
+              closeLinuxInstaller();
             }}
             onClick={(event) => {
               if (event.target === event.currentTarget) {
-                setLinuxInstallOpen(false);
+                closeLinuxInstaller();
               }
             }}
           >
@@ -1639,11 +1533,13 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                 className="arch-dialog-close"
                 type="button"
                 aria-label="Close Linux install options"
-                onClick={() => setLinuxInstallOpen(false)}
+                onClick={closeLinuxInstaller}
               >
-                <svg aria-hidden="true" viewBox="0 0 24 24">
-                  <path d="M6 6l12 12M18 6 6 18" />
-                </svg>
+                <span className="portfolio-ui__button-face">
+                  <svg aria-hidden="true" viewBox="0 0 24 24">
+                    <path d="M6 6l12 12M18 6 6 18" />
+                  </svg>
+                </span>
               </button>
               <h3 id="linux-install-title">Install vidcord on Linux</h3>
               <p>
@@ -1744,12 +1640,14 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                             if (action.pending) event.preventDefault();
                           }}
                         >
-                          <span>
-                            {action.direct
-                              ? `Download ${format === "deb" ? ".deb" : format === "rpm" ? ".rpm" : "pacman"}`
-                              : action.pending
-                                ? "Checking latest package…"
-                                : "Browse release packages"}
+                          <span className="portfolio-ui__button-face">
+                            <span>
+                              {action.direct
+                                ? `Download ${format === "deb" ? ".deb" : format === "rpm" ? ".rpm" : "pacman"}`
+                                : action.pending
+                                  ? "Checking latest package…"
+                                  : "Browse release packages"}
+                            </span>
                           </span>
                         </a>
                         <small>{action.assetName ?? label}</small>
@@ -1789,13 +1687,15 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                       if (directLinuxAppImageAction.pending) event.preventDefault();
                     }}
                   >
-                    <DownloadIcon />
-                    <span>
-                      {directLinuxAppImageAction.direct
-                        ? "Download matching AppImage"
-                        : directLinuxAppImageAction.pending
-                          ? "Checking latest AppImage…"
-                          : "View AppImage releases"}
+                    <span className="portfolio-ui__button-face">
+                      <DownloadIcon />
+                      <span>
+                        {directLinuxAppImageAction.direct
+                          ? "Download matching AppImage"
+                          : directLinuxAppImageAction.pending
+                            ? "Checking latest AppImage…"
+                            : "View AppImage releases"}
+                      </span>
                     </span>
                   </a>
                   {directLinuxAppImageAction.assetName ? (
@@ -1839,9 +1739,11 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                 aria-label="Close"
                 onClick={() => setArchitectureChoice(null)}
               >
-                <svg aria-hidden="true" viewBox="0 0 24 24">
-                  <path d="M6 6l12 12M18 6 6 18" />
-                </svg>
+                <span className="portfolio-ui__button-face">
+                  <svg aria-hidden="true" viewBox="0 0 24 24">
+                    <path d="M6 6l12 12M18 6 6 18" />
+                  </svg>
+                </span>
               </button>
               <h3 id="arch-choice-title">
                 Choose {platformDisplayName(architectureChoice)} download
@@ -1875,8 +1777,10 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                       }}
                       key={arch}
                     >
-                      <span>{label}</span>
-                      <small>{detail}</small>
+                      <span className="portfolio-ui__button-face">
+                        <span>{label}</span>
+                        <small>{detail}</small>
+                      </span>
                     </a>
                   );
                 })}

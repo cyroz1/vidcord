@@ -83,6 +83,7 @@ import {
   firstSupportedVideoPath,
   MAX_CLIPBOARD_VIDEO_BYTES,
   pickClipboardVideoFile,
+  readClipboardVideo,
 } from "./clipboardIntake";
 import {
   batchClipDuration,
@@ -597,6 +598,7 @@ export default function App() {
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [batchPaths, setBatchPaths] = useState<string[]>([]);
   const stagedClipboardPathsRef = useRef(new Set<string>());
+  const intakeRevisionRef = useRef(0);
   const clipboardPasteInFlightRef = useRef(false);
   const [clipboardPasteRevision, setClipboardPasteRevision] = useState(0);
   const [batchQueue, setBatchQueue] = useState<BatchQueueItem[]>([]);
@@ -1625,6 +1627,7 @@ export default function App() {
 
   const loadSelection = useCallback(
     async (paths: readonly string[], preserveBatchPage = false) => {
+      intakeRevisionRef.current += 1;
       if (!settingsLoadedRef.current) {
         pendingSelectionRef.current = [...paths];
         return;
@@ -1775,6 +1778,7 @@ export default function App() {
 
   const clearBatchQueue = useCallback(() => {
     if (loadingVideo || selectionScanning || compressing || cancelling || finalizingOutput) return;
+    intakeRevisionRef.current += 1;
     previewRef.current?.stopPlayback();
     selectedFilePathRef.current = null;
     probeDataRef.current = null;
@@ -1904,57 +1908,41 @@ export default function App() {
   // temp file so it enters the same path-based intake as a dropped file.
   const pasteFromClipboard = useCallback(
     async (pastedFiles?: readonly File[]) => {
+      if (clipboardPasteInFlightRef.current || compressing || cancelling || finalizingOutput)
+        return;
+      clipboardPasteInFlightRef.current = true;
+      const revision = ++intakeRevisionRef.current;
+      const isCurrent = () => revision === intakeRevisionRef.current;
       try {
-        const videoPath = firstSupportedVideoPath(await readClipboardFilePaths());
+        const videoPath = firstSupportedVideoPath(await readClipboardFilePaths().catch(() => []));
+        if (!isCurrent()) return;
         if (videoPath) {
           await loadSelectionRef.current([videoPath]);
           return;
         }
-      } catch {
-        // Native path access is best-effort; pasted file data may still work.
-      }
-
-      let file = pastedFiles ? pickClipboardVideoFile(pastedFiles) : null;
-      if (!file) {
-        try {
-          for (const item of await navigator.clipboard.read()) {
-            const type = item.types.find(
-              (candidate) => clipboardVideoExtension({ name: "", type: candidate }) !== null
-            );
-            if (type) {
-              file = new File([await item.getType(type)], "", { type });
-              break;
-            }
-          }
-        } catch {
-          // Clipboard reads are unavailable in some WebViews; use the toast.
+        const file = pickClipboardVideoFile(pastedFiles ?? []) ?? (await readClipboardVideo());
+        if (!isCurrent()) return;
+        const extension = file && clipboardVideoExtension(file);
+        if (!file || !extension) {
+          addToast("info", "Nothing to Paste", "No video was found on the clipboard.");
+          return;
         }
-      }
-
-      const extension = file ? clipboardVideoExtension(file) : null;
-      if (!file || !extension) {
-        addToast("info", "Nothing to Paste", "No video was found on the clipboard.");
-        return;
-      }
-      if (file.size > MAX_CLIPBOARD_VIDEO_BYTES) {
-        addToast("error", "Could Not Paste Video", "The pasted video exceeds the 512 MB limit.");
-        return;
-      }
-      if (clipboardPasteInFlightRef.current) return;
-      clipboardPasteInFlightRef.current = true;
-      try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        const path = await stageClipboardVideo(bytes, extension);
+        if (file.size > MAX_CLIPBOARD_VIDEO_BYTES) {
+          addToast("error", "Could Not Paste Video", "The pasted video exceeds the 512 MB limit.");
+          return;
+        }
+        const path = await stageClipboardVideo(file, extension, isCurrent);
+        if (!path) return;
         stagedClipboardPathsRef.current.add(path);
-        await loadSelectionRef.current([path]);
+        if (isCurrent()) await loadSelectionRef.current([path]);
       } catch (error) {
-        addToast("error", "Could Not Paste Video", String(error));
+        if (isCurrent()) addToast("error", "Could Not Paste Video", String(error));
       } finally {
         clipboardPasteInFlightRef.current = false;
         setClipboardPasteRevision((revision) => revision + 1);
       }
     },
-    [addToast]
+    [addToast, compressing, cancelling, finalizingOutput]
   );
 
   useEffect(() => {
@@ -1997,10 +1985,12 @@ export default function App() {
   ]);
 
   const loadLatestRecording = useCallback(async () => {
+    const revision = ++intakeRevisionRef.current;
     try {
       const path = await findLatestRecording();
+      if (revision !== intakeRevisionRef.current) return;
       if (path) {
-        await loadSelection([path]);
+        await loadSelectionRef.current([path]);
       } else {
         addToast(
           "info",
@@ -2009,9 +1999,10 @@ export default function App() {
         );
       }
     } catch (error) {
-      addToast("error", "Could Not Find Recordings", String(error));
+      if (revision === intakeRevisionRef.current)
+        addToast("error", "Could Not Find Recordings", String(error));
     }
-  }, [addToast, loadSelection]);
+  }, [addToast]);
 
   const chooseCustomOutputDirectory = useCallback(async (): Promise<string | null> => {
     try {
@@ -4220,7 +4211,7 @@ export default function App() {
                 setAudioNormalize,
                 handleAudioNormalizeChange,
                 audioMergeTracks,
-                setAudioMergeTracks,
+                pathPlatform,
                 handleAudioMergeChange,
                 audioTracks,
                 audioTrackSelection,
@@ -4342,7 +4333,7 @@ export default function App() {
                               void pasteFromClipboard();
                             }}
                             aria-label="Paste a video from the clipboard"
-                            title="Paste a video from the clipboard (Ctrl+V)"
+                            title={`Paste a video from the clipboard (${pathPlatform === "macos" ? "Cmd" : "Ctrl"}+V)`}
                           >
                             Paste Video
                           </button>

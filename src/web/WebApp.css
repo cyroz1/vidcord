@@ -918,6 +918,11 @@
   padding-top: 2px;
 }
 
+.web-progress-line,
+.web-last-export {
+  overflow-wrap: anywhere;
+}
+
 .web-progress-line {
   display: flex;
   justify-content: space-between;
@@ -927,6 +932,7 @@
 }
 
 .web-progress-line strong {
+  flex-shrink: 0;
   color: var(--web-text);
 }
 
@@ -3488,7 +3494,9 @@
 .web-input-compatibility summary {
   color: var(--web-accent-line);
   cursor: pointer;
-  padding: 8px 0;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 10px 0;
 }
 
 .web-input-compatibility summary:hover {
@@ -3505,10 +3513,14 @@
   max-height: min(420px, 65vh);
   overflow: auto;
   padding: 14px;
-  border: 1px solid var(--web-border-strong);
+  border: 1px solid var(--line, var(--web-border-strong));
   border-radius: 12px;
-  background: var(--web-surface-solid);
-  box-shadow: 0 12px 30px rgb(0 0 0 / 35%);
+  background: var(--surface, var(--web-surface-solid));
+  box-shadow: var(--shadow, 0 12px 30px rgb(0 0 0 / 35%));
+  color: var(--web-text);
+  font-size: 13px;
+  line-height: 1.45;
+  scroll-margin-block: 12px;
 }
 
 .web-input-compatibility-panel strong {

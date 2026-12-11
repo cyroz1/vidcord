@@ -1,12 +1,12 @@
 //! Scoped file delivery for desktop HTML video previews.
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 #[cfg(not(unix))]
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ring::rand::{SecureRandom, SystemRandom};
@@ -90,34 +90,6 @@ struct RequestJob {
     guard: ActiveRequestGuard,
 }
 
-/// Hand-off between the accept thread and the fixed request pool. The
-/// accept loop only queues a job after claiming one of the concurrency
-/// slots, so the queue never holds more jobs than the pool size.
-struct JobQueue {
-    jobs: Mutex<VecDeque<RequestJob>>,
-    available: Condvar,
-}
-
-impl JobQueue {
-    fn push(&self, job: RequestJob) {
-        self.jobs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push_back(job);
-        self.available.notify_one();
-    }
-
-    fn pop(&self) -> RequestJob {
-        let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
-        loop {
-            if let Some(job) = jobs.pop_front() {
-                return job;
-            }
-            jobs = self.available.wait(jobs).unwrap_or_else(|e| e.into_inner());
-        }
-    }
-}
-
 /// Serve one request and log unexpected failures. Broken pipes and resets
 /// are the media player abandoning an obsolete range request while
 /// scrubbing, not server errors.
@@ -199,19 +171,20 @@ impl Server {
         // A fixed pool serves requests instead of a thread per connection:
         // WebKitGTK opens many small range requests while scrubbing, and
         // each one used to pay a thread spawn on top of the connection.
-        let job_queue = Arc::new(JobQueue {
-            jobs: Mutex::new(VecDeque::new()),
-            available: Condvar::new(),
-        });
+        // The accept loop owns the only sender. If it exits or fails
+        // to start, all waiting workers retire and release the source table.
+        let (sender, receiver) = mpsc::sync_channel::<RequestJob>(MAX_CONCURRENT_REQUESTS);
+        let receiver = Arc::new(Mutex::new(receiver));
         let mut workers_spawned = 0usize;
         for index in 0..MAX_CONCURRENT_REQUESTS {
-            let queue = Arc::clone(&job_queue);
+            let receiver = Arc::clone(&receiver);
             let sources = Arc::clone(&owned_sources);
             let host = host_header.clone();
             match std::thread::Builder::new()
                 .name(format!("vidcord-preview-worker-{index}"))
                 .spawn(move || loop {
-                    let job = queue.pop();
+                    let job = receiver.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                    let Ok(job) = job else { break };
                     let _request_guard = job.guard;
                     // A panicking request must not shrink the pool: catch
                     // the unwind so this worker loops back for the next
@@ -276,10 +249,15 @@ impl Server {
                     // that picks this job up drops it, including when
                     // `serve()` panics inside the worker.
                     let request_guard = ActiveRequestGuard(Arc::clone(&active));
-                    job_queue.push(RequestJob {
-                        stream,
-                        guard: request_guard,
-                    });
+                    if sender
+                        .send(RequestJob {
+                            stream,
+                            guard: request_guard,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
                 }
             })
             .map_err(|e| {

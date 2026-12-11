@@ -1163,22 +1163,18 @@ fn read_clipboard_file_paths_platform(_app: &AppHandle) -> Vec<String> {
 
 #[cfg(target_os = "linux")]
 fn read_clipboard_file_paths_platform(app: &AppHandle) -> Vec<String> {
-    // GTK clipboard reads must run on the main thread, where Tauri's GTK
-    // main loop already lives; the blocking wait happens there while this
-    // worker waits on the channel with a bound.
+    // Start the asynchronous GTK request on the main thread. Only the
+    // blocking worker waits for the clipboard owner to reply.
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     let queued = app.run_on_main_thread(move || {
-        let uris = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).wait_for_uris();
-        let paths = uris
-            .iter()
-            .filter_map(|uri| {
-                url::Url::parse(uri)
-                    .ok()
-                    .and_then(|url| url.to_file_path().ok())
-            })
-            .map(|path| path.to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-        let _ = sender.send(paths);
+        gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).request_uris(move |_, uris| {
+            let paths = uris
+                .iter()
+                .filter_map(|uri| url::Url::parse(uri).ok()?.to_file_path().ok())
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect();
+            let _ = sender.send(paths);
+        });
     });
     if queued.is_err() {
         return Vec::new();
@@ -1191,16 +1187,36 @@ fn read_clipboard_file_paths_platform(app: &AppHandle) -> Vec<String> {
 const MAX_CLIPBOARD_VIDEO_BYTES: usize = 512 * 1024 * 1024;
 const CLIPBOARD_VIDEO_TOO_LARGE_ERROR: &str = "The pasted video exceeds the 512 MB limit.";
 
+struct ClipboardUpload {
+    id: String,
+    file: tempfile::NamedTempFile,
+    written: usize,
+    total: usize,
+}
+
 #[derive(Default)]
-pub(crate) struct StagedClipboardVideos(Mutex<HashMap<String, tempfile::TempPath>>);
+pub(crate) struct StagedClipboardVideos {
+    pending: Mutex<Option<ClipboardUpload>>,
+    completed: Mutex<HashMap<String, tempfile::TempPath>>,
+}
 
 impl StagedClipboardVideos {
     pub(crate) fn clear(&self) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        *pending = None;
+        self.completed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 
     fn release(&self, path: &str) -> Result<(), String> {
-        let mut videos = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        if pending.as_ref().is_some_and(|upload| upload.id == path) {
+            *pending = None;
+            return Ok(());
+        }
+        let mut videos = self.completed.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(file) = videos.get_mut(path) {
             match std::fs::remove_file(&*file) {
                 Ok(()) => {}
@@ -1214,16 +1230,7 @@ impl StagedClipboardVideos {
     }
 }
 
-fn stage_clipboard_video_blocking(
-    videos: &StagedClipboardVideos,
-    bytes: Vec<u8>,
-    extension: &str,
-) -> Result<String, String> {
-    use std::io::Write;
-
-    if bytes.len() > MAX_CLIPBOARD_VIDEO_BYTES {
-        return Err(CLIPBOARD_VIDEO_TOO_LARGE_ERROR.into());
-    }
+fn new_clipboard_file(extension: &str) -> Result<tempfile::NamedTempFile, String> {
     // The extension comes from the frontend's MIME/name mapping; validate it
     // against the supported set so the staged file always enters the normal
     // intake pipeline with a name that pipeline accepts.
@@ -1244,49 +1251,93 @@ fn stage_clipboard_video_blocking(
         use std::os::unix::fs::PermissionsExt;
         builder.permissions(std::fs::Permissions::from_mode(0o600));
     }
-    let mut file = builder
+    builder
         .tempfile()
-        .map_err(|error| format!("Failed to prepare the pasted video: {error}"))?;
-    file.write_all(&bytes)
+        .map_err(|error| format!("Failed to prepare the pasted video: {error}"))
+}
+
+// Keep a single private, open file across chunks. A continuation can only
+// write at the expected offset of its own transfer, never to a supplied path.
+fn stage_clipboard_video_blocking(
+    videos: &StagedClipboardVideos,
+    bytes: &[u8],
+    extension: &str,
+    id: &str,
+    offset: usize,
+    total: usize,
+) -> Result<Option<String>, String> {
+    use std::io::Write;
+
+    if total > MAX_CLIPBOARD_VIDEO_BYTES {
+        return Err(CLIPBOARD_VIDEO_TOO_LARGE_ERROR.into());
+    }
+    if bytes.is_empty() || bytes.len() > total.saturating_sub(offset) {
+        return Err("Invalid pasted video size.".into());
+    }
+    let mut pending = videos.pending.lock().unwrap_or_else(|e| e.into_inner());
+    if offset == 0 {
+        *pending = Some(ClipboardUpload {
+            id: id.into(),
+            file: new_clipboard_file(extension)?,
+            written: 0,
+            total,
+        });
+    }
+    let mut upload = pending
+        .take_if(|upload| upload.id == id && upload.written == offset && upload.total == total)
+        .ok_or_else(|| "The pasted video was superseded.".to_string())?;
+    upload
+        .file
+        .write_all(bytes)
         .map_err(|error| format!("Failed to write the pasted video: {error}"))?;
-    let file = file.into_temp_path();
+    upload.written += bytes.len();
+    if upload.written < total {
+        *pending = Some(upload);
+        return Ok(None);
+    }
+    let file = upload.file.into_temp_path();
     let path = file.to_string_lossy().into_owned();
     videos
-        .0
+        .completed
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .insert(path.clone(), file);
-    Ok(path)
+    Ok(Some(path))
 }
 
-/// Pasted video data without a native path (copied from a browser, Discord,
-/// or a screenshot tool) crosses IPC as a raw binary body, like snapshot
-/// PNGs; the validated extension travels in a header. The bytes are staged
-/// to a unique temp file so the desktop path-based intake can load it.
 #[tauri::command]
 pub async fn stage_clipboard_video(
     app: AppHandle,
     request: tauri::ipc::Request<'_>,
-) -> Result<String, String> {
-    let bytes = match request.body() {
-        tauri::ipc::InvokeBody::Raw(bytes) => {
-            if bytes.len() > MAX_CLIPBOARD_VIDEO_BYTES {
-                return Err(CLIPBOARD_VIDEO_TOO_LARGE_ERROR.to_string());
-            }
-            bytes.clone()
-        }
-        tauri::ipc::InvokeBody::Json(_) => {
-            return Err("The pasted video must be sent as raw bytes.".to_string());
-        }
+) -> Result<Option<String>, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("The pasted video must be sent as raw bytes.".into());
     };
-    let extension = request
-        .headers()
-        .get("x-vidcord-extension")
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned)
-        .ok_or_else(|| "The pasted video request was malformed.".to_string())?;
+    if bytes.len() > 4 * 1024 * 1024 {
+        return Err("The pasted video chunk exceeds 4 MB.".into());
+    }
+    let malformed = "The pasted video request was malformed.";
+    let header = |key: &str| {
+        request
+            .headers()
+            .get(key)
+            .and_then(|value| value.to_str().ok())
+            .ok_or(malformed)
+    };
+    let extension = header("x-vidcord-extension")?.to_owned();
+    let id = header("x-vidcord-id")?.to_owned();
+    let offset = header("x-vidcord-offset")?.parse().map_err(|_| malformed)?;
+    let total = header("x-vidcord-total")?.parse().map_err(|_| malformed)?;
+    let bytes = bytes.clone();
     tokio::task::spawn_blocking(move || {
-        stage_clipboard_video_blocking(&app.state::<StagedClipboardVideos>(), bytes, &extension)
+        stage_clipboard_video_blocking(
+            &app.state::<StagedClipboardVideos>(),
+            &bytes,
+            &extension,
+            &id,
+            offset,
+            total,
+        )
     })
     .await
     .map_err(|error| error.to_string())?
@@ -1309,23 +1360,9 @@ const RECORDING_FOLDER_NAMES: &[&str] =
 /// so a huge Videos tree cannot turn the lookup into a disk walk.
 const MAX_RECORDING_SCAN_ENTRIES: usize = 20_000;
 
-struct RecordingCandidate {
-    path: std::path::PathBuf,
-    modified: std::time::SystemTime,
-}
-
-/// The newest candidate wins; ties break on the path so the pick is
-/// deterministic for identical timestamps.
-fn latest_recording(candidates: &[RecordingCandidate]) -> Option<&std::path::Path> {
-    candidates
-        .iter()
-        .max_by(|a, b| {
-            a.modified
-                .cmp(&b.modified)
-                .then_with(|| a.path.cmp(&b.path))
-        })
-        .map(|candidate| candidate.path.as_path())
-}
+// A scan needs only the best match. Tuple ordering breaks timestamp
+// ties deterministically by path, regardless of directory iteration order.
+type RecordingCandidate = (std::time::SystemTime, std::path::PathBuf);
 
 fn is_recording_video(path: &std::path::Path) -> bool {
     path.extension()
@@ -1341,7 +1378,7 @@ fn scan_recording_directory(
     directory: &std::path::Path,
     depth: u8,
     budget: &mut usize,
-    candidates: &mut Vec<RecordingCandidate>,
+    latest: &mut Option<RecordingCandidate>,
 ) {
     let entries = match std::fs::read_dir(directory) {
         Ok(entries) => entries,
@@ -1360,11 +1397,14 @@ fn scan_recording_directory(
             let path = entry.path();
             if is_recording_video(&path) {
                 if let Ok(modified) = entry.metadata().and_then(|metadata| metadata.modified()) {
-                    candidates.push(RecordingCandidate { path, modified });
+                    let candidate = (modified, path);
+                    if latest.as_ref().is_none_or(|current| candidate > *current) {
+                        *latest = Some(candidate);
+                    }
                 }
             }
         } else if file_type.is_dir() && depth > 0 {
-            scan_recording_directory(&entry.path(), depth - 1, budget, candidates);
+            scan_recording_directory(&entry.path(), depth - 1, budget, latest);
         }
     }
 }
@@ -1374,24 +1414,24 @@ fn find_latest_recording_in(
     fallback_dirs: &[std::path::PathBuf],
 ) -> Option<std::path::PathBuf> {
     let mut budget = MAX_RECORDING_SCAN_ENTRIES;
-    let mut candidates = Vec::new();
+    let mut latest = None;
     // Prefer dedicated capture folders. Fall back to the Videos root and
     // immediate subfolders for tools that save directly there, such as OBS.
     for name in RECORDING_FOLDER_NAMES {
-        scan_recording_directory(&videos_dir.join(name), 1, &mut budget, &mut candidates);
+        scan_recording_directory(&videos_dir.join(name), 1, &mut budget, &mut latest);
     }
-    if candidates.is_empty() {
-        scan_recording_directory(videos_dir, 1, &mut budget, &mut candidates);
+    if latest.is_none() {
+        scan_recording_directory(videos_dir, 1, &mut budget, &mut latest);
     }
-    if candidates.is_empty() {
+    if latest.is_none() {
         // macOS can save screen recordings directly in Pictures or Desktop.
         // Give these folders their own budget and scan only their top level.
         let mut budget = MAX_RECORDING_SCAN_ENTRIES;
         for directory in fallback_dirs {
-            scan_recording_directory(directory, 0, &mut budget, &mut candidates);
+            scan_recording_directory(directory, 0, &mut budget, &mut latest);
         }
     }
-    latest_recording(&candidates).map(|path| path.to_path_buf())
+    latest.map(|(_, path)| path)
 }
 
 /// Find the latest recording in capture folders, then Videos, with Pictures
@@ -2786,30 +2826,15 @@ mod tests {
     }
 
     #[test]
-    fn latest_recording_picks_the_newest_candidate() {
-        use super::{latest_recording, RecordingCandidate};
-        use std::time::{Duration, UNIX_EPOCH};
-
-        let candidates = vec![
-            RecordingCandidate {
-                path: std::path::PathBuf::from("older.mp4"),
-                modified: UNIX_EPOCH + Duration::from_secs(10),
-            },
-            RecordingCandidate {
-                path: std::path::PathBuf::from("newest.mkv"),
-                modified: UNIX_EPOCH + Duration::from_secs(30),
-            },
-            RecordingCandidate {
-                path: std::path::PathBuf::from("middle.mov"),
-                modified: UNIX_EPOCH + Duration::from_secs(20),
-            },
-        ];
-
+    fn recording_scan_breaks_timestamp_ties_by_path() {
+        let root = tempfile::tempdir().unwrap();
+        let time = std::time::SystemTime::now();
+        let expected = write_recording(&root.path().join("z.mp4"), time);
+        write_recording(&root.path().join("a.mkv"), time);
         assert_eq!(
-            latest_recording(&candidates),
-            Some(std::path::Path::new("newest.mkv"))
+            super::find_latest_recording_in(root.path(), &[]),
+            Some(expected)
         );
-        assert_eq!(latest_recording(&[]), None);
     }
 
     fn write_recording(
@@ -2930,9 +2955,15 @@ mod tests {
         use super::{stage_clipboard_video_blocking, StagedClipboardVideos};
 
         let videos = StagedClipboardVideos::default();
-        let path = stage_clipboard_video_blocking(&videos, b"fake video".to_vec(), "MP4").unwrap();
-        let other =
-            stage_clipboard_video_blocking(&videos, b"other video".to_vec(), "mp4").unwrap();
+        let stage = |bytes: &[u8], id: &str, offset, total| {
+            stage_clipboard_video_blocking(&videos, bytes, "MP4", id, offset, total)
+        };
+        assert_eq!(stage(b"fake ", "a", 0, 10), Ok(None));
+        assert!(stage(b"video", "b", 5, 10).is_err());
+        assert!(stage(b"video", "a", 4, 10).is_err());
+        assert!(stage(b"vid", "a", 5, 8).is_err());
+        let path = stage(b"video", "a", 5, 10).unwrap().unwrap();
+        let other = stage(b"other video", "b", 0, 11).unwrap().unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"fake video");
         assert!(path.ends_with(".MP4"));
         videos.release(&path).unwrap();
@@ -2941,8 +2972,11 @@ mod tests {
         videos.clear();
         assert!(!std::path::Path::new(&other).exists());
 
-        assert!(stage_clipboard_video_blocking(&videos, b"nope".to_vec(), "exe").is_err());
-        assert!(stage_clipboard_video_blocking(&videos, Vec::new(), "").is_err());
+        assert!(stage(b"nope", "c", 0, super::MAX_CLIPBOARD_VIDEO_BYTES + 1).is_err());
+        assert!(stage_clipboard_video_blocking(&videos, b"nope", "exe", "c", 0, 4).is_err());
+        assert_eq!(stage(b"abc", "c", 0, 6), Ok(None));
+        videos.release("c").unwrap();
+        assert!(stage(b"def", "c", 3, 6).is_err());
     }
 
     #[cfg(unix)]

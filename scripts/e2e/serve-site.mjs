@@ -1,10 +1,19 @@
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const root = path.join(repository, "site");
+const sectionPaths = new Set(
+  readFileSync(path.join(root, "_redirects"), "utf8")
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/))
+    .filter(
+      ([source, target, status]) => source.startsWith("/") && target === "/" && status === "200"
+    )
+    .map(([source]) => source)
+);
 const mimeTypes = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
@@ -31,7 +40,8 @@ createServer((request, response) => {
     return;
   }
 
-  const candidate = path.resolve(root, `.${pathname === "/" ? "/index.html" : pathname}`);
+  const servesHome = pathname === "/" || sectionPaths.has(pathname);
+  const candidate = path.resolve(root, `.${servesHome ? "/index.html" : pathname}`);
   if (
     !candidate.startsWith(`${root}${path.sep}`) ||
     !existsSync(candidate) ||

@@ -378,8 +378,14 @@ export default function WebEditor({
   const activeMode: BrowserMode | "batch" = batchMode ? "batch" : settings.mode;
   const exportMode = effectiveBrowserExportMode(activeMode);
   const selectedAudioTrackIndices = useMemo(
-    () => (metadata ? normalizeBrowserAudioTrackIndices(audioTrackSelection, metadata) : []),
-    [audioTrackSelection, metadata]
+    () =>
+      metadata
+        ? normalizeBrowserAudioTrackIndices(
+            activeMode === "advanced" ? audioTrackSelection : null,
+            metadata
+          )
+        : [],
+    [activeMode, audioTrackSelection, metadata]
   );
   const previewAudioTrackIndices = useMemo(
     () => (settings.removeAudio ? [] : selectedAudioTrackIndices),
@@ -1203,6 +1209,7 @@ export default function WebEditor({
         return next;
       });
       let downloadedCount = 0;
+      let copied = false;
 
       try {
         const { BrowserFfmpegEngine, exportBrowserFile } = await loadBrowserExportModule();
@@ -1322,8 +1329,7 @@ export default function WebEditor({
             downloadBlob(result.blob, result.fileName);
             downloadedCount += 1;
             if (shouldCopyBrowserExport(exportMode, batchMode)) {
-              const copied = await tryCopyBlobToClipboard(result.blob);
-              if (copied) progressPanelRef.current?.setStatus("Downloaded and copied to clipboard");
+              copied = await tryCopyBlobToClipboard(result.blob);
             }
             if (exportCancelledRef.current) throw new Error("Export cancelled.");
             setLastExport({ name: result.fileName, bytes: result.bytes });
@@ -1358,7 +1364,9 @@ export default function WebEditor({
                 ? "Downloaded · audio removed for compatibility"
                 : normalizationSkipped
                   ? "Downloaded · audio normalization skipped"
-                  : "Downloaded successfully"
+                  : copied
+                    ? "Downloaded and copied to clipboard"
+                    : "Downloaded successfully"
         );
         const warnings = [
           av1Failed > 0 &&
@@ -1511,12 +1519,19 @@ export default function WebEditor({
             device while FFmpeg WebAssembly creates a browser download.
           </p>
           <div className="web-hero-actions">
-            <a className="web-marketing-text-link" href="#desktop-app">
-              See the full desktop workflow
+            <a className="button button-compact" href="#desktop-app">
+              <span className="portfolio-ui__button-face">See the full desktop workflow</span>
             </a>
           </div>
           <details
             className="web-input-compatibility"
+            onToggle={(event) => {
+              if (event.currentTarget.open) {
+                event.currentTarget
+                  .querySelector(".web-input-compatibility-panel")
+                  ?.scrollIntoView({ block: "nearest", behavior: "instant" });
+              }
+            }}
             onKeyDown={(event) => {
               if (event.key !== "Escape" || !event.currentTarget.open) return;
               event.currentTarget.open = false;
@@ -1540,27 +1555,6 @@ export default function WebEditor({
               </dl>
             </div>
           </details>
-          <ul className="web-hero-points">
-            <li>
-              <Icon name="check" size={16} />
-              <span>
-                <strong>Videos stay local.</strong> FFmpeg WebAssembly runs on this device.
-              </span>
-            </li>
-            <li>
-              <Icon name="check" size={16} />
-              <span>
-                <strong>Discord-ready targets.</strong> Choose 20, 50, 100, or 500 MB, or 1 GB for
-                Nitro.
-              </span>
-            </li>
-            <li>
-              <Icon name="check" size={16} />
-              <span>
-                <strong>Nothing to install.</strong> Finished files download through your browser.
-              </span>
-            </li>
-          </ul>
         </div>
 
         <div className="web-editor-column">
@@ -1819,10 +1813,9 @@ export default function WebEditor({
                       type="checkbox"
                       checked={settings.audioMergeTracks && !settings.removeAudio}
                       disabled={settings.removeAudio}
-                      onChange={(event) => {
-                        patchSettings({ audioMergeTracks: event.target.checked });
-                        resetExportFeedback();
-                      }}
+                      onChange={(event) =>
+                        patchSettings({ audioMergeTracks: event.target.checked })
+                      }
                     />
                     <span>Merge selected tracks into one</span>
                   </label>

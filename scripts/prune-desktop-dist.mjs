@@ -18,7 +18,7 @@ if (!fs.existsSync(assetDir)) {
   throw new Error("dist/assets is missing; run vite build before pruning the desktop dist");
 }
 
-const encoderAsset = /^(?:ffmpeg-core-.+|worker-.+)\.js$/;
+const encoderAsset = /^(?:ffmpeg-core(?:\.worker)?|worker)-.+\.js$/;
 // Browser-route-only chunks: src/main.tsx mounts WebApp only when
 // __TAURI_INTERNALS__ is absent, so the desktop webview never loads the
 // WebApp/WebEditor route or its browser export/progress helpers. The

@@ -111,7 +111,7 @@ it("uses shorter pages for audio tracks and encoders on a very short display", a
       <>
         <AudioTrackPicker
           tracks={tracks}
-          selection={[]}
+          selection={[0]}
           removeAudio={false}
           audioNormalize={false}
           audioMergeTracks={false}
@@ -127,6 +127,9 @@ it("uses shorter pages for audio tracks and encoders on a very short display", a
   await act(async () =>
     container?.querySelector<HTMLButtonElement>(".audio-settings-btn")?.click()
   );
+  expect(
+    container?.querySelector<HTMLInputElement>(".audio-track-select-all input")?.indeterminate
+  ).toBe(true);
   expect(container?.querySelectorAll(".audio-track-option")).toHaveLength(1);
   expect(container?.querySelector(".encoders-dialog pre")?.textContent).toContain("encoder-6");
   expect(container?.querySelector(".encoders-dialog pre")?.textContent).not.toContain("encoder-7");

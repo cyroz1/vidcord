@@ -103,7 +103,9 @@ const files = fs
 // running against an unpruned `vite build` output (or the prune regressed),
 // so fail hard instead of excluding them from the totals: the budgets below
 // cover exactly the JS/CSS the desktop dist ships.
-const ffmpegLoaderAssets = files.filter((name) => /^(?:ffmpeg-core|worker)-.*\.js$/.test(name));
+const ffmpegLoaderAssets = files.filter((name) =>
+  /^(?:ffmpeg-core(?:\.worker)?|worker)-.*\.js$/.test(name)
+);
 if (ffmpegLoaderAssets.length > 0) {
   throw new Error(
     `desktop dist contains browser-only FFmpeg loader asset(s): ${ffmpegLoaderAssets.join(", ")}`
@@ -117,9 +119,7 @@ const browserChunks = files.filter((name) =>
   /^(?:WebApp|WebEditor|browserExport|browserProgress)-.*\.(?:js|css)$/.test(name)
 );
 if (browserChunks.length > 0) {
-  throw new Error(
-    `desktop dist contains browser-route-only chunk(s): ${browserChunks.join(", ")}`
-  );
+  throw new Error(`desktop dist contains browser-route-only chunk(s): ${browserChunks.join(", ")}`);
 }
 
 const desktopEntry = files.find((name) => /^App-.*\.js$/.test(name));

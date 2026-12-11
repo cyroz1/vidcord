@@ -83,7 +83,7 @@ export default memo(function AudioTrackPicker({
 
   useEffect(() => {
     if (selectAllRef.current) selectAllRef.current.indeterminate = partiallySelected;
-  }, [partiallySelected]);
+  }, [open, partiallySelected]);
 
   // The trigger disables while an export runs; an already-open popup must
   // close too, or its checkboxes stay interactive during the export.

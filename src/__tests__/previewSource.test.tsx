@@ -491,6 +491,11 @@ it("enters the playing state from the element's own state when play() never sett
     const stopButton = container.querySelector('button[aria-label="Stop playback"]');
     expect(stopButton).not.toBeNull();
     expect(handle.current?.isPlaying()).toBe(true);
+    // A queued pause from an earlier load must not stop a new playback.
+    await act(async () => {
+      video.dispatchEvent(new Event("pause"));
+    });
+    expect(handle.current?.isPlaying()).toBe(true);
     // A second press on the toggle must stop playback, not restart the
     // segment from its start.
     await act(async () => {

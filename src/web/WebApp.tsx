@@ -21,15 +21,14 @@ const MARKETING_ASSET_BASE = import.meta.env.DEV ? "/site/marketing-assets" : "/
 function Logo() {
   return (
     <a className="web-logo" href="/" aria-label="vidcord home">
-      <picture>
+      <picture className="portfolio-ui__button-face">
         <source
           type="image/webp"
           srcSet={`${MARKETING_ASSET_BASE}/icon-64.webp 64w, ${MARKETING_ASSET_BASE}/icon-128.webp 128w`}
-          sizes="34px"
+          sizes="44px"
         />
-        <img className="web-logo-mark" src="/icon.png" alt="" width={34} height={34} />
+        <img className="web-logo-mark" src="/icon.png" alt="" width={44} height={44} />
       </picture>
-      <span>vidcord</span>
     </a>
   );
 }
@@ -42,43 +41,64 @@ type SiteNavLink = {
 
 const SITE_NAV_LINKS: readonly SiteNavLink[] = [
   { href: "#desktop-app", label: "Desktop App" },
-  { href: "#download", label: "Downloads" },
   { href: "#web-editor", label: "Web Demo" },
   { href: "#workflow", label: "How It Works" },
   { href: "#integrations", label: "Open With" },
   { href: "#faq", label: "FAQ" },
+  { href: "#download", label: "Downloads" },
   { href: "#support", label: "Support" },
   { href: "#feedback", label: "Feedback" },
   { href: "https://github.com/cyroz1/vidcord", label: "GitHub", external: true },
 ] as const;
 
+function getSectionId(): string {
+  const fragment = window.location.hash.slice(1);
+  const path = window.location.pathname.replace(/^\/|\/$/g, "");
+  try {
+    return decodeURIComponent(fragment || (path === "downloads" ? "download" : path));
+  } catch {
+    return "";
+  }
+}
+
 const PAGE_REVEAL_SELECTOR = [
-  ".web-marketing > .hero > .hero-copy",
-  ".web-marketing > .hero > .hero-product",
-  ".web-marketing > #web-editor",
-  ".web-marketing > .browser-section",
+  ".web-marketing > :is(.web-editor-slot, .browser-section)",
   ".web-marketing > .feature-band > article",
-  ".web-marketing > .workflow-section > .section-heading",
-  ".web-marketing > .workflow-section > .workflow-grid > article",
-  ".web-marketing > .detail-section > .detail-copy",
-  ".web-marketing > .detail-section > .detail-image",
-  ".web-marketing > .integration-section > .section-heading",
-  ".web-marketing > .integration-section > .integration-grid > .integration-panel",
-  ".web-marketing > .faq-section > .section-heading",
-  ".web-marketing > .faq-section > .faq-grid > article",
-  ".web-marketing > .ffmpeg-section > .section-heading",
-  ".web-marketing > .ffmpeg-section .ffmpeg-install-card",
-  ".web-marketing > .download-section > .download-heading",
-  ".web-marketing > .download-section > .ffmpeg-callout",
-  ".web-marketing > .download-section .download-card",
-  ".web-app > .donate-section",
-  ".web-app > .feedback-section",
-  ".web-app > .site-footer",
+  ".web-marketing > section:not(.hero, .browser-section) > .section-heading",
+  ".web-marketing > .detail-section > *",
+  ".web-marketing :is(.workflow-grid, .integration-grid, .faq-grid, .ffmpeg-install-grid, .download-grid) > article",
+  ".web-marketing > .download-section > :is(.download-heading, .ffmpeg-callout)",
+  ":scope > :is(.donate-section, .feedback-section, .site-footer)",
 ].join(", ");
 
-function closeMobileNavigation(event: MouseEvent<HTMLAnchorElement>) {
-  const disclosure = event.currentTarget.closest("details");
+function handleSiteNavigation(event: MouseEvent<HTMLAnchorElement>) {
+  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+    return;
+  }
+
+  const link = event.currentTarget;
+  const disclosure = link.closest("details");
   if (disclosure) disclosure.open = false;
+
+  const target = document.getElementById(link.hash.slice(1));
+  const scroller = link.closest<HTMLElement>(".web-app");
+  if (
+    !target ||
+    !scroller ||
+    link.origin !== window.location.origin ||
+    !("onscrollend" in scroller)
+  )
+    return;
+
+  // The editor can change the page height while a section scroll is in progress.
+  // Settle at the same anchor after the browser finishes that first scroll.
+  scroller.addEventListener(
+    "scrollend",
+    () => {
+      if (window.location.hash === link.hash) target.scrollIntoView({ block: "start" });
+    },
+    { once: true, signal: AbortSignal.timeout(1600) }
+  );
 }
 
 function SiteNavigation({ className }: { className: string }) {
@@ -90,7 +110,7 @@ function SiteNavigation({ className }: { className: string }) {
           href={link.href}
           rel={link.external ? "noreferrer" : undefined}
           target={link.external ? "_blank" : undefined}
-          onClick={closeMobileNavigation}
+          onClick={handleSiteNavigation}
         >
           {link.label}
           {link.external && (
@@ -104,7 +124,27 @@ function SiteNavigation({ className }: { className: string }) {
   );
 }
 
-const LazyWebEditor = lazy(() => import("./WebEditor"));
+const LazyWebEditor = lazy(async () => {
+  try {
+    return await import("./WebEditor");
+  } catch (error) {
+    if (import.meta.env.PROD) {
+      // A tab can outlive a deploy that replaces its lazy-loaded chunks.
+      // Reload only when a fresh document confirms the entry point changed.
+      const entrySelector = 'script[type="module"][src]';
+      const currentEntry = document.querySelector(entrySelector)?.getAttribute("src");
+      const freshEntry = await fetch(window.location.href, { cache: "no-store" })
+        .then(async (response) => {
+          if (!response.ok) return null;
+          const freshDocument = new DOMParser().parseFromString(await response.text(), "text/html");
+          return freshDocument.querySelector(entrySelector)?.getAttribute("src");
+        })
+        .catch(() => null);
+      if (currentEntry && freshEntry && currentEntry !== freshEntry) window.location.reload();
+    }
+    throw error;
+  }
+});
 const WEB_EDITOR_ROOT_MARGIN = "400px 0px";
 
 type WebEditorLoaderProps = {
@@ -112,9 +152,7 @@ type WebEditorLoaderProps = {
 };
 
 function WebEditorLoader({ dropHandlerRef }: WebEditorLoaderProps) {
-  const [editorRequested, setEditorRequested] = useState(
-    () => window.location.hash === "#web-editor"
-  );
+  const [editorRequested, setEditorRequested] = useState(() => getSectionId() === "web-editor");
   const [pendingDrop, setPendingDrop] = useState<PendingPageDrop | null>(null);
   const editorSlotRef = useRef<HTMLDivElement>(null);
   const editorDropHandlerRef = useRef<PageDropHandler | null>(null);
@@ -147,7 +185,7 @@ function WebEditorLoader({ dropHandlerRef }: WebEditorLoaderProps) {
 
   useEffect(() => {
     const loadForEditorAnchor = () => {
-      if (window.location.hash === "#web-editor") setEditorRequested(true);
+      if (getSectionId() === "web-editor") setEditorRequested(true);
     };
 
     window.addEventListener("hashchange", loadForEditorAnchor);
@@ -202,6 +240,9 @@ function WebEditorLoader({ dropHandlerRef }: WebEditorLoaderProps) {
 }
 
 function WebApp() {
+  const pageRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
   const dropHandlerRef = useRef<PageDropHandler | null>(null);
   const handlePageDrop = useCallback((event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -209,99 +250,91 @@ function WebApp() {
   }, []);
 
   useLayoutEffect(() => {
-    const scrollToHash = () => {
-      const hash = window.location.hash;
-      if (!hash || hash === "#") return;
-
-      let targetId = hash.slice(1);
-      try {
-        targetId = decodeURIComponent(targetId);
-      } catch {
-        return;
-      }
-
-      document.getElementById(targetId)?.scrollIntoView({ block: "start", behavior: "instant" });
-    };
-
-    scrollToHash();
-    window.addEventListener("hashchange", scrollToHash);
-    return () => window.removeEventListener("hashchange", scrollToHash);
+    // Initial deep links mount after the browser's native fragment scroll.
+    // Subsequent link clicks use the scroll container's CSS scroll behavior.
+    document
+      .getElementById(getSectionId())
+      ?.scrollIntoView({ block: "start", behavior: "instant" });
   }, []);
 
   useEffect(() => {
-    const root = document.querySelector<HTMLElement>(".web-app");
-    if (
-      !root ||
-      typeof IntersectionObserver === "undefined" ||
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    ) {
-      return;
-    }
+    const root = pageRef.current;
+    if (!root || typeof IntersectionObserver === "undefined") return;
 
-    const targets = Array.from(root.querySelectorAll<HTMLElement>(PAGE_REVEAL_SELECTOR));
-    if (targets.length === 0) return;
-
-    targets.forEach((target) => {
-      target.dataset.scrollReveal = "true";
-    });
-
-    const siblingsByParent = new Map<HTMLElement, HTMLElement[]>();
-    targets.forEach((target) => {
-      const parent = target.parentElement;
-      if (!parent) return;
-      const siblings = siblingsByParent.get(parent) ?? [];
-      siblings.push(target);
-      siblingsByParent.set(parent, siblings);
-    });
-
-    siblingsByParent.forEach((siblings) => {
-      siblings.forEach((target, index) => {
-        target.style.setProperty("--scroll-reveal-delay", `${Math.min(index * 85, 255)}ms`);
-      });
-    });
-
+    const targets = root.querySelectorAll<HTMLElement>(PAGE_REVEAL_SELECTOR);
     const observer = new IntersectionObserver(
       (entries) => {
-        entries.forEach((entry) => {
-          if (!entry.isIntersecting) return;
-          const target = entry.target as HTMLElement;
-          target.dataset.scrollRevealed = "true";
+        for (const { target, isIntersecting } of entries) {
+          if (!isIntersecting) continue;
+          target.setAttribute("data-scroll-reveal", "visible");
           observer.unobserve(target);
-        });
+        }
       },
-      { rootMargin: "0px 0px -7% 0px", threshold: 0.08 }
+      { root }
     );
 
-    targets.forEach((target) => observer.observe(target));
-    root.dataset.motionReady = "true";
+    for (const target of targets) {
+      target.dataset.scrollReveal = "pending";
+      observer.observe(target);
+    }
 
     return () => {
       observer.disconnect();
-      delete root.dataset.motionReady;
-      targets.forEach((target) => {
-        delete target.dataset.scrollReveal;
-        delete target.dataset.scrollRevealed;
-        target.style.removeProperty("--scroll-reveal-delay");
-      });
+      for (const target of targets) delete target.dataset.scrollReveal;
     };
   }, []);
 
   return (
-    <div className="web-app" onDragOver={(event) => event.preventDefault()} onDrop={handlePageDrop}>
-      <header className="web-header">
+    <div
+      ref={pageRef}
+      className="web-app portfolio-ui"
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={handlePageDrop}
+      onScroll={({ currentTarget }) => {
+        const header = headerRef.current;
+        const main = mainRef.current;
+        if (!header || !main) return;
+
+        const overlaps = main.getBoundingClientRect().top < header.getBoundingClientRect().bottom;
+        currentTarget.toggleAttribute("data-nav-overlap", overlaps);
+        const title = main.querySelector("h1");
+        currentTarget.toggleAttribute(
+          "data-show-back-to-top",
+          !!title && title.getBoundingClientRect().bottom < header.getBoundingClientRect().bottom
+        );
+      }}
+    >
+      <header ref={headerRef} className="web-header">
         <Logo />
         <SiteNavigation className="web-header-nav" />
         <details className="web-mobile-navigation">
           <summary className="web-mobile-menu-button" aria-label="Open navigation">
-            <svg aria-hidden="true" viewBox="0 0 24 24">
-              <path d="M4 7h16M4 12h16M4 17h16" />
-            </svg>
+            <span className="portfolio-ui__button-face">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M4 7h16M4 12h16M4 17h16" />
+              </svg>
+            </span>
           </summary>
           <SiteNavigation className="web-mobile-nav" />
         </details>
+        <button
+          className="back-to-top"
+          type="button"
+          aria-label="Back to top"
+          onClick={() => {
+            headerRef.current
+              ?.querySelector<HTMLElement>(".web-logo")
+              ?.focus({ preventScroll: true });
+            pageRef.current?.scrollTo({ top: 0 });
+          }}
+        >
+          <span className="portfolio-ui__button-face" aria-hidden="true">
+            ↑
+          </span>
+        </button>
       </header>
 
-      <main className="web-main">
+      <main ref={mainRef} className="web-main">
         <DesktopUpgrade>
           <WebEditorLoader dropHandlerRef={dropHandlerRef} />
         </DesktopUpgrade>
@@ -323,10 +356,12 @@ function WebApp() {
               target="_blank"
               rel="noreferrer"
             >
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M8 14C4 10.5 2 8 2 5.8 2 3.8 3.6 2.4 5.4 2.4c1.2 0 2.2.7 2.6 1.8.4-1.1 1.4-1.8 2.6-1.8 1.8 0 3.4 1.4 3.4 3.4 0 2.2-2 4.7-6 8.2Z" />
-              </svg>
-              <span>{link.label}</span>
+              <span className="portfolio-ui__button-face">
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M8 14C4 10.5 2 8 2 5.8 2 3.8 3.6 2.4 5.4 2.4c1.2 0 2.2.7 2.6 1.8.4-1.1 1.4-1.8 2.6-1.8 1.8 0 3.4 1.4 3.4 3.4 0 2.2-2 4.7-6 8.2Z" />
+                </svg>
+                <span>{link.label}</span>
+              </span>
             </a>
           ))}
         </div>

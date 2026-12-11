@@ -1151,6 +1151,7 @@ describe("vidcord desktop end-to-end workflow", function () {
       await audioChecks[3].click();
     }
     audioChecks = await audioDialog.$$('input[type="checkbox"]');
+    if (!(await audioChecks[1].isSelected())) await audioChecks[1].click();
     if (!(await audioChecks[2].isSelected())) await audioChecks[2].click();
     assert.equal(await audioChecks[2].isSelected(), true);
     const mergedFooter = await browser.$(".audio-track-popup-footer").getText();

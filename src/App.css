@@ -426,6 +426,7 @@
    it had before these shortcuts existed. */
 .drop-zone-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 6px;
@@ -681,7 +682,7 @@
     var(--card-top),
     0 2px 8px rgba(0, 0, 0, 0.2);
 }
-.drop-zone:active .browse-btn {
+.drop-zone-actions .browse-btn:active {
   filter: brightness(0.92);
 }
 

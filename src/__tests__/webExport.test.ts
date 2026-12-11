@@ -234,16 +234,16 @@ describe("browser export planning", () => {
       3_000,
       [2]
     );
-    expect(analysis[analysis.indexOf("-af") + 1]).toContain("volumedetect");
-    expect(analysis.indexOf("-i")).toBeLessThan(analysis.indexOf("-ss"));
-    expect(analysis.indexOf("-ss")).toBeLessThan(analysis.indexOf("-t"));
-    // Without input seeking, the output -ss discards after the filter graph,
-    // so the atrim with absolute source times is what actually bounds the
-    // analyzed window. Pin it: dropping it re-analyzes from the file start.
-    expect(analysis[analysis.indexOf("-af") + 1]).toBe("atrim=start=2.000:end=20.000,volumedetect");
-    const seekedAnalysis = buildAudioPeakAnalysisArgs("input.mp4", plan, 0, true);
-    expect(seekedAnalysis.indexOf("-ss")).toBeLessThan(seekedAnalysis.indexOf("-i"));
-    expect(seekedAnalysis[seekedAnalysis.indexOf("-af") + 1]).toBe("volumedetect");
+    expect(analysis).not.toContain("-ss");
+    expect(analysis.slice(0, 6)).toEqual(["-t", "20.000", "-i", "input.mp4", "-loglevel", "info"]);
+    expect(analysis).toContain(
+      "atrim=start=2.000:end=20.000,asetpts=PTS-STARTPTS,volumedetect@peak0"
+    );
+    const seekedAnalysis = buildAudioPeakAnalysisArgs("input.mp4", plan, [0], true);
+    expect(seekedAnalysis.slice(0, 5)).toEqual(["-ss", "2.000", "-t", "18.000", "-i"]);
+    expect(seekedAnalysis).toContain(
+      "atrim=start=0.000:end=18.000,asetpts=PTS-STARTPTS,volumedetect@peak0"
+    );
     expect(normalized).toContain("volume=2.000000dB");
   });
 
@@ -310,14 +310,12 @@ describe("browser export planning", () => {
   });
 
   it.each([false, true])("normalizes tracks individually with merge set to %s", async (merge) => {
-    const analyzedTracks: string[] = [];
+    const analyses: string[][] = [];
     let encodeArgs: string[] = [];
     const engine = {
       run: async (_file: File, argsForInput: (inputName: string) => string[]) => {
-        const args = argsForInput("input.mp4");
-        const track = args[args.indexOf("-map") + 1];
-        analyzedTracks.push(track);
-        return `[volumedetect] max_volume: ${track === "0:a:1?" ? "-12.0" : "-3.0"} dB`;
+        analyses.push(argsForInput("input.mp4"));
+        return "[volumedetect@peak1 @ 0x1] max_volume: -12.0 dB\n[volumedetect@peak0 @ 0x2] max_volume: -3.0 dB";
       },
       transcode: async (_file: File, argsForInput: (inputName: string) => string[]) => {
         encodeArgs = argsForInput("input.mp4");
@@ -340,7 +338,9 @@ describe("browser export planning", () => {
       endTime: 20,
     });
 
-    expect(analyzedTracks).toEqual(["0:a:0?", "0:a:1?"]);
+    expect(analyses).toHaveLength(1);
+    expect(analyses[0].filter((arg) => arg.startsWith("0:a:"))).toEqual(["0:a:0?", "0:a:1?"]);
+    expect(analyses[0]).toContain("-filter:a:1");
     if (merge) {
       expect(encodeArgs[encodeArgs.indexOf("-filter_complex") + 1]).toBe(
         "[0:a:0]volume=3.000000dB[anorm0];[0:a:1]volume=12.000000dB[anorm1];" +

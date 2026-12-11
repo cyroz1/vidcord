@@ -16,7 +16,7 @@ import {
   getFillBitrate,
   getRetryBitrate,
   outputFileName,
-  parsePeakNormalizationGain,
+  parseTrackPeakGains,
   type ExportPlan,
 } from "./exportPlan";
 import { progressFromMediaTime } from "./browserProgress";
@@ -350,7 +350,7 @@ export async function exportBrowserFile({
 
     const maximumAttempts = mode === "gif" ? 4 : plan.targetSizeMb === null ? 1 : 4;
     let bitrate = plan.bitrateKbps;
-    const audioGainsDb: (number | null)[] = [];
+    let audioGainsDb: (number | null)[] = [];
     let normalizationSkipped = false;
     let audioRemovedForCompatibility = false;
     let bestBytes: Uint8Array<ArrayBuffer> | null = null;
@@ -381,35 +381,30 @@ export async function exportBrowserFile({
 
     if (shouldAnalyzeAudio) {
       onProgress?.(0, "Analyzing audio peak…", { start: 0, end: analysisEnd });
-      const trackSpan = analysisEnd / selectedAudioTrackIndices.length;
-      for (const [ordinal, trackIndex] of selectedAudioTrackIndices.entries()) {
-        const attemptAnalysis = async (): Promise<number | null> => {
-          const analysisLog = await runFile(
-            (inputName) => buildAudioPeakAnalysisArgs(inputName, plan, trackIndex, canSeekInput),
-            operationProgressHandler(
-              onProgress,
-              ordinal * trackSpan,
-              (ordinal + 1) * trackSpan,
-              "Analyzing audio peak…",
-              plan.selectedDuration,
-              metadata.duration
-            )
-          );
-          return parsePeakNormalizationGain(analysisLog);
-        };
-        try {
-          audioGainsDb.push(await attemptAnalysis());
-        } catch (error: unknown) {
-          if (String(error).toLowerCase().includes("cancel")) throw error;
-          if (isEncoderStallError(error)) {
-            // A stall kills the session. Recover before retrying this track.
-            if (!(await recoverFromStall())) throw error;
-            audioGainsDb.push(await attemptAnalysis());
-          } else {
-            // Let the encoder try loudnorm for this track if peak analysis failed.
-            audioGainsDb.push(null);
-          }
+      const attemptAnalysis = async () => {
+        const analysisLog = await runFile(
+          (inputName) =>
+            buildAudioPeakAnalysisArgs(inputName, plan, selectedAudioTrackIndices, canSeekInput),
+          operationProgressHandler(
+            onProgress,
+            0,
+            analysisEnd,
+            "Analyzing audio peak…",
+            plan.selectedDuration,
+            metadata.duration
+          )
+        );
+        return parseTrackPeakGains(analysisLog, selectedAudioTrackIndices.length);
+      };
+      try {
+        audioGainsDb = await attemptAnalysis();
+      } catch (error: unknown) {
+        if (String(error).toLowerCase().includes("cancel")) throw error;
+        if (isEncoderStallError(error)) {
+          if (!(await recoverFromStall())) throw error;
+          audioGainsDb = await attemptAnalysis();
         }
+        // Missing measurements still fall back to loudnorm per track.
       }
       onProgress?.(analysisEnd, "Preparing encoder…", { start: analysisEnd, end: 1 });
     }

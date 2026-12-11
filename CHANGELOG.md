@@ -10,8 +10,8 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 - The audio track picker can now merge the selected tracks into a single mixed track
   instead of keeping them as separate streams, on both the desktop app and the browser
   editor. Merging is opt-in, and the default keeps each selected track separate.
-  With peak normalization enabled, each selected track is adjusted before mixing,
-  and the mix leaves headroom for the combined signal.
+  Peak normalization measures all selected tracks in one pass, adjusts each track
+  before mixing, and leaves headroom for the combined signal.
 
 ### Desktop interface
 
@@ -62,6 +62,10 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 ### Dependencies
 
 - Updated JavaScript and Rust dependencies to address security advisories.
+
+### Website
+
+- Restyled the public site with floating navigation, rounded panels, and light and dark palettes.
 
 ## v7.8
 

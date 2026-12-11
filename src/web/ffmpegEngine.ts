@@ -85,7 +85,7 @@ type EncoderCore = {
  * the single-threaded core keeps its exact previous load path.
  */
 function encoderCore(): EncoderCore {
-  return (globalThis as { crossOriginIsolated?: unknown }).crossOriginIsolated === true
+  return globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer !== "undefined"
     ? { coreURL: coreMtURL, wasmURL: wasmMtURL, workerURL: workerMtURL }
     : { coreURL, wasmURL };
 }

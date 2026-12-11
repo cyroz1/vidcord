@@ -38,7 +38,8 @@ routes, FFmpeg workers, and WASM before Tauri embeds `dist/`.
    incomplete. See [files.rs](../src-tauri/src/commands/files.rs) and
    [importSummary.ts](../src/importSummary.ts). Paste Video also routes through
    import expansion. It opens copied file paths directly and stages clipboard
-   video data temporarily. Latest Recording searches dedicated capture folders,
+   video data up to 512 MiB in a temporary file. Each transfer uses ordered
+   chunks of up to 4 MiB. Latest Recording searches dedicated capture folders,
    then the system video folder and its immediate subfolders. On macOS, the
    final fallback scans the top level of Pictures and Desktop.
 2. [ffmpeg.rs](../src-tauri/src/ffmpeg.rs) probes media through generation-owned,
@@ -82,8 +83,8 @@ metadata comment and faststart. Audio selections map to separate AAC streams
 at 128 kbps each, with each stream included in the video bitrate budget. The
 track picker can instead mix the selected tracks into one stream with an
 `amix` filter graph (`normalize=0`, so tracks keep their own levels), which
-budgets as a single 128 kbps stream. Peak normalization measures each
-selected track over the export range and applies its own gain before mixing.
+budgets as a single 128 kbps stream. Peak normalization measures all selected
+tracks in one pass over the export range, then adjusts each gain before mixing.
 A normalized mix uses fixed headroom to avoid clipping. Preview enables
 only the first selected track when the platform exposes track selection.
 [Audio selection helpers](../src/audioTracks.ts) prefer the first track unless

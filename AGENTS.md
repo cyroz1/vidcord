@@ -468,7 +468,7 @@ Audio-track selection retains separate AAC streams at 128 kbps each by default. 
 `audio_merge_tracks` setting instead mixes the selected tracks into one 128 kbps stream through an
 `amix` filter graph with `normalize=0` (tracks keep their own levels) and `duration=longest`; the
 merged stream budgets as one track (`effectiveAudioTrackCount` in `audioTracks.ts`), and peak
-normalization measures each selected track over the export range before mixing.
+normalization measures all selected tracks in one pass over the export range before mixing.
 A normalized mix applies fixed headroom for the combined signal. Merging applies only to re-encodes with two or more
 selected tracks, in both the desktop (`run_ffmpeg_pass` in `compression.rs`) and browser
 (`buildCompressionArgs` in `exportPlan.ts`) paths. `audioTracks.ts` chooses the first track unless a later track has at least 20% more estimated
@@ -496,6 +496,10 @@ Open-with / right-click → Open must work across three delivery mechanisms:
 - **Second instance launched while running**: `tauri_plugin_single_instance::init` focuses the existing window and emits `open-file` directly.
 
 The frontend registers its `open-file` listener and then invokes `frontend_ready`; that command marks the listener ready and drains `PendingFile` under the same mutex used by event delivery. `on_page_load` resets readiness at `PageLoadEvent::Started` so a WebView reload cannot emit into a stale React listener. Do **not** collapse these paths into one — each handles a real race that exists on at least one platform.
+
+Paste Video opens paths directly. For raw video data, the frontend sends ordered chunks of up
+to 4 MiB with a transfer ID, offset and total length. Native staging accepts one incomplete
+transfer at a time and publishes the temporary path only after all bytes arrive (512 MiB limit).
 
 Supported video extensions are registered in desktop metadata for Linux file managers' **Open With** menus. Folder imports are also registered as an alternate `public.folder` handler in the macOS app bundle and as `inode/directory` in Linux metadata. Linux packages install both associations; a directly launched AppImage writes the same video and folder MIME types into a per-user desktop entry on first launch without requiring an AppImage integration utility. Linux file-manager arguments may arrive as `file://` URLs; normalize them before checking paths and forwarding them to the frontend. Recursive imports are capped at 100,000 selected roots and discovered entries; return `truncated` and make the frontend identify incomplete results instead of treating them as complete. Keep scan generations backend-owned and monotonic across WebView reloads, and ignore progress/results from a stale selection. Do not make vidcord the default handler for all folders.
 

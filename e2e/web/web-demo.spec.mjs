@@ -306,6 +306,7 @@ test("merges selected audio tracks into one stream in Advanced mode", async ({ p
   const secondTrack = page.getByRole("checkbox", { name: "Track 2" });
   await expect(secondTrack).not.toBeChecked();
   await secondTrack.check();
+  await page.getByRole("button", { name: "Peak-normalize audio to 0 dB" }).click();
 
   const merge = page.getByRole("checkbox", { name: "Merge selected tracks into one" });
   await expect(merge).not.toBeChecked();
@@ -320,6 +321,9 @@ test("merges selected audio tracks into one stream in Advanced mode", async ({ p
   expect(merged.video.codec_name).toBe("h264");
   expect(merged.audio?.codec_name).toBe("aac");
   expect(merged.audioCount).toBe(1);
+  // The loudnorm fallback resamples this fixture to 96 kHz if the codec
+  // probe suppresses the peak analysis reports in the shared WASM worker.
+  expect(Number(merged.audio.sample_rate)).toBe(44_100);
 
   // Turning merge back off keeps the same selection as separate streams.
   await merge.uncheck();
@@ -327,6 +331,7 @@ test("merges selected audio tracks into one stream in Advanced mode", async ({ p
   await exportAndSave(page, separatePath, { pageErrors, consoleErrors });
   const separate = assertVideoOutput(separatePath, { minDuration: 5, maxDuration: 7 });
   expect(separate.audioCount).toBe(2);
+  expect(Number(separate.audio.sample_rate)).toBe(44_100);
 
   expect(pageErrors).toEqual([]);
   expect(

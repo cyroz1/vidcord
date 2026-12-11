@@ -731,6 +731,10 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
         }
         clearStartWatch();
       };
+      if (pauseHandlerRef.current) {
+        vid.removeEventListener("pause", pauseHandlerRef.current);
+        pauseHandlerRef.current = null;
+      }
       const markStarted = () => {
         if (attemptSettled || playbackSessionRef.current !== session) return;
         attemptSettled = true;
@@ -745,7 +749,12 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
         // through here. End-of-media is left to the ended path
         // (handlePlaybackBoundary), which owns looping.
         const onExternalPause = () => {
-          if (playbackSessionRef.current !== session || !playingRef.current || vid.ended) {
+          if (
+            playbackSessionRef.current !== session ||
+            !playingRef.current ||
+            !vid.paused ||
+            vid.ended
+          ) {
             return;
           }
           stopPlayback();
