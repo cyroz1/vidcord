@@ -26,6 +26,7 @@ export function useDesktopWindowSizing(appRef: RefObject<HTMLDivElement>): void 
     let monitorKey = "";
     let stableWidth = 0;
     let narrowBaseWidth = 0;
+    let compactWidthCaptured = false;
     let lastWorkflowMode = app.dataset.workflowMode;
     let lastSettledWidth = 0;
     let lastSettledHeight = 0;
@@ -178,6 +179,7 @@ export function useDesktopWindowSizing(appRef: RefObject<HTMLDivElement>): void 
           monitorKey = nextMonitorKey;
           stableWidth = widthForWorkArea(availableWidth, chromeWidth, scale);
           narrowBaseWidth = 0;
+          compactWidthCaptured = false;
           lastSettledWidth = 0;
           lastSettledHeight = 0;
           lastAttempt = "";
@@ -185,16 +187,16 @@ export function useDesktopWindowSizing(appRef: RefObject<HTMLDivElement>): void 
         const availableCssWidth = Math.floor((availableWidth - chromeWidth) / scale) - 2;
         const workflowMode = app.dataset.workflowMode;
         if (workflowMode !== lastWorkflowMode) {
-          // Some native window managers deliver a viewport wider than the
-          // last request. Preserve the width the user actually saw when
-          // switching modes, rather than shrinking to the earlier request.
-          // Never promote a temporary expansion (e.g. enlarged labels)
-          // into the permanent floor while a resize is still in flight.
+          // Capture the actual compact viewport on the first mode change
+          // per monitor. It can be wider than the initial request on macOS.
+          // Later switches can happen while a longer label is still
+          // shrinking, so must not raise this floor again.
           if (
+            !compactWidthCaptured &&
             narrowBaseWidth > 0 &&
-            lastSettledWidth === narrowBaseWidth &&
             app.hasAttribute("data-compact-narrow")
           ) {
+            compactWidthCaptured = true;
             narrowBaseWidth = Math.max(
               narrowBaseWidth,
               Math.min(window.innerWidth - 2, availableCssWidth)

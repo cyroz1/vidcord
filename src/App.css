@@ -426,7 +426,6 @@
    it had before these shortcuts existed. */
 .drop-zone-actions {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 6px;
@@ -451,7 +450,7 @@
   min-height: 32px;
   display: inline-flex;
   align-items: center;
-  padding: 6px 10px;
+  padding: 6px;
   background: transparent;
   border: 1px solid transparent;
   border-radius: var(--radius-xs);
