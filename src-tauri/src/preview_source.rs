@@ -378,48 +378,64 @@ fn prepare_matroska_preview(
         .tempdir()
         .map_err(|e| e.to_string())?;
     let output = directory.path().join("preview.mp4");
-    let mut command = Command::new("ffmpeg");
-    crate::ffmpeg::configure_ffmpeg_command(&mut command);
-    command
-        .args(["-nostdin", "-v", "error", "-f", "matroska", "-i"])
-        .arg(path)
-        .args(["-map", "0:V:0", "-map", "0:a?", "-c", "copy"]);
-    if codec == "hevc" {
-        command.args(["-tag:v", "hvc1"]);
-    }
-    let mut child = command
-        .arg(&output)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| e.to_string())?;
     let deadline = Instant::now() + Duration::from_secs(120);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() && is_current() => {
-                let server = preview_server()?;
-                let url = server.insert(output, Some(directory))?;
-                if !is_current() {
-                    release_preview_source(url);
-                    return Err("Preview preparation was superseded".into());
+    for audio_codec in ["copy", "aac"] {
+        if !is_current() || Instant::now() >= deadline {
+            return Err("Preview preparation was cancelled or timed out".into());
+        }
+        let mut command = Command::new("ffmpeg");
+        crate::ffmpeg::configure_ffmpeg_command(&mut command);
+        command
+            .args(["-nostdin", "-v", "error", "-y", "-f", "matroska", "-i"])
+            .arg(path)
+            .args([
+                "-map",
+                "0:V:0",
+                "-map",
+                "0:a?",
+                "-c:v",
+                "copy",
+                "-c:a",
+                audio_codec,
+            ]);
+        if codec == "hevc" {
+            command.args(["-tag:v", "hvc1"]);
+        }
+        let mut child = command
+            .arg(&output)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) if status.success() && is_current() => {
+                    let server = preview_server()?;
+                    let url = server.insert(output, Some(directory))?;
+                    if !is_current() {
+                        release_preview_source(url);
+                        return Err("Preview preparation was superseded".into());
+                    }
+                    return Ok(url);
                 }
-                return Ok(url);
-            }
-            Ok(Some(_)) => return Err("Could not prepare an MP4 preview".into()),
-            Ok(None) if is_current() && Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            result => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(result.err().map_or_else(
-                    || "Preview preparation was cancelled or timed out".into(),
-                    |error| error.to_string(),
-                ));
+                // Retry with AAC when an audio stream prevents MP4 muxing.
+                Ok(Some(_)) => break,
+                Ok(None) if is_current() && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                result => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(result.err().map_or_else(
+                        || "Preview preparation was cancelled or timed out".into(),
+                        |error| error.to_string(),
+                    ));
+                }
             }
         }
     }
+    Err("Could not prepare an MP4 preview".into())
 }
 
 #[tauri::command]

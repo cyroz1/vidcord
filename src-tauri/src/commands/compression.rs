@@ -2282,7 +2282,7 @@ fn merged_audio_peak_filter(audio_indices: &[usize]) -> String {
         .map(|index| format!("[0:a:{index}]"))
         .collect();
     format!(
-        "{inputs}amix=inputs={}:duration=longest:normalize=0,volumedetect[aout]",
+        "{inputs}amix=inputs={}:duration=longest:normalize=0,astats=measure_perchannel=none:measure_overall=Peak_level[aout]",
         audio_indices.len()
     )
 }
@@ -2304,7 +2304,10 @@ fn parse_max_volume_db(stderr: &[u8]) -> Result<Option<f64>, String> {
     let mut max_volume_db: Option<f64> = None;
 
     for line in text.lines() {
-        let Some((_, value)) = line.split_once("max_volume:") else {
+        let Some((_, value)) = line
+            .split_once("max_volume:")
+            .or_else(|| line.split_once("Peak level dB:"))
+        else {
             continue;
         };
         found_report = true;
@@ -5278,7 +5281,7 @@ mod tests {
         );
         assert_eq!(
             merged_audio_peak_filter(&[0, 1]),
-            "[0:a:0][0:a:1]amix=inputs=2:duration=longest:normalize=0,volumedetect[aout]"
+            "[0:a:0][0:a:1]amix=inputs=2:duration=longest:normalize=0,astats=measure_perchannel=none:measure_overall=Peak_level[aout]"
         );
     }
 
@@ -5311,6 +5314,12 @@ mod tests {
             Ok(None)
         );
         assert_eq!(peak_normalization_gain_db(None), None);
+    }
+
+    #[test]
+    fn mixed_audio_peak_above_full_scale_is_attenuated() {
+        let peak = parse_max_volume_db(b"[Parsed_astats_1] Peak level dB: 4.082397").unwrap();
+        assert_eq!(peak_normalization_gain_db(peak), Some(-4.082397));
     }
 
     #[test]

@@ -14,13 +14,14 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 ### Desktop interface
 
 - On macOS, previews can open compatible H.264 and HEVC MKV files through a temporary
-  MP4 copy that preserves the original video and audio streams.
+  MP4 copy. If the original audio cannot be copied into MP4, the preview converts it to AAC.
 
 - Paste a video straight from the clipboard with Ctrl+V / Cmd+V, or with the new Paste Video
   button on the start screen. Files copied in Explorer or Finder load in place; a video copied
   from a browser or chat app is staged automatically and loads the same way.
 - A new Latest Recording button on the start screen loads the newest game recording from your
-  Videos folder, including Game Bar Captures, GeForce Experience, Radeon ReLive, and OBS output.
+  Videos folder. It checks dedicated capture folders first, then falls back to Videos and its
+  immediate subfolders for tools such as OBS.
 - Batch mode's encoding settings row now stacks the Encoder caption above its select, aligned
   with the Discord target, Crop, and FPS fields, and long encoder names no longer run under
   the dropdown chevron.

@@ -1372,15 +1372,13 @@ fn scan_recording_directory(
 fn find_latest_recording_in(videos_dir: &std::path::Path) -> Option<std::path::PathBuf> {
     let mut budget = MAX_RECORDING_SCAN_ENTRIES;
     let mut candidates = Vec::new();
-    // The root itself (OBS output) plus one level down, which also covers
-    // per-game ShadowPlay folders; the named tool folders get their own
-    // root scan with the same one-level reach.
-    scan_recording_directory(videos_dir, 1, &mut budget, &mut candidates);
+    // Prefer dedicated capture folders. Fall back to the Videos root and
+    // immediate subfolders for tools that save directly there, such as OBS.
     for name in RECORDING_FOLDER_NAMES {
-        let folder = videos_dir.join(name);
-        if folder.is_dir() {
-            scan_recording_directory(&folder, 1, &mut budget, &mut candidates);
-        }
+        scan_recording_directory(&videos_dir.join(name), 1, &mut budget, &mut candidates);
+    }
+    if candidates.is_empty() {
+        scan_recording_directory(videos_dir, 1, &mut budget, &mut candidates);
     }
     latest_recording(&candidates).map(|path| path.to_path_buf())
 }
@@ -2838,7 +2836,7 @@ mod tests {
     }
 
     #[test]
-    fn recording_scan_checks_named_capture_folders() {
+    fn recording_scan_prefers_named_capture_folders() {
         use super::find_latest_recording_in;
         use std::time::{Duration, UNIX_EPOCH};
 
@@ -2849,7 +2847,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let base = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-        write_recording(&root.join("root.mp4"), base + Duration::from_secs(100));
+        write_recording(&root.join("root.mp4"), base + Duration::from_secs(300));
         let expected = write_recording(
             &root.join("Captures").join("clip.mp4"),
             base + Duration::from_secs(200),

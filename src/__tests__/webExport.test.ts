@@ -215,6 +215,7 @@ describe("browser export planning", () => {
       )
     ).toBe(2);
     expect(parsePeakNormalizationGain("[volumedetect] max_volume: -inf dB")).toBe(0);
+    expect(parsePeakNormalizationGain("[Parsed_astats_1] Peak level dB: 4.082397")).toBe(-4.082397);
 
     const plan = createExportPlan(
       metadata,
@@ -326,7 +327,7 @@ describe("browser export planning", () => {
     // when the analysis window does not use an input-side seek.
     const mergedAnalysis = buildAudioPeakAnalysisArgs("input.mp4", mergedPlan, [0, 1], false, true);
     expect(mergedAnalysis[mergedAnalysis.indexOf("-filter_complex") + 1]).toBe(
-      "[0:a:0]atrim=start=2.000:end=20.000[atrim0];[0:a:1]atrim=start=2.000:end=20.000[atrim1];[atrim0][atrim1]amix=inputs=2:duration=longest:normalize=0,volumedetect[aout]"
+      "[0:a:0]atrim=start=2.000:end=20.000[atrim0];[0:a:1]atrim=start=2.000:end=20.000[atrim1];[atrim0][atrim1]amix=inputs=2:duration=longest:normalize=0,astats=measure_perchannel=none:measure_overall=Peak_level[aout]"
     );
     expect(mergedAnalysis).toContain("[aout]");
     const seekedMergedAnalysis = buildAudioPeakAnalysisArgs(
@@ -337,7 +338,7 @@ describe("browser export planning", () => {
       true
     );
     expect(seekedMergedAnalysis[seekedMergedAnalysis.indexOf("-filter_complex") + 1]).toBe(
-      "[0:a:0][0:a:1]amix=inputs=2:duration=longest:normalize=0,volumedetect[aout]"
+      "[0:a:0][0:a:1]amix=inputs=2:duration=longest:normalize=0,astats=measure_perchannel=none:measure_overall=Peak_level[aout]"
     );
   });
 

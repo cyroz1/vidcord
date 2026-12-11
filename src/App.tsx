@@ -4346,7 +4346,7 @@ export default function App() {
                           >
                             Paste Video
                           </button>
-                          <button type="button" className="browse-btn" onClick={browseFile}>
+                          <button type="button" className="browse-btn">
                             Browse File
                           </button>
                           <button

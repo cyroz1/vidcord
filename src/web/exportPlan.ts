@@ -309,7 +309,8 @@ function peakNormalizationFilter(gainDb: number): string {
 }
 
 export function parsePeakNormalizationGain(log: string): number | null {
-  const pattern = /max_volume:\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)|-inf)\s*dB/gi;
+  const pattern =
+    /(?:max_volume|Peak level dB):\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)|-inf)(?:[ \t]*dB)?[ \t]*\r?$/gim;
   let sawReport = false;
   let maxVolumeDb: number | null = null;
 
@@ -369,13 +370,13 @@ function buildAudioPeakMixFilter(
 ): string {
   if (!trimFilter) {
     const inputs = audioTrackIndices.map((index) => `[0:a:${index}]`).join("");
-    return `${inputs}amix=inputs=${audioTrackIndices.length}:duration=longest:normalize=0,volumedetect[aout]`;
+    return `${inputs}amix=inputs=${audioTrackIndices.length}:duration=longest:normalize=0,astats=measure_perchannel=none:measure_overall=Peak_level[aout]`;
   }
   const chains = audioTrackIndices.map(
     (index, ordinal) => `[0:a:${index}]${trimFilter}[atrim${ordinal}]`
   );
   const inputs = audioTrackIndices.map((_, ordinal) => `[atrim${ordinal}]`).join("");
-  return `${chains.join(";")};${inputs}amix=inputs=${audioTrackIndices.length}:duration=longest:normalize=0,volumedetect[aout]`;
+  return `${chains.join(";")};${inputs}amix=inputs=${audioTrackIndices.length}:duration=longest:normalize=0,astats=measure_perchannel=none:measure_overall=Peak_level[aout]`;
 }
 
 export function buildAudioPeakAnalysisArgs(
