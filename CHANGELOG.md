@@ -19,9 +19,9 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 - Paste a video straight from the clipboard with Ctrl+V / Cmd+V, or with the new Paste Video
   button on the start screen. Files copied in Explorer or Finder load in place; a video copied
   from a browser or chat app is staged automatically and loads the same way.
-- A new Latest Recording button on the start screen loads the newest game recording from your
-  Videos folder. It checks dedicated capture folders first, then falls back to Videos and its
-  immediate subfolders for tools such as OBS.
+- A new Latest Recording button on the start screen checks dedicated capture folders first, then
+  falls back to Videos and its immediate subfolders for tools such as OBS. On macOS, Pictures
+  and Desktop are checked as a last resort.
 - Batch mode's encoding settings row now stacks the Encoder caption above its select, aligned
   with the Discord target, Crop, and FPS fields, and long encoder names no longer run under
   the dropdown chevron.

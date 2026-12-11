@@ -2005,7 +2005,7 @@ export default function App() {
         addToast(
           "info",
           "No Recordings Found",
-          "No game recordings were found in your Videos folder."
+          "No recordings were found in the folders Vidcord checks."
         );
       }
     } catch (error) {
@@ -4356,8 +4356,8 @@ export default function App() {
                               event.stopPropagation();
                               void loadLatestRecording();
                             }}
-                            aria-label="Use the latest game recording"
-                            title="Load the newest recording from your Videos folder"
+                            aria-label="Use the latest recording"
+                            title="Load the latest recording"
                           >
                             Latest Recording
                           </button>

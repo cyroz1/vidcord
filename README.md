@@ -30,10 +30,10 @@ The desktop app additionally supports folder imports from drag-and-drop, the
 folder picker, and file-manager context menus, plus Open With, command-line file
 arguments, second-instance forwarding, per-video batch trims, native output
 handling, and native parallel workers. You can also paste a video from the
-clipboard (Ctrl+V / Cmd+V or the Paste Video button) and load the newest game
+clipboard (Ctrl+V / Cmd+V or the Paste Video button) and load the latest
 recording with the Latest Recording button, which checks dedicated capture folders before
-falling back to Videos and its immediate subfolders. Folder imports scan subfolders up to
-a safety limit, queue supported videos, report skipped files, and warn when a
+falling back to Videos and its immediate subfolders. On macOS, it checks the top level of
+Pictures and Desktop as a last resort. Folder imports scan subfolders up to a safety limit, queue supported videos, report skipped files, and warn when a
 large scan stops before it reaches every item.
 
 The native desktop app imports **MP4, MOV, MKV, AVI, WebM, FLV, and WMV**;

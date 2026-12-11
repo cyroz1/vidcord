@@ -663,7 +663,7 @@ describe("vidcord desktop end-to-end workflow", function () {
     await waitForDisplayed(".drop-zone");
     const pasteButton = await browser.$('button[aria-label="Paste a video from the clipboard"]');
     assert.ok(await pasteButton.isDisplayed(), "The Paste Video button is missing");
-    const recordingButton = await browser.$('button[aria-label="Use the latest game recording"]');
+    const recordingButton = await browser.$('button[aria-label="Use the latest recording"]');
     assert.ok(await recordingButton.isDisplayed(), "The Latest Recording button is missing");
 
     // Latest Recording picks the newest video in the Videos folder or one

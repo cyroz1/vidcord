@@ -1369,7 +1369,10 @@ fn scan_recording_directory(
     }
 }
 
-fn find_latest_recording_in(videos_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+fn find_latest_recording_in(
+    videos_dir: &std::path::Path,
+    fallback_dirs: &[std::path::PathBuf],
+) -> Option<std::path::PathBuf> {
     let mut budget = MAX_RECORDING_SCAN_ENTRIES;
     let mut candidates = Vec::new();
     // Prefer dedicated capture folders. Fall back to the Videos root and
@@ -1380,11 +1383,19 @@ fn find_latest_recording_in(videos_dir: &std::path::Path) -> Option<std::path::P
     if candidates.is_empty() {
         scan_recording_directory(videos_dir, 1, &mut budget, &mut candidates);
     }
+    if candidates.is_empty() {
+        // macOS can save screen recordings directly in Pictures or Desktop.
+        // Give these folders their own budget and scan only their top level.
+        let mut budget = MAX_RECORDING_SCAN_ENTRIES;
+        for directory in fallback_dirs {
+            scan_recording_directory(directory, 0, &mut budget, &mut candidates);
+        }
+    }
     latest_recording(&candidates).map(|path| path.to_path_buf())
 }
 
-/// The most recently modified recording in the user's Videos directory and
-/// its well-known capture subfolders, or `None` when there is none.
+/// Find the latest recording in capture folders, then Videos, with Pictures
+/// and Desktop as a final fallback on macOS.
 #[tauri::command]
 pub async fn find_latest_recording(app: AppHandle) -> Result<Option<String>, String> {
     tokio::task::spawn_blocking(move || {
@@ -1399,7 +1410,15 @@ pub async fn find_latest_recording(app: AppHandle) -> Result<Option<String>, Str
                 .map(|home| home.join("Videos"))
                 .map_err(|error| error.to_string())?,
         };
-        Ok(find_latest_recording_in(&videos_dir).map(|path| path.to_string_lossy().into_owned()))
+        #[cfg(target_os = "macos")]
+        let fallback_dirs: Vec<_> = [app.path().picture_dir(), app.path().desktop_dir()]
+            .into_iter()
+            .filter_map(Result::ok)
+            .collect();
+        #[cfg(not(target_os = "macos"))]
+        let fallback_dirs = [];
+        Ok(find_latest_recording_in(&videos_dir, &fallback_dirs)
+            .map(|path| path.to_string_lossy().into_owned()))
     })
     .await
     .map_err(|error| error.to_string())?
@@ -2831,7 +2850,7 @@ mod tests {
             base + Duration::from_secs(300),
         );
 
-        assert_eq!(find_latest_recording_in(&root), Some(expected));
+        assert_eq!(find_latest_recording_in(&root, &[]), Some(expected));
         std::fs::remove_dir_all(root).ok();
     }
 
@@ -2853,8 +2872,41 @@ mod tests {
             base + Duration::from_secs(200),
         );
 
-        assert_eq!(find_latest_recording_in(&root), Some(expected));
+        assert_eq!(find_latest_recording_in(&root, &[]), Some(expected));
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn recording_scan_uses_pictures_and_desktop_only_as_a_last_resort() {
+        let home = tempfile::tempdir().unwrap();
+        let videos = home.path().join("Movies");
+        let pictures = home.path().join("Pictures");
+        let desktop = home.path().join("Desktop");
+        let base = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let movie = write_recording(&videos.join("older.mov"), base);
+        write_recording(
+            &pictures.join("Screen Recording 1.mov"),
+            base + std::time::Duration::from_secs(1),
+        );
+        let newest = write_recording(
+            &desktop.join("Screen Recording 2.mov"),
+            base + std::time::Duration::from_secs(2),
+        );
+        write_recording(
+            &desktop.join("nested").join("newer.mov"),
+            base + std::time::Duration::from_secs(3),
+        );
+        let fallback_dirs = [pictures, desktop];
+
+        assert_eq!(
+            super::find_latest_recording_in(&videos, &fallback_dirs),
+            Some(movie.clone())
+        );
+        std::fs::remove_file(movie).unwrap();
+        assert_eq!(
+            super::find_latest_recording_in(&videos, &fallback_dirs),
+            Some(newest)
+        );
     }
 
     #[test]
@@ -2869,7 +2921,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("notes.txt"), b"text").unwrap();
 
-        assert_eq!(find_latest_recording_in(&root), None);
+        assert_eq!(find_latest_recording_in(&root, &[]), None);
         std::fs::remove_dir_all(root).ok();
     }
 
