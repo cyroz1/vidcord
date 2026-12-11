@@ -43,12 +43,13 @@ routes, FFmpeg workers, and WASM before Tauri embeds `dist/`.
    streams, pixel format, and color transfer. Stale work cannot update a new
    selection.
 3. [PreviewPane.tsx](../src/components/PreviewPane.tsx) uses HTML video on all
-   platforms. Windows/macOS use scoped Tauri asset URLs. Linux uses
+   platforms. Windows and most macOS sources use scoped Tauri asset URLs. Linux uses
    [preview_source.rs](../src-tauri/src/preview_source.rs) to serve original
    bytes over loopback with range requests, exact Host validation, scope checks,
    random capability URLs, and file identity checks. Registrations are revoked
    on release/reload, capped at 16, and requests at eight concurrently. This is
-   original-file delivery. The player retains one latest request while the decoder
+   also used on macOS for supported MKV inputs, where FFmpeg copies the full video and audio
+   streams into a temporary MP4. Export uses the original file. The player retains one latest request while the decoder
    is busy, including across repeated drags. Drag updates can use an approximate
    media seek when supported. Pointer release queues the exact final time.
 4. [compression.rs](../src-tauri/src/commands/compression.rs) owns the encode

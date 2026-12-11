@@ -652,6 +652,7 @@ pub fn run() {
     app.run(|app_handle, event| {
         if matches!(event, tauri::RunEvent::Exit) {
             app_handle.state::<StagedClipboardVideos>().clear();
+            preview_source::shutdown_preview_sources();
         }
         // macOS Finder "Open with" delivers files via Apple Events, not CLI args.
         #[cfg(target_os = "macos")]

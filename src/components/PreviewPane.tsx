@@ -306,7 +306,7 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
     const cache = urlCacheRef.current;
     let disposed = false;
     let ownedUrl: string | null = null;
-    void preparePreviewSource(filePath)
+    void preparePreviewSource(filePath, probeData.codec)
       .then((url) => {
         if (disposed) {
           if (url) void releasePreviewSource(url).catch(() => {});
@@ -403,11 +403,9 @@ const PreviewPane = forwardRef<PreviewHandle, Props>(function PreviewPane(
     }
 
     const normalizedPath = path.replace(/\\/g, "/");
-    // Preview sources are only the Tauri asset protocol (Windows/macOS) and
-    // the prepared loopback URL (Linux, already in the cache above). There
-    // is deliberately no file:// candidate: the CSP cannot allow file: media
-    // while keeping the preview surface locked to scoped sources, and a
-    // file:// URL handed to the element directly was never a scoped route.
+    // Prepared loopback URLs are already in the cache above. Other sources
+    // use the scoped Tauri asset protocol, which keeps filesystem access
+    // restricted to files approved by the backend.
     const urls: Set<string> = new Set([convertFileSrc(path)]);
 
     if (normalizedPath !== path) {

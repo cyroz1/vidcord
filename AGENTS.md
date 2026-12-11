@@ -72,7 +72,7 @@ the authority for behavior; historical changelog entries describe their release,
 │   ├── src/
 │   │   ├── main.rs            # Initializes X11 threading before GTK on Linux, then calls lib::run()
 │   │   ├── lib.rs             # Tauri builder, platform shims/theme, file-open routing
-│   │   ├── preview_source.rs  # Scoped original-file loopback delivery for Linux preview
+│   │   ├── preview_source.rs  # Scoped loopback delivery for Linux and macOS MKV previews
 │   │   ├── desktop_integration.rs # Linux AppImage per-user video/folder Open With registration
 │   │   ├── ffmpeg.rs          # probe / VAAPI discovery + caches
 │   │   ├── ffmpeg/
@@ -598,8 +598,10 @@ Linux WebKitGTK rejects custom asset URLs for media. `preview_source.rs` serves 
 file through a loopback-only HTTP endpoint with byte-range support and bounded request concurrency,
 headers, and socket timeouts. Opening a source validates Tauri's asset scope and creates an
 unguessable capability URL; HTTP requests cannot name filesystem paths. Keep exact Host validation,
-source-specific revocation, and stale frontend preparation cleanup. Other platforms retain the
-scoped asset protocol. This is file delivery to the HTML player, with no FFmpeg rendering or upload.
+source-specific revocation, and stale frontend preparation cleanup. On macOS, H.264 and HEVC MKV
+inputs use the same server for a private temporary MP4 made by copying the full video and audio
+streams. Export and trim still use the original path. Other desktop sources retain their scoped
+asset protocol URLs.
 
 ### Settings
 

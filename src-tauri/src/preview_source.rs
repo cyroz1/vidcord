@@ -1,4 +1,4 @@
-//! Original-file delivery for WebKitGTK, whose media backend rejects custom URI schemes.
+//! Scoped file delivery for desktop HTML video previews.
 use std::collections::{HashMap, VecDeque};
 #[cfg(not(unix))]
 use std::fs::File;
@@ -30,6 +30,7 @@ struct PreviewSource {
     #[cfg(unix)]
     ino: u64,
     inserted: u64,
+    _temporary_directory: Option<Arc<tempfile::TempDir>>,
 }
 
 #[derive(Default)]
@@ -46,6 +47,13 @@ struct Server {
     /// guard, so a panic clears it too). A cached server whose accept thread
     /// is gone must not keep handing out URLs for a dead port.
     alive: Arc<AtomicBool>,
+}
+
+/// On exit, wait for an interrupted remux to reap FFmpeg and remove its partial file.
+pub(crate) fn shutdown_preview_sources() {
+    clear_preview_sources();
+    #[cfg(target_os = "macos")]
+    let _remux = PREVIEW_REMUX.lock().unwrap_or_else(|e| e.into_inner());
 }
 
 impl Server {
@@ -160,6 +168,8 @@ fn preview_server() -> Result<Arc<Server>, String> {
 /// fresh page load: the old page's URLs are dead, so its slots must not leak
 /// for the rest of the process lifetime.
 pub(crate) fn clear_preview_sources() {
+    #[cfg(target_os = "macos")]
+    PREVIEW_GENERATION.fetch_add(1, Ordering::AcqRel);
     if let Some(server) = current_server() {
         server
             .sources
@@ -279,7 +289,11 @@ impl Server {
         Ok(server)
     }
 
-    fn insert(&self, path: PathBuf) -> Result<String, String> {
+    fn insert(
+        &self,
+        path: PathBuf,
+        temporary_directory: Option<tempfile::TempDir>,
+    ) -> Result<String, String> {
         // Store the canonical path so serve-time validation (dev/ino on
         // Unix, canonical comparison elsewhere) checks the same resolved
         // form the scope check saw.
@@ -321,6 +335,7 @@ impl Server {
                 #[cfg(unix)]
                 ino,
                 inserted,
+                _temporary_directory: temporary_directory.map(Arc::new),
             },
         );
         Ok(format!("http://127.0.0.1:{}/{token}", self.port))
@@ -335,13 +350,95 @@ impl Server {
     }
 }
 
+#[cfg(target_os = "macos")]
+static PREVIEW_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(target_os = "macos")]
+static PREVIEW_REMUX: Mutex<()> = Mutex::new(());
+
+#[cfg(target_os = "macos")]
+fn prepare_matroska_preview(
+    path: &std::path::Path,
+    codec: &str,
+    generation: u64,
+) -> Result<String, String> {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+
+    // Limit disk and process use when the user rapidly changes files.
+    let _remux = PREVIEW_REMUX.lock().unwrap_or_else(|e| e.into_inner());
+    let is_current = || PREVIEW_GENERATION.load(Ordering::Acquire) == generation;
+    if !is_current() {
+        return Err("Preview preparation was superseded".into());
+    }
+
+    let directory = tempfile::Builder::new()
+        .prefix("vidcord-preview-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .map_err(|e| e.to_string())?;
+    let output = directory.path().join("preview.mp4");
+    let mut command = Command::new("ffmpeg");
+    crate::ffmpeg::configure_ffmpeg_command(&mut command);
+    command
+        .args(["-nostdin", "-v", "error", "-f", "matroska", "-i"])
+        .arg(path)
+        .args(["-map", "0:V:0", "-map", "0:a?", "-c", "copy"]);
+    if codec == "hevc" {
+        command.args(["-tag:v", "hvc1"]);
+    }
+    let mut child = command
+        .arg(&output)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() && is_current() => {
+                let server = preview_server()?;
+                let url = server.insert(output, Some(directory))?;
+                if !is_current() {
+                    release_preview_source(url);
+                    return Err("Preview preparation was superseded".into());
+                }
+                return Ok(url);
+            }
+            Ok(Some(_)) => return Err("Could not prepare an MP4 preview".into()),
+            Ok(None) if is_current() && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            result => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(result.err().map_or_else(
+                    || "Preview preparation was cancelled or timed out".into(),
+                    |error| error.to_string(),
+                ));
+            }
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn prepare_preview_source(
     app: tauri::AppHandle,
     path: String,
+    codec: Option<String>,
 ) -> Result<Option<String>, String> {
-    // Other platforms support Tauri's existing scoped asset protocol directly.
-    if !cfg!(target_os = "linux") {
+    #[cfg(target_os = "macos")]
+    let generation = PREVIEW_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+    let remux_codec = codec.filter(|codec| {
+        cfg!(target_os = "macos")
+            && matches!(codec.as_str(), "hevc" | "h264")
+            && std::path::Path::new(&path)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("mkv"))
+    });
+    if !cfg!(target_os = "linux") && remux_codec.is_none() {
         return Ok(None);
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -349,7 +446,19 @@ pub async fn prepare_preview_source(
         if !path.is_file() || !app.asset_protocol_scope().is_allowed(&path) {
             return Err("The preview file is outside the allowed asset scope".into());
         }
-        preview_server()?.insert(path).map(Some)
+        #[cfg(target_os = "macos")]
+        if let Some(codec) = remux_codec {
+            return match prepare_matroska_preview(&path, &codec, generation) {
+                Ok(url) => Ok(Some(url)),
+                Err(error) => {
+                    crate::log::vidcord_log(&format!(
+                        "Could not prepare Matroska preview: {error}"
+                    ));
+                    Ok(None)
+                }
+            };
+        }
+        preview_server()?.insert(path, None).map(Some)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -546,6 +655,8 @@ fn serve(
     } else {
         "application/octet-stream"
     };
+    // The open descriptor keeps the bytes readable after URL revocation on macOS.
+    drop(source);
     let status = if range.is_some() {
         "206 Partial Content"
     } else {
@@ -637,12 +748,25 @@ mod tests {
     }
 
     #[test]
+    fn releasing_a_temporary_source_removes_its_preview_file() {
+        let server = Server::start().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("preview.mp4");
+        std::fs::write(&path, b"preview").unwrap();
+        let url = server.insert(path.clone(), Some(directory)).unwrap();
+        let target = url::Url::parse(&url).unwrap().path().to_string();
+        assert!(path.is_file());
+        server.remove(&target);
+        assert!(!path.exists());
+    }
+
+    #[test]
     fn server_streams_only_authorized_files_and_honors_revocation() {
         let server = Server::start().unwrap();
         let path =
             std::env::temp_dir().join(format!("vidcord-preview-test-{}.mp4", std::process::id()));
         std::fs::write(&path, b"0123456789").unwrap();
-        let url = server.insert(path.clone()).unwrap();
+        let url = server.insert(path.clone(), None).unwrap();
         let target = url::Url::parse(&url).unwrap().path().to_string();
         let host = format!("127.0.0.1:{}", server.port);
         let response = request(server.port, &host, &target, "Range: bytes=2-5\r\n");
@@ -681,7 +805,7 @@ mod tests {
         for index in 0..=MAX_PREVIEW_SOURCES {
             let path = dir.join(format!("clip-{index}.mp4"));
             std::fs::write(&path, b"0123456789").unwrap();
-            urls.push(server.insert(path).unwrap());
+            urls.push(server.insert(path, None).unwrap());
         }
         let host = format!("127.0.0.1:{}", server.port);
         let first_target = url::Url::parse(&urls[0]).unwrap().path().to_string();
@@ -708,7 +832,7 @@ mod tests {
         let outside = dir.join("outside.mp4");
         std::fs::write(&allowed, b"allowed-data").unwrap();
         std::fs::write(&outside, b"outside-data").unwrap();
-        let url = server.insert(allowed.clone()).unwrap();
+        let url = server.insert(allowed.clone(), None).unwrap();
         let target = url::Url::parse(&url).unwrap().path().to_string();
         // Swap the prepared path for a symlink to a different file.
         std::fs::remove_file(&allowed).unwrap();
@@ -728,7 +852,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let allowed = dir.join("allowed.mp4");
         std::fs::write(&allowed, b"allowed-data").unwrap();
-        let url = server.insert(allowed.clone()).unwrap();
+        let url = server.insert(allowed.clone(), None).unwrap();
         let target = url::Url::parse(&url).unwrap().path().to_string();
         // Swap the prepared file for a writer-less FIFO: a blocking open
         // would pin the request slot forever (the read timeout in the

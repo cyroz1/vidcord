@@ -219,7 +219,8 @@ and retry oversized results with safer bitrates and CPU fallback.
 - **Desktop HTML video preview** — the Tauri controls seek, play, and pause the current video
   on Windows, macOS, and Linux. Snapshots capture the displayed video frame. Format support depends
   on the platform media engine; Linux packages install GStreamer plugins through the system package
-  manager, while AppImages bundle GStreamer for WebKitGTK playback.
+  manager, while AppImages bundle GStreamer for WebKitGTK playback. On macOS, Vidcord prepares
+  a temporary MP4 preview for compatible H.264 and HEVC MKV files without re-encoding.
 - **Desktop hardware acceleration**, auto-detected at startup:
   - NVIDIA NVENC (`h264_nvenc`, `hevc_nvenc`)
   - AMD AMF (`h264_amf`, `hevc_amf`)
@@ -760,7 +761,7 @@ src-tauri/                 Rust backend
   src/ffmpeg.rs            Video probing / VAAPI discovery
   src/ffmpeg/encoders.rs   FFmpeg encoder detection + encoder cache invalidation
   src/gpu.rs               Vendor detection (lspci / system_profiler / CIM)
-  src/preview_source.rs    Scoped original-file loopback delivery for Linux HTML preview
+  src/preview_source.rs    Scoped loopback delivery for Linux and macOS MKV previews
   src/settings.rs          Typed settings persisted via durable atomic replacement
   src/commands/            #[tauri::command] handlers (app, compression, encoders, feedback, files, updates)
   tauri.conf.json          Product config, CSP, file associations, bundle targets

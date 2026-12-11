@@ -30,8 +30,8 @@ export function exitApp(): Promise<void> {
   return invoke<void>("exit_app");
 }
 
-export function preparePreviewSource(path: string): Promise<string | null> {
-  return invoke("prepare_preview_source", { path });
+export function preparePreviewSource(path: string, codec: string): Promise<string | null> {
+  return invoke("prepare_preview_source", { path, codec });
 }
 
 export function releasePreviewSource(url: string): Promise<void> {

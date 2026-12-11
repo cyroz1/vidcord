@@ -13,6 +13,9 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ### Desktop interface
 
+- On macOS, previews can open compatible H.264 and HEVC MKV files through a temporary
+  MP4 copy that preserves the original video and audio streams.
+
 - Paste a video straight from the clipboard with Ctrl+V / Cmd+V, or with the new Paste Video
   button on the start screen. Files copied in Explorer or Finder load in place; a video copied
   from a browser or chat app is staged automatically and loads the same way.
