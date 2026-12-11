@@ -1032,7 +1032,7 @@ struct FfmpegRunContext {
     clip_duration: f64,
     job_id: u64,
     emit_progress: bool,
-    audio_gain_db: Option<f64>,
+    audio_gains_db: Vec<Option<f64>>,
     batch: Option<BatchProgressContext>,
     /// Whether this pass writes the job's reserved output path. Only a
     /// output pass pays for `+faststart` moov relocation. Preflight samples
@@ -2256,35 +2256,31 @@ fn should_merge_audio(opts: &CompressOptions) -> bool {
             .is_some_and(|indices| indices.len() > 1)
 }
 
-/// Filter graph that mixes the selected tracks into one output stream.
-/// `normalize=0` keeps each track at its own level: amix's default
-/// normalization scales every input by 1/inputs, which would make a merged
-/// track unexpectedly quiet. `duration=longest` keeps the full length of
-/// the longest track instead of cutting at the shortest.
-fn merged_audio_filter(audio_indices: &[usize], gain_db: Option<f64>) -> String {
-    let inputs: String = audio_indices
-        .iter()
-        .map(|index| format!("[0:a:{index}]"))
-        .collect();
-    let mut filter = format!(
-        "{inputs}amix=inputs={}:duration=longest:normalize=0",
-        audio_indices.len()
-    );
-    if let Some(gain_db) = gain_db {
-        filter.push_str(&format!(",{}", peak_normalization_filter(gain_db)));
+/// Apply each measured gain to its input before mixing. A normalized mix
+/// uses fixed 1/N headroom to avoid clipping when input peaks coincide.
+fn merged_audio_filter(audio_indices: &[usize], gains_db: &[Option<f64>]) -> String {
+    let mut filter = String::new();
+    let mut inputs = String::new();
+    for (ordinal, index) in audio_indices.iter().enumerate() {
+        if let Some(gain_db) = gains_db.get(ordinal).copied().flatten() {
+            filter.push_str(&format!(
+                "[0:a:{index}]{}[anorm{ordinal}];",
+                peak_normalization_filter(gain_db)
+            ));
+            inputs.push_str(&format!("[anorm{ordinal}]"));
+        } else {
+            inputs.push_str(&format!("[0:a:{index}]"));
+        }
     }
-    format!("{filter}[aout]")
-}
-
-fn merged_audio_peak_filter(audio_indices: &[usize]) -> String {
-    let inputs: String = audio_indices
-        .iter()
-        .map(|index| format!("[0:a:{index}]"))
-        .collect();
-    format!(
-        "{inputs}amix=inputs={}:duration=longest:normalize=0,astats=measure_perchannel=none:measure_overall=Peak_level[aout]",
-        audio_indices.len()
-    )
+    let count = audio_indices.len();
+    filter.push_str(&format!(
+        "{inputs}amix=inputs={count}:duration=longest:normalize=0"
+    ));
+    if gains_db.iter().any(Option::is_some) {
+        filter.push_str(&format!(",volume=1/{count}"));
+    }
+    filter.push_str("[aout]");
+    filter
 }
 
 fn should_peak_normalize_audio(opts: &CompressOptions) -> bool {
@@ -2349,14 +2345,18 @@ fn peak_normalization_filter(gain_db: f64) -> String {
     format!("volume={gain_db:.6}dB")
 }
 
-fn measure_audio_peak_gain_db(opts: &CompressOptions, job_id: u64) -> Result<Option<f64>, String> {
+fn measure_audio_peak_gain_db(
+    opts: &CompressOptions,
+    job_id: u64,
+    audio_map: String,
+) -> Result<Option<f64>, String> {
     if was_cancelled(job_id) {
         return Err("Cancelled".to_string());
     }
 
     let duration = format!("{:.3}", opts.end_time - opts.start_time);
     let start_time = format!("{:.3}", opts.start_time);
-    let mut cmd_args = vec![
+    let cmd_args = vec![
         "-hide_banner".to_string(),
         "-nostdin".to_string(),
         "-ss".to_string(),
@@ -2368,24 +2368,14 @@ fn measure_audio_peak_gain_db(opts: &CompressOptions, job_id: u64) -> Result<Opt
         "-vn".to_string(),
         "-sn".to_string(),
         "-dn".to_string(),
+        "-map".to_string(),
+        audio_map,
+        "-af".to_string(),
+        "volumedetect".to_string(),
+        "-f".to_string(),
+        "null".to_string(),
+        "-".to_string(),
     ];
-    if should_merge_audio(opts) {
-        // Measure the mixed stream so peak normalization targets the level
-        // listeners will actually hear, not the loudest single track.
-        let audio_indices = opts.audio_track_indices.as_deref().unwrap_or(&[]);
-        cmd_args.extend([
-            "-filter_complex".to_string(),
-            merged_audio_peak_filter(audio_indices),
-            "-map".to_string(),
-            "[aout]".to_string(),
-        ]);
-    } else {
-        for audio_map in selected_audio_maps(opts.audio_track_indices.as_deref()) {
-            cmd_args.extend(["-map".to_string(), audio_map]);
-        }
-        cmd_args.extend(["-af".to_string(), "volumedetect".to_string()]);
-    }
-    cmd_args.extend(["-f".to_string(), "null".to_string(), "-".to_string()]);
 
     let mut cmd = Command::new("ffmpeg");
     cmd.args(&cmd_args)
@@ -2455,14 +2445,19 @@ fn measure_audio_peak_gain_db(opts: &CompressOptions, job_id: u64) -> Result<Opt
     parse_max_volume_db(&output.stderr).map(peak_normalization_gain_db)
 }
 
-async fn analyze_audio_peak_gain_db(
+async fn analyze_audio_peak_gains_db(
     opts: &CompressOptions,
     job_id: u64,
-) -> Result<Option<f64>, String> {
+) -> Result<Vec<Option<f64>>, String> {
     let opts = opts.clone();
-    tokio::task::spawn_blocking(move || measure_audio_peak_gain_db(&opts, job_id))
-        .await
-        .map_err(|error| format!("Audio peak analysis worker failed: {error}"))?
+    tokio::task::spawn_blocking(move || {
+        selected_audio_maps(opts.audio_track_indices.as_deref())
+            .into_iter()
+            .map(|audio_map| measure_audio_peak_gain_db(&opts, job_id, audio_map))
+            .collect()
+    })
+    .await
+    .map_err(|error| format!("Audio peak analysis worker failed: {error}"))?
 }
 
 async fn run_ffmpeg_attempt(
@@ -2700,7 +2695,7 @@ async fn run_ffmpeg_pass(
             let audio_indices = opts.audio_track_indices.as_deref().unwrap_or(&[]);
             cmd_args.extend([
                 "-filter_complex".into(),
-                merged_audio_filter(audio_indices, context.audio_gain_db),
+                merged_audio_filter(audio_indices, &context.audio_gains_db),
                 "-map".into(),
                 "[aout]".into(),
                 "-c:a".into(),
@@ -2717,8 +2712,13 @@ async fn run_ffmpeg_pass(
                     cmd_args.extend(["-map".into(), audio_map]);
                 }
                 cmd_args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "128k".into()]);
-                if let Some(gain_db) = context.audio_gain_db {
-                    cmd_args.extend(["-af".into(), peak_normalization_filter(gain_db)]);
+                for (ordinal, gain_db) in context.audio_gains_db.iter().enumerate() {
+                    if let Some(gain_db) = gain_db {
+                        cmd_args.extend([
+                            format!("-filter:a:{ordinal}"),
+                            peak_normalization_filter(*gain_db),
+                        ]);
+                    }
                 }
             }
         }
@@ -3150,7 +3150,7 @@ async fn try_lossless_trim(
                 clip_duration: attempt_opts.end_time - attempt_opts.start_time,
                 job_id,
                 emit_progress: true,
-                audio_gain_db: None,
+                audio_gains_db: Vec::new(),
                 batch: None,
                 // The lossless branch applies its own faststart gate and
                 // ignores this flag; each candidate writes a deliverable
@@ -3414,7 +3414,7 @@ async fn run_batch_item(
     let mut best_fit_bitrate_k = None;
     let mut seen_attempts: HashSet<(String, u32, bool)> = HashSet::new();
 
-    let audio_gain_db = if should_peak_normalize_audio(&opts) {
+    let audio_gains_db = if should_peak_normalize_audio(&opts) {
         emit_batch_progress(
             app,
             &context,
@@ -3429,8 +3429,8 @@ async fn run_batch_item(
                 video_bitrate_k: Some(attempt.video_bitrate_k),
             },
         );
-        match analyze_audio_peak_gain_db(&opts, job_id).await {
-            Ok(gain_db) => gain_db,
+        match analyze_audio_peak_gains_db(&opts, job_id).await {
+            Ok(gains_db) => gains_db,
             Err(error) => {
                 if is_resource_contention_error(&error) {
                     mark_batch_resource_contention(&context);
@@ -3445,11 +3445,11 @@ async fn run_batch_item(
                 vidcord_log(&format!(
                     "Audio peak analysis failed; encoding without normalization gain: {error}"
                 ));
-                None
+                Vec::new()
             }
         }
     } else {
-        None
+        Vec::new()
     };
 
     if should_preflight_standard_size(&opts, target_bytes, clip_duration) {
@@ -3478,7 +3478,7 @@ async fn run_batch_item(
                 clip_duration,
                 job_id,
                 emit_progress: false,
-                audio_gain_db,
+                audio_gains_db: audio_gains_db.clone(),
                 batch: Some(context.clone()),
                 // Template for the size preflight; the estimator marks its
                 // own sample context non-final before running.
@@ -3593,7 +3593,7 @@ async fn run_batch_item(
                 clip_duration,
                 job_id,
                 emit_progress: true,
-                audio_gain_db,
+                audio_gains_db: audio_gains_db.clone(),
                 batch: Some(context.clone()),
                 output_needs_faststart: true,
                 encode_threads,
@@ -4159,7 +4159,7 @@ pub async fn compress_video(app: AppHandle, opts: CompressOptions) -> Result<Str
     let mut seen_attempts: std::collections::HashSet<(String, u32, bool)> =
         std::collections::HashSet::new();
 
-    let audio_gain_db = if should_peak_normalize_audio(&opts) {
+    let audio_gains_db = if should_peak_normalize_audio(&opts) {
         let _ = app.emit(
             "compress-progress",
             serde_json::json!({
@@ -4173,8 +4173,8 @@ pub async fn compress_video(app: AppHandle, opts: CompressOptions) -> Result<Str
                 "gif_mode": false
             }),
         );
-        match analyze_audio_peak_gain_db(&opts, job_id).await {
-            Ok(gain_db) => gain_db,
+        match analyze_audio_peak_gains_db(&opts, job_id).await {
+            Ok(gains_db) => gains_db,
             Err(error) if error == "Cancelled" => {
                 vidcord_log("Compression cancelled during audio peak analysis.");
                 remove_partial_output(&opts.output_path);
@@ -4195,11 +4195,11 @@ pub async fn compress_video(app: AppHandle, opts: CompressOptions) -> Result<Str
                 vidcord_log(&format!(
                     "Audio peak analysis failed; encoding without normalization gain: {error}"
                 ));
-                None
+                Vec::new()
             }
         }
     } else {
-        None
+        Vec::new()
     };
 
     if opts.gif_mode
@@ -4233,7 +4233,7 @@ pub async fn compress_video(app: AppHandle, opts: CompressOptions) -> Result<Str
                             clip_duration: sample_duration,
                             job_id,
                             emit_progress: false,
-                            audio_gain_db: None,
+                            audio_gains_db: Vec::new(),
                             batch: None,
                             // Sizing sample in a temporary output; discarded.
                             output_needs_faststart: false,
@@ -4334,7 +4334,7 @@ pub async fn compress_video(app: AppHandle, opts: CompressOptions) -> Result<Str
                 clip_duration,
                 job_id,
                 emit_progress: false,
-                audio_gain_db,
+                audio_gains_db: audio_gains_db.clone(),
                 batch: None,
                 // Template for the size preflight; the estimator marks its
                 // own sample context non-final before running.
@@ -4454,7 +4454,7 @@ pub async fn compress_video(app: AppHandle, opts: CompressOptions) -> Result<Str
                 clip_duration,
                 job_id,
                 emit_progress: true,
-                audio_gain_db,
+                audio_gains_db: audio_gains_db.clone(),
                 batch: None,
                 output_needs_faststart: true,
                 encode_threads: None,
@@ -5270,18 +5270,17 @@ mod tests {
     }
 
     #[test]
-    fn merged_audio_filter_mixes_selected_tracks_at_full_level() {
+    fn merged_audio_filter_applies_each_gain_before_mixing() {
         assert_eq!(
-            merged_audio_filter(&[0, 2], None),
+            merged_audio_filter(&[0, 2], &[]),
             "[0:a:0][0:a:2]amix=inputs=2:duration=longest:normalize=0[aout]"
         );
         assert_eq!(
-            merged_audio_filter(&[1, 0, 3], Some(-3.5)),
-            "[0:a:1][0:a:0][0:a:3]amix=inputs=3:duration=longest:normalize=0,volume=-3.500000dB[aout]"
-        );
-        assert_eq!(
-            merged_audio_peak_filter(&[0, 1]),
-            "[0:a:0][0:a:1]amix=inputs=2:duration=longest:normalize=0,astats=measure_perchannel=none:measure_overall=Peak_level[aout]"
+            merged_audio_filter(&[1, 0, 3], &[Some(3.5), None, Some(12.0)]),
+            concat!(
+                "[0:a:1]volume=3.500000dB[anorm0];[0:a:3]volume=12.000000dB[anorm2];",
+                "[anorm0][0:a:0][anorm2]amix=inputs=3:duration=longest:normalize=0,volume=1/3[aout]"
+            )
         );
     }
 

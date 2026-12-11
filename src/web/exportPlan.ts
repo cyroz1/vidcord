@@ -348,43 +348,33 @@ export function canSeekInputForCodec(codec: string | null, startTime: number): b
   return startTime >= 8 && codec !== null && INPUT_SEEK_CODECS.has(codec);
 }
 
-/**
- * Filter graph that mixes the selected tracks into one output stream.
- * `normalize=0` keeps each track at its own level: amix's default
- * normalization scales every input by 1/inputs, which would make a merged
- * track unexpectedly quiet. `duration=longest` keeps the full length of
- * the longest track instead of cutting at the shortest.
- */
+/** Mix full-level inputs by default. Use fixed headroom when inputs have been normalized. */
 export function buildAudioMixFilter(
   audioTrackIndices: readonly number[],
-  tailFilter: string | null = null
+  normalizeFilters: readonly string[] = []
 ): string {
-  const inputs = audioTrackIndices.map((index) => `[0:a:${index}]`).join("");
-  const mix = `${inputs}amix=inputs=${audioTrackIndices.length}:duration=longest:normalize=0`;
-  return `${tailFilter ? `${mix},${tailFilter}` : mix}[aout]`;
-}
-
-function buildAudioPeakMixFilter(
-  audioTrackIndices: readonly number[],
-  trimFilter: string | null
-): string {
-  if (!trimFilter) {
-    const inputs = audioTrackIndices.map((index) => `[0:a:${index}]`).join("");
-    return `${inputs}amix=inputs=${audioTrackIndices.length}:duration=longest:normalize=0,astats=measure_perchannel=none:measure_overall=Peak_level[aout]`;
-  }
-  const chains = audioTrackIndices.map(
-    (index, ordinal) => `[0:a:${index}]${trimFilter}[atrim${ordinal}]`
+  const chains: string[] = [];
+  const inputs = audioTrackIndices.map((index, ordinal) => {
+    const input = `[0:a:${index}]`;
+    const filter = normalizeFilters[ordinal];
+    if (!filter) return input;
+    const output = `[anorm${ordinal}]`;
+    chains.push(`${input}${filter}${output}`);
+    return output;
+  });
+  const count = audioTrackIndices.length;
+  const headroom = chains.length > 0 ? `,volume=1/${count}` : "";
+  chains.push(
+    `${inputs.join("")}amix=inputs=${count}:duration=longest:normalize=0${headroom}[aout]`
   );
-  const inputs = audioTrackIndices.map((_, ordinal) => `[atrim${ordinal}]`).join("");
-  return `${chains.join(";")};${inputs}amix=inputs=${audioTrackIndices.length}:duration=longest:normalize=0,astats=measure_perchannel=none:measure_overall=Peak_level[aout]`;
+  return chains.join(";");
 }
 
 export function buildAudioPeakAnalysisArgs(
   inputName: string,
   plan: ExportPlan,
-  audioTrackIndices: readonly number[] = [0],
-  seekInput = false,
-  mergeAudio = false
+  audioTrackIndex = 0,
+  seekInput = false
 ): string[] {
   // Re-encoded browser passes open the source before applying the selected range.
   // Input-side seeking can hand the AV1 decoder a packet without its sequence header.
@@ -394,34 +384,15 @@ export function buildAudioPeakAnalysisArgs(
   const peakFilter = needsTrim
     ? `atrim=start=${plan.startTime.toFixed(3)}:end=${plan.endTime.toFixed(3)},volumedetect`
     : "volumedetect";
-  const base = [
+  return [
     ...(seekInput ? [...seek, ...input] : [...input, ...seek]),
     "-t",
     plan.selectedDuration.toFixed(3),
     "-vn",
     "-sn",
     "-dn",
-  ];
-  if (mergeAudio && audioTrackIndices.length > 1) {
-    // Measure the mixed stream so peak normalization targets the level
-    // listeners will actually hear, not the loudest single track.
-    const trimFilter = needsTrim
-      ? `atrim=start=${plan.startTime.toFixed(3)}:end=${plan.endTime.toFixed(3)}`
-      : null;
-    return [
-      ...base,
-      "-filter_complex",
-      buildAudioPeakMixFilter(audioTrackIndices, trimFilter),
-      "-map",
-      "[aout]",
-      "-f",
-      "null",
-      "-",
-    ];
-  }
-  return [
-    ...base,
-    ...audioTrackIndices.flatMap((index) => ["-map", `0:a:${index}?`]),
+    "-map",
+    `0:a:${audioTrackIndex}?`,
     "-af",
     peakFilter,
     "-f",
@@ -437,7 +408,7 @@ export function buildCompressionArgs(
   settings: BrowserSettings,
   plan: ExportPlan,
   bitrateKbps: number | null,
-  audioGainDb: number | null = null,
+  audioGainsDb: readonly (number | null)[] | null = null,
   isMobile = false,
   audioTrackSelection: readonly number[] | null = null
 ): string[] {
@@ -479,35 +450,25 @@ export function buildCompressionArgs(
     metadata,
     settings.removeAudio
   );
+  const normalizeFilters = settings.audioNormalize
+    ? selectedAudioTrackIndices.map((_, ordinal) => {
+        const gain = audioGainsDb?.[ordinal];
+        return gain == null ? "loudnorm=I=-14:TP=0.0:LRA=11" : peakNormalizationFilter(gain);
+      })
+    : [];
   if (selectedAudioTrackIndices.length === 0) {
     args.push("-an");
   } else if (settings.audioMergeTracks && selectedAudioTrackIndices.length > 1) {
-    const normalizeFilter = settings.audioNormalize
-      ? audioGainDb === null
-        ? "loudnorm=I=-14:TP=0.0:LRA=11"
-        : peakNormalizationFilter(audioGainDb)
-      : null;
-    args.push(
-      "-filter_complex",
-      buildAudioMixFilter(selectedAudioTrackIndices, normalizeFilter),
-      "-map",
-      "[aout]",
-      "-c:a",
-      "aac",
-      "-b:a",
-      "128k"
-    );
+    args.push("-filter_complex", buildAudioMixFilter(selectedAudioTrackIndices, normalizeFilters));
+    args.push("-map", "[aout]", "-c:a", "aac", "-b:a", "128k");
   } else {
     for (const index of selectedAudioTrackIndices) {
       args.push("-map", `0:a:${index}?`);
     }
     args.push("-c:a", "aac", "-b:a", "128k");
-    if (settings.audioNormalize) {
-      args.push(
-        "-af",
-        audioGainDb === null ? "loudnorm=I=-14:TP=0.0:LRA=11" : peakNormalizationFilter(audioGainDb)
-      );
-    }
+    normalizeFilters.forEach((filter, ordinal) => {
+      args.push(`-filter:a:${ordinal}`, filter);
+    });
   }
   args.push(
     "-movflags",

@@ -232,7 +232,7 @@ describe("browser export planning", () => {
       { ...settings, audioNormalize: true },
       plan,
       3_000,
-      2
+      [2]
     );
     expect(analysis[analysis.indexOf("-af") + 1]).toContain("volumedetect");
     expect(analysis.indexOf("-i")).toBeLessThan(analysis.indexOf("-ss"));
@@ -241,7 +241,7 @@ describe("browser export planning", () => {
     // so the atrim with absolute source times is what actually bounds the
     // analyzed window. Pin it: dropping it re-analyzes from the file start.
     expect(analysis[analysis.indexOf("-af") + 1]).toBe("atrim=start=2.000:end=20.000,volumedetect");
-    const seekedAnalysis = buildAudioPeakAnalysisArgs("input.mp4", plan, [0], true);
+    const seekedAnalysis = buildAudioPeakAnalysisArgs("input.mp4", plan, 0, true);
     expect(seekedAnalysis.indexOf("-ss")).toBeLessThan(seekedAnalysis.indexOf("-i"));
     expect(seekedAnalysis[seekedAnalysis.indexOf("-af") + 1]).toBe("volumedetect");
     expect(normalized).toContain("volume=2.000000dB");
@@ -304,42 +304,53 @@ describe("browser export planning", () => {
     expect(separateArgs).toContain("0:a:0?");
     expect(separateArgs).toContain("0:a:1?");
 
-    // Peak normalization chains onto the mix instead of using -af.
-    const normalizedMerged = buildCompressionArgs(
-      "input.mp4",
-      "output.mp4",
-      multiTrackMetadata,
-      { ...merging, audioNormalize: true },
-      mergedPlan,
-      3_000,
-      2,
-      false,
-      [0, 1]
-    );
-    expect(normalizedMerged[normalizedMerged.indexOf("-filter_complex") + 1]).toBe(
-      "[0:a:0][0:a:1]amix=inputs=2:duration=longest:normalize=0,volume=2.000000dB[aout]"
-    );
     expect(buildAudioMixFilter([2, 0])).toBe(
       "[0:a:2][0:a:0]amix=inputs=2:duration=longest:normalize=0[aout]"
     );
+  });
 
-    // Peak analysis measures the mixed stream, trimming each input first
-    // when the analysis window does not use an input-side seek.
-    const mergedAnalysis = buildAudioPeakAnalysisArgs("input.mp4", mergedPlan, [0, 1], false, true);
-    expect(mergedAnalysis[mergedAnalysis.indexOf("-filter_complex") + 1]).toBe(
-      "[0:a:0]atrim=start=2.000:end=20.000[atrim0];[0:a:1]atrim=start=2.000:end=20.000[atrim1];[atrim0][atrim1]amix=inputs=2:duration=longest:normalize=0,astats=measure_perchannel=none:measure_overall=Peak_level[aout]"
-    );
-    expect(mergedAnalysis).toContain("[aout]");
-    const seekedMergedAnalysis = buildAudioPeakAnalysisArgs(
-      "input.mp4",
-      mergedPlan,
-      [0, 1],
-      true,
-      true
-    );
-    expect(seekedMergedAnalysis[seekedMergedAnalysis.indexOf("-filter_complex") + 1]).toBe(
-      "[0:a:0][0:a:1]amix=inputs=2:duration=longest:normalize=0,astats=measure_perchannel=none:measure_overall=Peak_level[aout]"
-    );
+  it.each([false, true])("normalizes tracks individually with merge set to %s", async (merge) => {
+    const analyzedTracks: string[] = [];
+    let encodeArgs: string[] = [];
+    const engine = {
+      run: async (_file: File, argsForInput: (inputName: string) => string[]) => {
+        const args = argsForInput("input.mp4");
+        const track = args[args.indexOf("-map") + 1];
+        analyzedTracks.push(track);
+        return `[volumedetect] max_volume: ${track === "0:a:1?" ? "-12.0" : "-3.0"} dB`;
+      },
+      transcode: async (_file: File, argsForInput: (inputName: string) => string[]) => {
+        encodeArgs = argsForInput("input.mp4");
+        return new Uint8Array([1]);
+      },
+    } as unknown as BrowserFfmpegEngine;
+    await exportBrowserFile({
+      engine,
+      file: { name: "capture.mp4" } as File,
+      metadata: { ...metadata, audioTrackCount: 2 },
+      settings: normalizeBrowserSettings({
+        mode: "advanced",
+        advancedTargetSize: "",
+        audioNormalize: true,
+        audioMergeTracks: merge,
+      }),
+      audioTrackSelection: [1, 0],
+      mode: "advanced",
+      startTime: 2,
+      endTime: 20,
+    });
+
+    expect(analyzedTracks).toEqual(["0:a:0?", "0:a:1?"]);
+    if (merge) {
+      expect(encodeArgs[encodeArgs.indexOf("-filter_complex") + 1]).toBe(
+        "[0:a:0]volume=3.000000dB[anorm0];[0:a:1]volume=12.000000dB[anorm1];" +
+          "[anorm0][anorm1]amix=inputs=2:duration=longest:normalize=0,volume=1/2[aout]"
+      );
+    } else {
+      expect(encodeArgs.indexOf("0:a:0?")).toBeLessThan(encodeArgs.indexOf("0:a:1?"));
+      expect(encodeArgs[encodeArgs.indexOf("-filter:a:0") + 1]).toBe("volume=3.000000dB");
+      expect(encodeArgs[encodeArgs.indexOf("-filter:a:1") + 1]).toBe("volume=12.000000dB");
+    }
   });
 
   it("uses literal encoded heights and applies Advanced FPS without source metadata", () => {

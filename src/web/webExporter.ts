@@ -350,7 +350,7 @@ export async function exportBrowserFile({
 
     const maximumAttempts = mode === "gif" ? 4 : plan.targetSizeMb === null ? 1 : 4;
     let bitrate = plan.bitrateKbps;
-    let audioGainDb: number | null = null;
+    const audioGainsDb: (number | null)[] = [];
     let normalizationSkipped = false;
     let audioRemovedForCompatibility = false;
     let bestBytes: Uint8Array<ArrayBuffer> | null = null;
@@ -381,45 +381,34 @@ export async function exportBrowserFile({
 
     if (shouldAnalyzeAudio) {
       onProgress?.(0, "Analyzing audio peak…", { start: 0, end: analysisEnd });
-      const attemptAnalysis = async (): Promise<number | null> => {
-        const analysisLog = await runFile(
-          (inputName) =>
-            buildAudioPeakAnalysisArgs(
-              inputName,
-              plan,
-              selectedAudioTrackIndices,
-              canSeekInput,
-              settings.audioMergeTracks
-            ),
-          operationProgressHandler(
-            onProgress,
-            0,
-            analysisEnd,
-            "Analyzing audio peak…",
-            plan.selectedDuration,
-            metadata.duration
-          )
-        );
-        return parsePeakNormalizationGain(analysisLog);
-      };
-      try {
-        audioGainDb = await attemptAnalysis();
-      } catch (error: unknown) {
-        if (String(error).toLowerCase().includes("cancel")) throw error;
-        if (isEncoderStallError(error)) {
-          // A stall kills the session: swallowing it here would continue
-          // on a dead worker and surface a fake cancellation from the
-          // next phase. Recover and retry the analysis once instead.
-          if (await recoverFromStall()) {
-            audioGainDb = await attemptAnalysis();
+      const trackSpan = analysisEnd / selectedAudioTrackIndices.length;
+      for (const [ordinal, trackIndex] of selectedAudioTrackIndices.entries()) {
+        const attemptAnalysis = async (): Promise<number | null> => {
+          const analysisLog = await runFile(
+            (inputName) => buildAudioPeakAnalysisArgs(inputName, plan, trackIndex, canSeekInput),
+            operationProgressHandler(
+              onProgress,
+              ordinal * trackSpan,
+              (ordinal + 1) * trackSpan,
+              "Analyzing audio peak…",
+              plan.selectedDuration,
+              metadata.duration
+            )
+          );
+          return parsePeakNormalizationGain(analysisLog);
+        };
+        try {
+          audioGainsDb.push(await attemptAnalysis());
+        } catch (error: unknown) {
+          if (String(error).toLowerCase().includes("cancel")) throw error;
+          if (isEncoderStallError(error)) {
+            // A stall kills the session. Recover before retrying this track.
+            if (!(await recoverFromStall())) throw error;
+            audioGainsDb.push(await attemptAnalysis());
           } else {
-            throw error;
+            // Let the encoder try loudnorm for this track if peak analysis failed.
+            audioGainsDb.push(null);
           }
-        } else {
-          // Keep the export usable when a browser FFmpeg build cannot expose an
-          // audio stream for analysis. The encode below will try loudnorm first,
-          // then retry without an audio filter if that fallback is unavailable.
-          audioGainDb = null;
         }
       }
       onProgress?.(analysisEnd, "Preparing encoder…", { start: analysisEnd, end: 1 });
@@ -498,7 +487,7 @@ export async function exportBrowserFile({
                   settings,
                   samplePlan,
                   currentBitrate,
-                  audioGainDb,
+                  audioGainsDb,
                   preferFastEncode,
                   selectedAudioTrackIndices
                 ),
@@ -609,7 +598,10 @@ export async function exportBrowserFile({
           throw error;
         }
       }
-      const transcode = (encodeSettings: BrowserSettings, gainDb: number | null) => {
+      const transcode = (
+        encodeSettings: BrowserSettings,
+        gainsDb: readonly (number | null)[] | null
+      ) => {
         if (paletteName) {
           onProgress?.(renderStart, encodingStatus, { start: renderStart, end: attemptEnd });
         }
@@ -631,7 +623,7 @@ export async function exportBrowserFile({
                   encodeSettings,
                   plan,
                   bitrate,
-                  gainDb,
+                  gainsDb,
                   preferFastEncode,
                   selectedAudioTrackIndices
                 ),
@@ -656,7 +648,7 @@ export async function exportBrowserFile({
         try {
           bytes = await transcode(
             encodeSettings,
-            normalizationSkipped || audioRemovedForCompatibility ? null : audioGainDb
+            normalizationSkipped || audioRemovedForCompatibility ? null : audioGainsDb
           );
           break;
         } catch (error: unknown) {
