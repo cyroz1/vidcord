@@ -468,7 +468,8 @@ Audio-track selection retains separate AAC streams at 128 kbps each by default. 
 `audio_merge_tracks` setting instead mixes the selected tracks into one 128 kbps stream through an
 `amix` filter graph with `normalize=0` (tracks keep their own levels) and `duration=longest`; the
 merged stream budgets as one track (`effectiveAudioTrackCount` in `audioTracks.ts`), and peak
-normalization measures the mixed stream. Merging applies only to re-encodes with two or more
+normalization measures each selected track over the export range before mixing.
+A normalized mix applies fixed headroom for the combined signal. Merging applies only to re-encodes with two or more
 selected tracks, in both the desktop (`run_ffmpeg_pass` in `compression.rs`) and browser
 (`buildCompressionArgs` in `exportPlan.ts`) paths. `audioTracks.ts` chooses the first track unless a later track has at least 20% more estimated
 data, and budgets every selected stream. Preview plays only the first selected track when the
@@ -599,8 +600,8 @@ file through a loopback-only HTTP endpoint with byte-range support and bounded r
 headers, and socket timeouts. Opening a source validates Tauri's asset scope and creates an
 unguessable capability URL; HTTP requests cannot name filesystem paths. Keep exact Host validation,
 source-specific revocation, and stale frontend preparation cleanup. On macOS, H.264 and HEVC MKV
-inputs use the same server for a private temporary MP4 made by copying the full video and audio
-streams. Export and trim still use the original path. Other desktop sources retain their scoped
+inputs use the same server for a private temporary MP4 made by copying the video stream. FFmpeg attempts to copy the audio streams
+and retries with AAC audio when copying fails. Export and trim still use the original path. Other desktop sources retain their scoped
 asset protocol URLs.
 
 ### Settings

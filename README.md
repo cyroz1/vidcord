@@ -31,10 +31,10 @@ folder picker, and file-manager context menus, plus Open With, command-line file
 arguments, second-instance forwarding, per-video batch trims, native output
 handling, and native parallel workers. You can also paste a video from the
 clipboard (Ctrl+V / Cmd+V or the Paste Video button) and load the latest
-recording with the Latest Recording button, which checks dedicated capture folders before
-falling back to Videos and its immediate subfolders. On macOS, it checks the top level of
-Pictures and Desktop as a last resort. Folder imports scan subfolders up to a safety limit, queue supported videos, report skipped files, and warn when a
-large scan stops before it reaches every item.
+recording with the Latest Recording button, which checks dedicated capture folders before falling back to the system video folder and its immediate subfolders.
+On macOS, the last search covers the top level of Pictures and Desktop. Folder
+imports scan subfolders up to a safety limit, queue supported videos, report
+skipped files, and warn when a large scan stops early.
 
 The native desktop app imports **MP4, MOV, MKV, AVI, WebM, FLV, and WMV**;
 codec support within those containers depends on your system [FFmpeg](https://ffmpeg.org) install. It
@@ -186,9 +186,10 @@ and retry oversized results with safer bitrates and CPU fallback.
   in Advanced mode; each selected track is encoded at 128 kbps and included in
   the video bitrate budget. Both editions can instead merge the selected tracks
   into one mixed track, which reserves a single 128 kbps stream in the budget.
-  Browser Advanced shows track choices when its media
-  APIs expose them, otherwise it keeps the first stream. Preview plays only the
-  first selected track.
+  When peak normalization is enabled, each selected track is measured and adjusted
+  before mixing, with headroom for the combined stream. Browser Advanced shows
+  track choices when its media APIs expose them and otherwise keeps the first stream.
+  Preview plays only the first selected track.
 - **Frame snapshots** — save the current frame as a full-resolution PNG with the preview overlay.
   Desktop snapshots preserve the pixel dimensions of the selected frame or crop for PNGs up to
   128 MiB, and follow the configured output destination, completion action, and separate close-app
@@ -221,7 +222,8 @@ and retry oversized results with safer bitrates and CPU fallback.
   on Windows, macOS, and Linux. Snapshots capture the displayed video frame. Format support depends
   on the platform media engine; Linux packages install GStreamer plugins through the system package
   manager, while AppImages bundle GStreamer for WebKitGTK playback. On macOS, Vidcord prepares
-  a temporary MP4 preview for compatible H.264 and HEVC MKV files without re-encoding.
+  a temporary MP4 preview for compatible H.264 and HEVC MKV files. It copies the video
+  stream and converts the audio to AAC if MP4 cannot accept the original audio.
 - **Desktop hardware acceleration**, auto-detected at startup:
   - NVIDIA NVENC (`h264_nvenc`, `hevc_nvenc`)
   - AMD AMF (`h264_amf`, `hevc_amf`)
@@ -344,8 +346,10 @@ If a browser audio decoder or filter is incompatible, the exporter can retry
 without normalization or audio and reports that change. A worker that stops
 responding for four minutes is stopped, with one automatic export retry.
 
-The browser encoder is intentionally fixed to `libx264` in WebAssembly. Advanced
-mode can set a custom target size, resolution, and FPS, and can select source
+The browser encoder uses `libx264` in WebAssembly. The hosted editor uses the
+multithreaded encoder when the page is cross-origin isolated and the single-threaded
+encoder otherwise. Advanced mode can set a custom target size, resolution,
+and FPS, and can select source
 audio tracks when browser media APIs expose them. Otherwise, re-encoded exports
 use the first audio stream exposed by the browser. Lossless Trim copies the source streams at
 locally discovered keyframes and can omit audio streams with `-an`. Keyframe

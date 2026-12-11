@@ -9,7 +9,9 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 - The audio track picker can now merge the selected tracks into a single mixed track
   instead of keeping them as separate streams, on both the desktop app and the browser
-  editor. Merging is opt-in; the default still keeps each selected track separate.
+  editor. Merging is opt-in, and the default keeps each selected track separate.
+  With peak normalization enabled, each selected track is adjusted before mixing,
+  and the mix leaves headroom for the combined signal.
 
 ### Desktop interface
 
@@ -20,11 +22,12 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
   button on the start screen. Files copied in Explorer or Finder load in place; a video copied
   from a browser or chat app is staged automatically and loads the same way.
 - A new Latest Recording button on the start screen checks dedicated capture folders first, then
-  falls back to Videos and its immediate subfolders for tools such as OBS. On macOS, Pictures
-  and Desktop are checked as a last resort.
+  falls back to the system video folder and its immediate subfolders for tools such as OBS.
+  On macOS, the last search covers the top level of Pictures and Desktop.
 - Batch mode's encoding settings row now stacks the Encoder caption above its select, aligned
   with the Discord target, Crop, and FPS fields, and long encoder names no longer run under
   the dropdown chevron.
+- Preview snapshots wait for the requested frame after a seek.
 - Fixed the preview play control on Linux, where it could stay on Play while the video was
   already playing, so pressing it again restarted the segment instead of stopping it.
 
@@ -55,6 +58,10 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 ### Feedback
 
 - Feedback submissions work with the aggregate send quota enabled.
+
+### Dependencies
+
+- Updated JavaScript and Rust dependencies to address security advisories.
 
 ## v7.8
 

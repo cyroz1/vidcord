@@ -36,7 +36,11 @@ routes, FFmpeg workers, and WASM before Tauri embeds `dist/`.
    reports unreadable/skipped items. A scan stops at
    100,000 entries; `truncated` and `superseded` results must remain visible as
    incomplete. See [files.rs](../src-tauri/src/commands/files.rs) and
-   [importSummary.ts](../src/importSummary.ts).
+   [importSummary.ts](../src/importSummary.ts). Paste Video also routes through
+   import expansion. It opens copied file paths directly and stages clipboard
+   video data temporarily. Latest Recording searches dedicated capture folders,
+   then the system video folder and its immediate subfolders. On macOS, the
+   final fallback scans the top level of Pictures and Desktop.
 2. [ffmpeg.rs](../src-tauri/src/ffmpeg.rs) probes media through generation-owned,
    bounded FFprobe children. Batch probing runs at most two children together.
    Imported metadata includes display dimensions, bitrate, frame rate, audio
@@ -48,9 +52,9 @@ routes, FFmpeg workers, and WASM before Tauri embeds `dist/`.
    bytes over loopback with range requests, exact Host validation, scope checks,
    random capability URLs, and file identity checks. Registrations are revoked
    on release/reload, capped at 16, and requests at eight concurrently. This is
-   also used on macOS for supported MKV inputs, where FFmpeg copies the full video and audio
-   streams into a temporary MP4. Export uses the original file. The player retains one latest request while the decoder
-   is busy, including across repeated drags. Drag updates can use an approximate
+   also used on macOS for supported MKV inputs, where FFmpeg copies video to a temporary MP4 and retries with AAC if audio stream
+   copy fails. Export uses the original file. The player retains the latest request
+   while the decoder is busy, including across repeated drags. Drag updates can use an approximate
    media seek when supported. Pointer release queues the exact final time.
 4. [compression.rs](../src-tauri/src/commands/compression.rs) owns the encode
    job, its children, output reservation, retries, size measurements, and native
@@ -130,6 +134,10 @@ up to 240. [webSettings.ts](../src/web/webSettings.ts) normalizes current
 settings under `vidcord.browser.settings.v2`, with a v1 fallback. There are no
 named browser presets.
 
+The hosted page requests cross-origin isolation through its response headers.
+The engine selects the multithreaded WASM core when isolation is available and
+the single-threaded core otherwise.
+
 Engine sessions mount input read-only using WORKERFS and use generated internal
 names. Load cancellation has a generation token and a two-minute deadline.
 Worker requests have a four-minute silence watchdog covering encoding, input
@@ -149,7 +157,7 @@ pressure. Structured FFmpeg reports supply output time, frame count, speed, and
 bytes. Phases without a usable measurement show elapsed time and indeterminate
 progress. The first encode receives most of the bar, with the rest reserved
 for size retries, checks, and delivery. Trims starting eight seconds or later
-use input seeking when the WASM probe identifies H.264. Other codecs decode
+use input seeking when the WASM probe identifies H.264, HEVC, or VP9. Other codecs decode
 from the start where accurate re-encoding depends on initial stream headers.
 Mobile exports limit optional quality-fill passes within the chosen size cap.
 

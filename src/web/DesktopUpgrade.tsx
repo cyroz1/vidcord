@@ -949,13 +949,14 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
           <div>
             <strong>Know the limits</strong>
             <span>
-              Files must be browser-readable and 512 MB or less. Re-encodes use fixed libx264 and
-              the first audio track. Batch supports 12 full-length files on one Compress profile;
-              keyframe search is capped at 60 seconds or 100,000 keys. Desktop adds GPU/encoder
-              choice, track mixing, presets, native folders and completion actions, Open With,
-              notifications, Dock/taskbar progress, and updates. Browser exports show encoder-load
-              and stage progress, warn before exports that may need substantial memory, and use a
-              faster x264 preset on phones.
+              Files must be browser-readable and 512 MB or less. Re-encodes use libx264. Advanced
+              can select and mix audio tracks when the browser exposes them. Batch supports 12
+              full-length files on one Compress profile; keyframe search is capped at 60 seconds or
+              100,000 keys. Desktop adds GPU/encoder choice, full source-track selection, presets,
+              native folders and completion actions, Open With, notifications, Dock/taskbar
+              progress, and updates. Browser exports show encoder-load and stage progress, warn
+              before exports that may need substantial memory, and use a faster x264 preset on
+              phones.
             </span>
           </div>
         </div>
@@ -1079,14 +1080,14 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
 
       <DetailSection
         title="Simple when you want it. Precise when you need it."
-        copy="Both editions offer crop, size, resolution, FPS, and audio controls. Browser Advanced shows source-track choices when its media APIs expose them, and preview plays only the first selected track. Desktop adds encoder selection, full source-track mixing, presets, native destinations, copy/reveal/no-action completion choices, and an optional close-after-export setting."
+        copy="Both editions offer crop, size, resolution, FPS, and audio controls. Both editions can mix selected source tracks into one. Browser track choices depend on the media APIs, and preview plays only the first selected track. Desktop adds encoder selection, presets, native destinations, copy/reveal/no-action completion choices, and an optional close-after-export setting."
         items={[
           "Browser Batch: up to 12 full-length files, one Compress profile, per-file details, and aggregate ETA. Desktop adds per-file trims and parallel encoding.",
           "Long target-size exports sample a short segment for the initial bitrate estimate, then refine undersized results while keeping the best in-range output.",
           "Safe cancellation and collision-safe native filenames.",
           "Desktop presets: Autosave, restore, and delete. FPS: 24, 30, 60, or custom (browser source metadata permitting).",
           "Crop presets: 16:9, 1:1, 9:16, 4:3, 3:4, 4:5, and 5:4.",
-          "Normalize or remove audio in either edition; desktop Advanced can mix source tracks.",
+          "Normalize or remove audio, or mix selected source tracks in Advanced.",
           "A separate desktop setting can close the app after successful exports, snapshots, and batches.",
           "User-approved desktop updates verify GitHub’s published SHA-256 digest and an independent Ed25519 release signature before opening.",
         ]}
@@ -1182,7 +1183,8 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
               Open video files from Explorer, Finder, or a Linux file manager, or use the folder
               picker and drag-and-drop. Linux packages register Open With for supported videos and
               folders when installed; AppImages add the same options for the current user on first
-              launch. Folder imports scan subfolders and report skipped items.
+              launch. Folder imports scan subfolders and report skipped items. Paste Video opens a
+              copied video, and Latest Recording searches local capture folders.
             </p>
           </div>
         </div>
