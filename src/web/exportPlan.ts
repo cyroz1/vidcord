@@ -348,7 +348,7 @@ export function canSeekInputForCodec(codec: string | null, startTime: number): b
   return startTime >= 8 && codec !== null && INPUT_SEEK_CODECS.has(codec);
 }
 
-/** Mix full-level inputs by default. Use fixed headroom when inputs have been normalized. */
+/** Keep fixed headroom even when peak normalization is off or tracks end early. */
 export function buildAudioMixFilter(
   audioTrackIndices: readonly number[],
   normalizeFilters: readonly string[] = []
@@ -363,9 +363,8 @@ export function buildAudioMixFilter(
     return output;
   });
   const count = audioTrackIndices.length;
-  const headroom = chains.length > 0 ? `,volume=1/${count}` : "";
   chains.push(
-    `${inputs.join("")}amix=inputs=${count}:duration=longest:normalize=0${headroom}[aout]`
+    `${inputs.join("")}amix=inputs=${count}:duration=longest:normalize=0,volume=1/${count}[aout]`
   );
   return chains.join(";");
 }

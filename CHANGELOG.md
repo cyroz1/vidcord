@@ -11,7 +11,7 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
   instead of keeping them as separate streams, on both the desktop app and the browser
   editor. Merging is opt-in, and the default keeps each selected track separate.
   Peak normalization measures all selected tracks in one pass, adjusts each track
-  before mixing, and leaves headroom for the combined signal.
+  before mixing. Merged tracks have headroom even with normalization off.
 
 ### Desktop interface
 
@@ -20,7 +20,8 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 - Paste a video straight from the clipboard with Ctrl+V / Cmd+V, or with the new Paste Video
   button on the start screen. Files copied in Explorer or Finder load in place; a video copied
-  from a browser or chat app is staged automatically and loads the same way.
+  from a browser or chat app is staged automatically. For staged videos,
+  Clip folder saves to Downloads.
 - A new Latest Recording button on the start screen checks dedicated capture folders first, then
   falls back to the system video folder and its immediate subfolders for tools such as OBS.
   On macOS, the last search covers the top level of Pictures and Desktop.

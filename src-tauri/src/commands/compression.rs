@@ -2256,7 +2256,7 @@ fn should_merge_audio(opts: &CompressOptions) -> bool {
             .is_some_and(|indices| indices.len() > 1)
 }
 
-/// Apply each measured gain to its input before mixing. A normalized mix
+/// Apply each measured gain to its input before mixing. Every mix
 /// uses fixed 1/N headroom to avoid clipping when input peaks coincide.
 fn merged_audio_filter(audio_indices: &[usize], gains_db: &[Option<f64>]) -> String {
     let mut filter = String::new();
@@ -2274,12 +2274,8 @@ fn merged_audio_filter(audio_indices: &[usize], gains_db: &[Option<f64>]) -> Str
     }
     let count = audio_indices.len();
     filter.push_str(&format!(
-        "{inputs}amix=inputs={count}:duration=longest:normalize=0"
+        "{inputs}amix=inputs={count}:duration=longest:normalize=0,volume=1/{count}[aout]"
     ));
-    if gains_db.iter().any(Option::is_some) {
-        filter.push_str(&format!(",volume=1/{count}"));
-    }
-    filter.push_str("[aout]");
     filter
 }
 
@@ -5305,7 +5301,7 @@ mod tests {
     fn merged_audio_filter_applies_each_gain_before_mixing() {
         assert_eq!(
             merged_audio_filter(&[0, 2], &[]),
-            "[0:a:0][0:a:2]amix=inputs=2:duration=longest:normalize=0[aout]"
+            "[0:a:0][0:a:2]amix=inputs=2:duration=longest:normalize=0,volume=1/2[aout]"
         );
         assert_eq!(
             merged_audio_filter(&[1, 0, 3], &[Some(3.5), None, Some(12.0)]),

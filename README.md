@@ -31,7 +31,8 @@ folder picker, and file-manager context menus, plus Open With, command-line file
 arguments, second-instance forwarding, per-video batch trims, native output
 handling, and native parallel workers. You can also paste a video from the
 clipboard (Ctrl+V / Cmd+V or the Paste Video button). Copied files open in
-place. Videos pasted as raw clipboard data can be up to 512 MiB.
+place. Videos pasted as raw clipboard data can be up to 512 MiB. For these videos,
+Clip folder saves to Downloads because there is no original folder.
 Latest Recording checks dedicated capture folders before falling back to the
 system video folder and its immediate subfolders.
 On macOS, the last search covers the top level of Pictures and Desktop. Folder

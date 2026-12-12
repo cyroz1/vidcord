@@ -281,7 +281,7 @@ describe("browser export planning", () => {
       [0, 1]
     );
     expect(mergedArgs[mergedArgs.indexOf("-filter_complex") + 1]).toBe(
-      "[0:a:0][0:a:1]amix=inputs=2:duration=longest:normalize=0[aout]"
+      "[0:a:0][0:a:1]amix=inputs=2:duration=longest:normalize=0,volume=1/2[aout]"
     );
     expect(mergedArgs).toContain("[aout]");
     expect(mergedArgs).not.toContain("0:a:0?");
@@ -305,7 +305,7 @@ describe("browser export planning", () => {
     expect(separateArgs).toContain("0:a:1?");
 
     expect(buildAudioMixFilter([2, 0])).toBe(
-      "[0:a:2][0:a:0]amix=inputs=2:duration=longest:normalize=0[aout]"
+      "[0:a:2][0:a:0]amix=inputs=2:duration=longest:normalize=0,volume=1/2[aout]"
     );
   });
 

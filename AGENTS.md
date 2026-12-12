@@ -466,10 +466,10 @@ values; invalid or older persisted values must fall back to safe defaults.
 
 Audio-track selection retains separate AAC streams at 128 kbps each by default. The opt-in
 `audio_merge_tracks` setting instead mixes the selected tracks into one 128 kbps stream through an
-`amix` filter graph with `normalize=0` (tracks keep their own levels) and `duration=longest`; the
+`amix` filter graph with `normalize=0` (tracks retain their relative levels) and `duration=longest`; the
 merged stream budgets as one track (`effectiveAudioTrackCount` in `audioTracks.ts`), and peak
 normalization measures all selected tracks in one pass over the export range before mixing.
-A normalized mix applies fixed headroom for the combined signal. Merging applies only to re-encodes with two or more
+Every mix applies fixed 1/N headroom for the combined signal. Merging applies only to re-encodes with two or more
 selected tracks, in both the desktop (`run_ffmpeg_pass` in `compression.rs`) and browser
 (`buildCompressionArgs` in `exportPlan.ts`) paths. `audioTracks.ts` chooses the first track unless a later track has at least 20% more estimated
 data, and budgets every selected stream. Preview plays only the first selected track when the

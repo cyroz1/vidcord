@@ -85,7 +85,7 @@ track picker can instead mix the selected tracks into one stream with an
 `amix` filter graph (`normalize=0`, so tracks keep their own levels), which
 budgets as a single 128 kbps stream. Peak normalization measures all selected
 tracks in one pass over the export range, then adjusts each gain before mixing.
-A normalized mix uses fixed headroom to avoid clipping. Preview enables
+Every mix uses fixed 1/N headroom to avoid clipping. Preview enables
 only the first selected track when the platform exposes track selection.
 [Audio selection helpers](../src/audioTracks.ts) prefer the first track unless
 a later track's estimated data score is at least 20% greater.

@@ -1201,6 +1201,16 @@ pub(crate) struct StagedClipboardVideos {
 }
 
 impl StagedClipboardVideos {
+    // Raw pastes have no persistent source folder. Leave real clipboard files alone.
+    fn use_clip_folder(&self, requested: Option<bool>, path: &str) -> bool {
+        requested.unwrap_or(false)
+            && !self
+                .completed
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains_key(path)
+    }
+
     pub(crate) fn clear(&self) {
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         *pending = None;
@@ -1916,6 +1926,7 @@ pub async fn save_snapshot_image(request: tauri::ipc::Request<'_>) -> Result<Str
 
 #[tauri::command]
 pub async fn resolve_output_path(
+    app: AppHandle,
     input_path: String,
     output_directory: Option<String>,
     use_input_directory: Option<bool>,
@@ -1923,6 +1934,7 @@ pub async fn resolve_output_path(
 ) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
         resolve_output_path_blocking(
+            &app.state::<StagedClipboardVideos>(),
             input_path,
             output_directory,
             use_input_directory,
@@ -1935,6 +1947,7 @@ pub async fn resolve_output_path(
 
 #[tauri::command]
 pub async fn resolve_batch_output_paths(
+    app: AppHandle,
     input_paths: Vec<String>,
     output_directory: Option<String>,
     use_input_directory: Option<bool>,
@@ -1943,6 +1956,7 @@ pub async fn resolve_batch_output_paths(
 ) -> Result<Vec<String>, String> {
     tokio::task::spawn_blocking(move || {
         resolve_batch_output_paths_blocking(
+            &app.state::<StagedClipboardVideos>(),
             input_paths,
             output_directory,
             use_input_directory,
@@ -1956,6 +1970,7 @@ pub async fn resolve_batch_output_paths(
 }
 
 fn resolve_batch_output_paths_blocking(
+    clipboard: &StagedClipboardVideos,
     input_paths: Vec<String>,
     output_directory: Option<String>,
     use_input_directory: Option<bool>,
@@ -1985,7 +2000,7 @@ fn resolve_batch_output_paths_blocking(
         let input = std::path::PathBuf::from(&input_path);
         let directory = if let Some(staging_path) = staging_path.as_ref() {
             staging_path.clone()
-        } else if use_input_directory.unwrap_or(false) {
+        } else if clipboard.use_clip_folder(use_input_directory, &input_path) {
             input
                 .parent()
                 .filter(|directory| directory.is_dir())
@@ -2093,6 +2108,7 @@ fn valid_output_extension(extension: &str) -> bool {
 }
 
 fn resolve_output_path_blocking(
+    clipboard: &StagedClipboardVideos,
     input_path: String,
     output_directory: Option<String>,
     use_input_directory: Option<bool>,
@@ -2103,7 +2119,7 @@ fn resolve_output_path_blocking(
         return Err("Invalid output format".into());
     }
     let p = std::path::Path::new(&input_path);
-    let directory = if use_input_directory.unwrap_or(false) {
+    let directory = if clipboard.use_clip_folder(use_input_directory, &input_path) {
         p.parent()
             .filter(|directory| directory.is_dir())
             .ok_or_else(|| "The imported clip's folder is no longer available.".to_string())?
@@ -2771,6 +2787,7 @@ mod tests {
         std::fs::write(&input, b"video").unwrap();
 
         let output = resolve_output_path_blocking(
+            &super::StagedClipboardVideos::default(),
             input.to_string_lossy().into_owned(),
             None,
             Some(true),
@@ -2843,7 +2860,9 @@ mod tests {
     ) -> std::path::PathBuf {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, b"video").unwrap();
-        std::fs::File::open(path)
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
             .unwrap()
             .set_modified(modified)
             .unwrap();
@@ -2951,6 +2970,18 @@ mod tests {
     }
 
     #[test]
+    fn clip_folder_skips_only_owned_clipboard_inputs() {
+        let videos = super::StagedClipboardVideos::default();
+        let path = super::stage_clipboard_video_blocking(&videos, b"video", "mp4", "a", 0, 5)
+            .unwrap()
+            .unwrap();
+        let sibling = std::path::Path::new(&path).with_file_name("pasted-video-real.mp4");
+        assert!(!videos.use_clip_folder(Some(true), &path));
+        assert!(videos.use_clip_folder(Some(true), &sibling.to_string_lossy()));
+        assert!(!videos.use_clip_folder(Some(false), &sibling.to_string_lossy()));
+    }
+
+    #[test]
     fn stage_clipboard_video_writes_supported_bytes() {
         use super::{stage_clipboard_video_blocking, StagedClipboardVideos};
 
@@ -3045,6 +3076,7 @@ mod tests {
         symlink(&target, root.join("private")).unwrap();
         let resolve = || {
             resolve_batch_output_paths_blocking(
+                &super::StagedClipboardVideos::default(),
                 vec!["video.mp4".into()],
                 None,
                 None,
