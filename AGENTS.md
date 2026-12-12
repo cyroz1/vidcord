@@ -500,6 +500,9 @@ The frontend registers its `open-file` listener and then invokes `frontend_ready
 Paste Video opens paths directly. For raw video data, the frontend sends ordered chunks of up
 to 4 MiB with a transfer ID, offset and total length. Native staging accepts one incomplete
 transfer at a time and publishes the temporary path only after all bytes arrive (512 MiB limit).
+For Clip folder, route each input owned by `StagedClipboardVideos` to Downloads in single
+and batch exports, including snapshots and lossless fallbacks. Preserve the original folder
+for copied file paths. Check ownership rather than matching temporary filenames.
 
 Supported video extensions are registered in desktop metadata for Linux file managers' **Open With** menus. Folder imports are also registered as an alternate `public.folder` handler in the macOS app bundle and as `inode/directory` in Linux metadata. Linux packages install both associations; a directly launched AppImage writes the same video and folder MIME types into a per-user desktop entry on first launch without requiring an AppImage integration utility. Linux file-manager arguments may arrive as `file://` URLs; normalize them before checking paths and forwarding them to the frontend. Recursive imports are capped at 100,000 selected roots and discovered entries; return `truncated` and make the frontend identify incomplete results instead of treating them as complete. Keep scan generations backend-owned and monotonic across WebView reloads, and ignore progress/results from a stale selection. Do not make vidcord the default handler for all folders.
 

@@ -1035,14 +1035,14 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
 
       <DetailSection
         title="Simple when you want it. Precise when you need it."
-        copy="Both editions offer crop, size, resolution, FPS, and audio controls. Both editions can mix selected source tracks into one. Browser track choices depend on the media APIs, and preview plays only the first selected track. Desktop adds encoder selection, presets, native destinations, copy/reveal/no-action completion choices, and an optional close-after-export setting."
+        copy="Both editions offer crop, size, resolution, FPS, and audio controls. In Advanced, keep audio tracks separate or merge them into one 128 kbps stream. The browser can only list tracks it detects. Preview plays the first selected track. Desktop adds encoder selection, presets, native destinations, copy/reveal/no-action completion choices, and an optional close-after-export setting."
         items={[
           "Browser Batch: up to 12 full-length files, one Compress profile, per-file details, and aggregate ETA. Desktop adds per-file trims and parallel encoding.",
           "Long target-size exports sample a short segment for the initial bitrate estimate, then refine undersized results while keeping the best in-range output.",
           "Safe cancellation and collision-safe native filenames.",
           "Desktop presets: Autosave, restore, and delete. FPS: 24, 30, 60, or custom (browser source metadata permitting).",
           "Crop presets: 16:9, 1:1, 9:16, 4:3, 3:4, 4:5, and 5:4.",
-          "Normalize or remove audio, or mix selected source tracks in Advanced.",
+          "Normalize each track before mixing or keep its original level. Either way, vidcord averages the tracks to reduce clipping. You can also remove audio.",
           "A separate desktop setting can close the app after successful exports, snapshots, and batches.",
           "User-approved desktop updates verify GitHub’s published SHA-256 digest and an independent Ed25519 release signature before opening.",
         ]}
@@ -1139,7 +1139,8 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
               picker and drag-and-drop. Linux packages register Open With for supported videos and
               folders when installed; AppImages add the same options for the current user on first
               launch. Folder imports scan subfolders and report skipped items. Paste Video opens a
-              copied video, and Latest Recording searches local capture folders.
+              copied file in place or accepts up to 512 MiB of video data from the clipboard.
+              Latest Recording searches local capture folders.
             </p>
           </div>
         </div>
@@ -1202,8 +1203,9 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
             <div>
               <h3>Saved output file</h3>
               <p>
-                Collision-safe names in Downloads, beside the source, or in a custom folder. Browser
-                exports use browser downloads.
+                Save to Downloads, beside the original file, or in a custom folder. You can also
+                choose where to save after export. If you paste a video without a file path, Clip
+                folder saves to Downloads. Browser exports use browser downloads.
               </p>
             </div>
             <Screenshot

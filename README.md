@@ -189,8 +189,9 @@ and retry oversized results with safer bitrates and CPU fallback.
   in Advanced mode; each selected track is encoded at 128 kbps and included in
   the video bitrate budget. Both editions can instead merge the selected tracks
   into one mixed track, which reserves a single 128 kbps stream in the budget.
-  When peak normalization is enabled, each selected track is measured and adjusted
-  before mixing, with headroom for the combined stream. Browser Advanced shows
+  Peak normalization adjusts each track before mixing. With or without normalization,
+  vidcord averages the tracks to reduce clipping when loud sounds overlap. The final
+  mix can therefore peak below 0 dB. Browser Advanced shows
   track choices when its media APIs expose them and otherwise keeps the first stream.
   Preview plays only the first selected track.
 - **Frame snapshots** — save the current frame as a full-resolution PNG with the preview overlay.
@@ -329,7 +330,7 @@ setting. Compress and Batch use downloads only.
 The browser editor includes Compress, Advanced, Lossless Trim, GIF, single-file
 trim and preview, crop, audio normalization, audio removal for re-encoded
 exports, lossless audio removal, standard FPS controls, typed Advanced FPS up to 240, snapshots, and same-profile multi-file batches. In
-Advanced mode it can select source audio tracks when browser media APIs expose
+Advanced mode you can select and merge audio tracks when browser media APIs expose
 them, with preview playback using only the first selected track. Each
 selected browser input is capped at 512 MB because FFmpeg WebAssembly processes
 the file in browser memory. Browser Batch accepts up to 12 files and applies
@@ -352,7 +353,7 @@ responding for four minutes is stopped, with one automatic export retry.
 The browser encoder uses `libx264` in WebAssembly. The hosted editor uses the
 multithreaded encoder when the page is cross-origin isolated and the single-threaded
 encoder otherwise. Advanced mode can set a custom target size, resolution,
-and FPS, and can select source
+and FPS, and can select and merge source
 audio tracks when browser media APIs expose them. Otherwise, re-encoded exports
 use the first audio stream exposed by the browser. Lossless Trim copies the source streams at
 locally discovered keyframes and can omit audio streams with `-an`. Keyframe
@@ -383,7 +384,7 @@ integrations—use the native app.
 | Video encoder          | Fixed `libx264`                                                                     | CPU and detected GPU encoders, selectable on desktop                              |
 | Inputs                 | Formats the browser can decode                                                      | MP4/MOV/MKV/AVI/WebM/FLV/WMV; installed FFmpeg codecs                             |
 | Modes                  | Compress, Advanced, Lossless Trim, GIF (GIF or WebP)                                | Compress, Advanced, Lossless Trim, GIF (GIF or WebP)                              |
-| Audio                  | Normalize/remove; Advanced track choices when exposed; preview plays first selected | Separate track selection, normalization, or removal; preview plays first selected |
+| Audio                  | Normalize, remove or merge exposed tracks. Preview plays the first selection.       | Separate or merged tracks, normalization or removal; preview plays first selected |
 | Batch                  | Up to 12 files; shared Compress profile, full duration, browser downloads           | Shared controls plus per-file trims and native workers                            |
 | Output                 | Browser downloads                                                                   | Downloads, source folder, custom folder, or save prompt                           |
 | Saved settings presets | Not available                                                                       | Available in the desktop footer                                                   |
@@ -552,13 +553,15 @@ preserve the full selection.
 1. **Open videos** — drop videos or a folder onto the window, choose **Import
    folder in vidcord** from a Windows folder menu, **Open With → vidcord** in
    Finder or a Linux file manager, or click **Browse File** or **Add Folder**.
+   Use **Paste Video** for a copied clip or **Latest Recording** to find a capture.
    Linux packages register video and folder associations at install; AppImages
    add a per-user Open With entry on first launch. Folder imports scan
    subfolders up to a safety limit, show progress, and report skipped files,
    linked folders, or unreadable items. If a large scan reaches the limit,
    vidcord warns that its results may be incomplete.
 2. **Choose where to save** — use Downloads, the imported clip's folder, a
-   remembered custom folder, or **Ask when done**. After export, choose **Copy file**,
+   remembered custom folder, or **Ask when done**. For pasted video data without
+   a source path, **Clip folder** uses Downloads. After export, choose **Copy file**,
    **Show in folder**, or **Do nothing**; optionally enable **Close app** after a
    successful export.
 3. **Pick a mode or target** — choose **Compress**, **Advanced**, **Lossless
@@ -575,8 +578,9 @@ preserve the full selection.
 5. **Choose audio handling** — keep the prioritized track, peak-normalize it to 0 dB, or
    remove audio to reserve more bitrate for video. In Advanced mode, open the
    track picker beside the mute and normalize buttons to inspect every source track,
-   select individual tracks or all tracks, and keep that choice for this video
-   only; each selected track reserves 128 kbps.
+   then select the tracks to keep for this video. Separate tracks reserve 128 kbps
+   each. Choose **Merge selected tracks into one** to reserve 128 kbps total for
+   two or more tracks. Preview plays only the first selected track.
 6. **Export.** Compress and Advanced re-encode to the selected target, Lossless
    Trim uses **Trim Without Re-encoding** after keyframe discovery, and GIF mode
    creates the selected animated GIF or WebP format. Progress shows the current attempt, encoder,

@@ -10,21 +10,22 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 - The audio track picker can now merge the selected tracks into a single mixed track
   instead of keeping them as separate streams, on both the desktop app and the browser
   editor. Merging is opt-in, and the default keeps each selected track separate.
-  Peak normalization measures all selected tracks in one pass, adjusts each track
-  before mixing. Merged tracks have headroom even with normalization off.
+  If you enable peak normalization, vidcord measures all selected tracks in one
+  pass and adjusts each one before mixing. With or without normalization, vidcord
+  averages the tracks to reduce clipping when loud sounds overlap.
 
 ### Desktop interface
 
 - On macOS, previews can open compatible H.264 and HEVC MKV files through a temporary
   MP4 copy. If the original audio cannot be copied into MP4, the preview converts it to AAC.
-
 - Paste a video straight from the clipboard with Ctrl+V / Cmd+V, or with the new Paste Video
-  button on the start screen. Files copied in Explorer or Finder load in place; a video copied
-  from a browser or chat app is staged automatically. For staged videos,
-  Clip folder saves to Downloads.
+  button on the start screen. Copied files open in place. If the clipboard contains
+  video data without a file path, vidcord accepts up to 512 MiB and saves Clip folder
+  exports to Downloads.
 - A new Latest Recording button on the start screen checks dedicated capture folders first, then
   falls back to the system video folder and its immediate subfolders for tools such as OBS.
   On macOS, the last search covers the top level of Pictures and Desktop.
+- The desktop import buttons stay on one row and the window keeps its compact starting width.
 - Batch mode's encoding settings row now stacks the Encoder caption above its select, aligned
   with the Discord target, Crop, and FPS fields, and long encoder names no longer run under
   the dropdown chevron.
@@ -52,8 +53,8 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 - Long H.264, HEVC, and VP9 trims seek directly to the selected range, and phones spend less time
   rerunning exports that already fit the target. Encoder startup streams decompression to reduce
   memory use.
-- On browsers that grant the hosted page cross-origin isolation, the browser encoder now uses
-  multiple CPU cores, so exports finish sooner. Other browsers keep the single-core encoder.
+- The browser encoder can use multiple CPU cores when the page is cross-origin isolated
+  and the browser supports shared memory. Otherwise it uses a single thread.
 - The editor recovers from stalled codec checks, output reads, and lossless trims.
 
 ### Feedback
@@ -66,6 +67,7 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ### Website
 
+- The homepage now shows browser codec compatibility before you open the editor.
 - Restyled the public site with floating navigation, rounded panels, and light and dark palettes.
 
 ## v7.8
