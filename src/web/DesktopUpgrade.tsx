@@ -876,7 +876,7 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
                 { file: "window-1144.webp", width: 1144 },
               ]}
               width={1144}
-              height={1668}
+              height={1642}
               loading="lazy"
               alt="vidcord desktop app with Compress mode, video preview, trim timeline, and Discord target controls"
               sizes="(max-width: 760px) calc(100vw - 36px), (max-width: 1040px) 560px, 500px"
@@ -1055,7 +1055,7 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
             { file: "advancedmode-1144.webp", width: 1144 },
           ],
           width: 1144,
-          height: 1668,
+          height: 1665,
           alt: "vidcord advanced mode with target size, resolution, and encoder controls",
         }}
       />
@@ -1076,7 +1076,7 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
             { file: "losslesstrim-1144.webp", width: 1144 },
           ],
           width: 1144,
-          height: 1668,
+          height: 1665,
           alt: "vidcord Lossless Trim mode with keyframe-aligned trim controls and no video re-encoding",
         }}
       />
@@ -1098,7 +1098,7 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
             { file: "gifmode-1144.webp", width: 1144 },
           ],
           width: 1144,
-          height: 1668,
+          height: 1665,
           alt: "vidcord GIF mode with Discord size targets, frame-rate control, trim timeline, and animated image export controls",
         }}
       />
@@ -1121,7 +1121,7 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
             { file: "batchmode-1144.webp", width: 1144 },
           ],
           width: 1144,
-          height: 1668,
+          height: 1625,
           alt: "vidcord Batch mode with a multi-video queue, per-file status, and aggregate compression progress",
         }}
       />
