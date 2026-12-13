@@ -1,14 +1,14 @@
 Package: vidcord
-Version: 7.8.0
+Version: 7.9.0
 Architecture: arm64
 Maintainer: cyroz1
-Installed-Size: 6709
+Installed-Size: 6801
 Depends: ffmpeg, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav, libwebkit2gtk-4.1-0, libgtk-3-0
-Filename: pool/main/vidcord_7.8.0_arm64.deb
-Size: 3378638
-MD5sum: d4237405f41f8ad2626e01ddd883f3d6
-SHA1: 4744ca9d5094704775cbd7efe79d8267d24df7bc
-SHA256: 4bb53f5539446acc98c2e67407d057fe0bf7ebe043e3235c61f5ef98ec4641ec
+Filename: pool/main/vidcord_7.9.0_arm64.deb
+Size: 3421302
+MD5sum: a8e0c7183fc01e147dd2f1bc7307aeb0
+SHA1: 1e9c4e6e8cac91f719fd4aa5db9867e849180ee5
+SHA256: 4a87c3cc17d10435590272dd06d20e54e6e4924722da2f151d2e22f76c23c8f1
 Priority: optional
 Description: Compress videos for Discord
  (none)
