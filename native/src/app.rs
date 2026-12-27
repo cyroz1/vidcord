@@ -36,17 +36,135 @@ impl Preferences {
         Some(dirs::config_dir()?.join("vidcord-native/settings.json"))
     }
     fn load() -> Self {
-        if Self::path().is_some_and(|p| !p.exists()) {
-            let v = crate::settings::SettingsManager::load();
-            if v.as_object().is_some_and(|settings| !settings.is_empty()) {
-                return Self::migrate(&v);
+        let Some(path) = Self::path() else {
+            return Self::default();
+        };
+        if !path.exists() {
+            return Self::migrate_legacy();
+        }
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                crate::log::vidcord_log(&format!(
+                    "Preferences: could not read the native settings file: {error}"
+                ));
+                return Self::default();
+            }
+        };
+        if let Ok(mut preferences) = serde_json::from_slice::<Self>(&bytes) {
+            let dropped = preferences.drop_invalid_profiles();
+            if !dropped.is_empty() {
+                crate::log::vidcord_log(&format!(
+                    "Preferences: dropped invalid profile(s): {}",
+                    dropped.join(", ")
+                ));
+                crate::settings::backup_settings_file(&path);
+            }
+            return preferences;
+        }
+        if let Ok(raw) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+            if let Some((mut preferences, mut dropped)) = Self::salvage(&raw) {
+                dropped.extend(preferences.drop_invalid_profiles());
+                if !dropped.is_empty() {
+                    crate::log::vidcord_log(&format!(
+                        "Preferences: dropped invalid settings field(s): {}",
+                        dropped.join(", ")
+                    ));
+                    crate::settings::backup_settings_file(&path);
+                }
+                return preferences;
             }
         }
-        Self::path()
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice::<Self>(&b).ok())
-            .filter(|v| v.current.valid() && v.presets.values().all(Profile::valid))
-            .unwrap_or_default()
+        // The file cannot be recovered field-by-field. Log the fact (never
+        // the contents), keep a backup copy before a later save overwrites
+        // it, and fall back to the 7.9 migration instead of a silent reset.
+        crate::log::vidcord_log(
+            "Preferences: could not parse the native settings file; falling back to the 7.9 settings",
+        );
+        crate::settings::backup_settings_file(&path);
+        Self::migrate_legacy()
+    }
+    fn migrate_legacy() -> Self {
+        let v = crate::settings::SettingsManager::load();
+        if v.as_object().is_some_and(|settings| !settings.is_empty()) {
+            return Self::migrate(&v);
+        }
+        Self::default()
+    }
+    /// Drop profiles that fail `Profile::valid()` instead of discarding the
+    /// whole file: invalid presets are removed and an invalid current
+    /// profile is replaced with the default. Returns what was dropped, by
+    /// name, for the log.
+    fn drop_invalid_profiles(&mut self) -> Vec<String> {
+        let mut dropped = Vec::new();
+        if !self.current.valid() {
+            self.current = Profile::default();
+            dropped.push("current profile".to_string());
+        }
+        let invalid: Vec<String> = self
+            .presets
+            .iter()
+            .filter(|(_, profile)| !profile.valid())
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in &invalid {
+            self.presets.remove(name);
+        }
+        dropped.extend(invalid.into_iter().map(|name| format!("preset \"{name}\"")));
+        dropped
+    }
+    /// Field-by-field salvage for a settings file whose JSON is valid but
+    /// where one or more fields have the wrong type, mirroring the legacy
+    /// loader in `settings.rs`: keep every field that parses on its own and
+    /// report the names (never the contents) of the ones dropped. The
+    /// `presets` map is salvaged per entry before the whole field is given
+    /// up on.
+    fn salvage(raw: &serde_json::Value) -> Option<(Self, Vec<String>)> {
+        let object = raw.as_object()?;
+        let mut kept = serde_json::to_value(Self::default())
+            .ok()?
+            .as_object()?
+            .clone();
+        let mut dropped = Vec::new();
+        for (key, value) in object {
+            let mut trial = kept.clone();
+            trial.insert(key.clone(), value.clone());
+            if serde_json::from_value::<Self>(serde_json::Value::Object(trial.clone())).is_ok() {
+                kept = trial;
+                continue;
+            }
+            let salvaged = match key.as_str() {
+                "presets" => Self::salvage_presets(value),
+                _ => None,
+            };
+            match salvaged {
+                Some((filtered, dropped_count)) => {
+                    kept.insert(key.clone(), filtered);
+                    if dropped_count > 0 {
+                        dropped.push(format!("{key} ({dropped_count} invalid record(s))"));
+                    }
+                }
+                None => dropped.push(key.clone()),
+            }
+        }
+        let preferences = serde_json::from_value::<Self>(serde_json::Value::Object(kept)).ok()?;
+        Some((preferences, dropped))
+    }
+    fn salvage_presets(value: &serde_json::Value) -> Option<(serde_json::Value, usize)> {
+        let object = value.as_object()?;
+        let mut kept = serde_json::Map::new();
+        let mut dropped = 0usize;
+        for (name, profile) in object {
+            if serde_json::from_value::<Profile>(profile.clone()).is_ok() {
+                kept.insert(name.clone(), profile.clone());
+            } else {
+                dropped += 1;
+            }
+        }
+        if kept.is_empty() && dropped > 0 {
+            return None;
+        }
+        Some((serde_json::Value::Object(kept), dropped))
     }
     fn save(&self) -> std::io::Result<()> {
         let Some(path) = Self::path() else {
@@ -75,6 +193,46 @@ fn update_cooldown_handles_clock_changes() {
     assert!(!update_due(10, 21609));
     assert!(update_due(10, 21610));
     assert!(update_due(11, 10));
+}
+#[test]
+fn salvage_keeps_valid_fields_and_drops_bad_ones() {
+    let raw = serde_json::json!({
+        "update_last_check": 42,
+        "current": "not a profile",
+        "presets": {
+            "good": Profile::default(),
+            "bad": { "crop": "wide" },
+        },
+    });
+    let (preferences, dropped) = Preferences::salvage(&raw).expect("salvage should succeed");
+    assert_eq!(preferences.update_last_check, 42);
+    assert!(preferences.current == Profile::default());
+    assert!(preferences.presets.contains_key("good"));
+    assert!(!preferences.presets.contains_key("bad"));
+    assert!(dropped.iter().any(|d| d == "current"));
+    assert!(dropped.iter().any(|d| d.starts_with("presets")));
+}
+#[test]
+fn invalid_profiles_are_dropped_not_the_whole_file() {
+    let bad = Profile {
+        crop: 99,
+        ..Profile::default()
+    };
+    let mut preferences = Preferences {
+        current: bad.clone(),
+        presets: [
+            ("bad".to_string(), bad),
+            ("good".to_string(), Profile::default()),
+        ]
+        .into_iter()
+        .collect(),
+        ..Default::default()
+    };
+    let dropped = preferences.drop_invalid_profiles();
+    assert!(preferences.current == Profile::default());
+    assert!(preferences.presets.contains_key("good"));
+    assert_eq!(preferences.presets.len(), 1);
+    assert_eq!(dropped.len(), 2);
 }
 pub struct Editor {
     pub app: AppHandle,

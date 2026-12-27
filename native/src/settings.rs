@@ -292,13 +292,13 @@ fn salvage_settings(raw: &serde_json::Value) -> Option<(Settings, Vec<String>)> 
     Some((typed, dropped))
 }
 
-fn backup_unparseable_settings(path: &Path) {
+pub(crate) fn backup_settings_file(path: &Path) {
     let mut backup_name = path.as_os_str().to_owned();
     backup_name.push(".bak");
     let backup = PathBuf::from(backup_name);
     if let Err(error) = std::fs::copy(path, &backup) {
         crate::log::vidcord_log(&format!(
-            "Settings: could not back up the unparseable settings file: {error}"
+            "Settings: could not back up the settings file: {error}"
         ));
     }
 }
@@ -338,7 +338,7 @@ fn load_settings_value(path: &Path) -> serde_json::Value {
     crate::log::vidcord_log(&format!(
         "Settings: could not parse the settings file ({parse_error}); using defaults"
     ));
-    backup_unparseable_settings(path);
+    backup_settings_file(path);
     serde_json::json!({})
 }
 
