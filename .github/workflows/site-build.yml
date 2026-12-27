@@ -60,7 +60,7 @@ jobs:
           # version branches (X.Y) src iterates faster than site/ is
           # regenerated, so there the check still runs and reports, but a
           # stale bundle does not fail the run.
-          PARITY_BLOCKING: ${{ github.ref == 'refs/heads/main' || github.base_ref == 'main' || github.ref == 'refs/heads/native-rust' || github.base_ref == 'native-rust' }}
+          PARITY_BLOCKING: ${{ github.ref == 'refs/heads/main' || github.base_ref == 'main' || github.ref == 'refs/heads/8.0' || github.base_ref == '8.0' }}
         run: |
           status=0
           git diff --exit-code -- site ':(exclude)site/assets/ffmpeg-core-*.wasm.gz' || status=1

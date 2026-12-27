@@ -6,7 +6,7 @@ Finish any exports and close vidcord before replacing it. Keep FFmpeg and
 FFprobe installed. No video conversion or account migration is required.
 
 **Release candidates** are available from the
-[build workflow](https://github.com/cyroz1/vidcord/actions/workflows/build.yml?query=branch%3Anative-rust).
+[build workflow](https://github.com/cyroz1/vidcord/actions/workflows/build.yml?query=branch%3A8.0).
 The [public updater](RELEASE_SIGNING.md) offers published versions only.
 A branch build does not change the public update feed.
 

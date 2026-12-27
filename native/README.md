@@ -19,9 +19,9 @@ cargo run --release --locked --manifest-path native/Cargo.toml
 cargo run --release --locked --manifest-path native/Cargo.toml -- "/path/to/clip.mp4"
 ```
 
-The [multi-platform workflow](https://github.com/cyroz1/vidcord/actions/workflows/build.yml?query=branch%3Anative-rust)
+The [multi-platform workflow](https://github.com/cyroz1/vidcord/actions/workflows/build.yml?query=branch%3A8.0)
 runs native checks and builds the release packages on app changes to
-`native-rust`. Download the file for your platform directly from the run.
+`8.0`. Download the file for your platform directly from the run.
 Artifacts are retained for seven days.
 
 - Windows x64 and ARM64 use the per-user one-click setup executable.

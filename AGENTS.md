@@ -8,7 +8,7 @@ the authority for behavior; historical changelog entries describe their release,
 ## Native desktop and browser edition
 
 8.0 replaces the desktop WebView with a Rust 2021 executable. The active
-8.0 replacement branch is `native-rust`. Keep the release candidate there
+8.0 replacement branch is `8.0`. Keep the release candidate there
 until explicitly authorized to publish. The [architecture map](docs/ARCHITECTURE.md)
 links the code. [Upgrade instructions](docs/UPGRADING.md) describe the 7.9 handoff.
 
@@ -417,7 +417,7 @@ Every `std::process::Command::new("ffmpeg"|"ffprobe")` in Rust must:
 
 ### Commits / PRs
 
-- The 8.0 native replacement release uses `native-rust` for application changes.
+- The 8.0 native replacement release uses the `8.0` branch for application changes.
   For subsequent versions follow the normal version branch procedure below.
 - **Branching and worktree strategy**: Application development for an active WIP release must use
   a branch named exactly `X.Y` (for example, `7.0` or `7.1`). The version branch itself is the WIP
@@ -483,6 +483,6 @@ Confirm with the user before pushing the tag — tag pushes are hard to reverse 
 - `.github/workflows/build.yml` checks the browser build and native code,
   calls `native.yml`, builds the installers and verifies 7.9 upgrades.
 - `site.yml` validates static output. `site-build.yml` rebuilds and checks
-  generated files. Neither publishes. Keep native-rust parity checks blocking.
+  generated files. Neither publishes. Keep 8.0 parity checks blocking.
 - Feedback worker tests remain separate. Preserve read-only permissions on
   jobs that build application code and keep release credentials out of them.

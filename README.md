@@ -692,7 +692,7 @@ right VAAPI device, and sets `LIBVA_DRIVER_NAME=radeonsi` for AMD systems.
 ```sh
 git clone https://github.com/cyroz1/vidcord
 cd vidcord
-git switch native-rust
+git switch 8.0
 cargo run --manifest-path native/Cargo.toml --locked
 ```
 
@@ -740,7 +740,7 @@ asset, lint, typecheck, test, build-tool integrity, artifact provenance, and
 build checks. Site Checks validates root HTML formatting, JSON-LD, sitemap,
 asset layout, versions, and Cloudflare size limits. Site Browser Build separately
 rebuilds the browser bundle and verifies committed output (decompressed bytes
-for WASM). The site workflows also run on native-rust and version branches.
+for WASM). The site workflows also run on the 8.0 branch and other version branches.
 Run the [browser scenarios](scripts/e2e/README.md) with `npm run e2e:web`.
 The native workflow exercises desktop media and window behavior.
 
