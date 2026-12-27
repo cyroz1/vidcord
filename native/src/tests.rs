@@ -476,3 +476,43 @@ fn publication_replaces_only_an_explicit_save_target() {
     media::publish(&other, &dst, true).unwrap();
     assert_eq!(std::fs::read(&dst).unwrap(), b"second");
 }
+
+#[test]
+fn clock_labels_round_and_accept_long_minute_inputs() {
+    use crate::ui::{timeline_label, timeline_seconds};
+    assert_eq!(timeline_label(3599.99, true), "1:00:00.0");
+    assert_eq!(timeline_seconds("75:30.5"), Some(4530.5));
+    assert_eq!(timeline_seconds("1:15:30.5"), Some(4530.5));
+    assert_eq!(timeline_seconds("12.7s"), Some(12.7));
+    for bad in ["NaN", "-1", "1.5:20", "1:60:00", "24:60", "1::3", "1:2:3:4"] {
+        assert!(timeline_seconds(bad).is_none())
+    }
+}
+
+#[test]
+fn timeline_wheel_zooms_around_selection_and_pans() {
+    let mut editor = Editor::new(Context::default());
+    editor.clips.push(clip());
+    frame(&mut editor, vec![]);
+    let wheel = |ctrl, delta| {
+        vec![
+            Event::PointerMoved(pos2(274., 638.)),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                phase: egui::TouchPhase::Move,
+                delta: egui::vec2(0., delta),
+                modifiers: Modifiers {
+                    ctrl,
+                    ..Default::default()
+                },
+            },
+        ]
+    };
+    frame(&mut editor, wheel(true, 20.));
+    assert!((editor.zoom - 1.15).abs() < 0.001);
+    assert_eq!(editor.timeline_center, Some(12.));
+    frame(&mut editor, wheel(false, -20.));
+    assert!(editor.timeline_center.unwrap() > 12.);
+    assert_eq!(editor.clips[0].start, 0.);
+    assert_eq!(editor.clips[0].end, 24.);
+}

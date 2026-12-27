@@ -93,6 +93,8 @@ pub struct Editor {
     pub panel: String,
     pub name: String,
     pub zoom: f64,
+    pub timeline_center: Option<f64>,
+    pub clock_labels: bool,
     pub snap: f64,
     pub repeat: bool,
     pub drag: usize,
@@ -108,6 +110,19 @@ pub struct Editor {
     #[cfg(feature = "e2e")]
     pub bench: Option<crate::bench::Bench>,
 }
+fn discover(handle: AppHandle) {
+    let result = ffmpeg::get_available_encoders();
+    let auto = result
+        .encoders
+        .iter()
+        .find(|(k, _)| k.starts_with("h264_") && result.auto_selectable.contains(k))
+        .map(|x| x.0.clone())
+        .unwrap_or("libx264".into());
+    handle.send(Event::Encoders(result.encoders, auto));
+    if result.ffmpeg_missing {
+        handle.send(Event::Setup)
+    }
+}
 impl Editor {
     pub fn new(ctx: Context) -> Self {
         crate::ui::setup(&ctx);
@@ -119,19 +134,7 @@ impl Editor {
             .build()
             .unwrap();
         let handle = app.clone();
-        runtime.spawn_blocking(move || {
-            let result = ffmpeg::get_available_encoders();
-            let auto = result
-                .encoders
-                .iter()
-                .find(|(k, _)| k.starts_with("h264_") && result.auto_selectable.contains(k))
-                .map(|x| x.0.clone())
-                .unwrap_or("libx264".into());
-            handle.send(Event::Encoders(result.encoders, auto));
-            if result.ffmpeg_missing {
-                handle.send(Event::Setup)
-            }
-        });
+        runtime.spawn_blocking(move || discover(handle));
         #[cfg(target_os = "macos")]
         if !cfg!(test) {
             crate::macos::attach(app.clone())
@@ -196,6 +199,8 @@ impl Editor {
             panel: String::new(),
             name: String::new(),
             zoom: 1.,
+            timeline_center: None,
+            clock_labels: false,
             snap: 0.,
             repeat: false,
             drag: 0,
@@ -293,6 +298,7 @@ impl Editor {
         self.index = index;
         self.page = index / 2;
         self.zoom = 1.;
+        self.timeline_center = None;
         self.preview.reset();
         self.drag = 0;
         self.drag_origin = None;
@@ -626,18 +632,7 @@ impl Editor {
                     }
                     if matches!(result.status.as_str(), "installed" | "already_available") {
                         let app = self.app.clone();
-                        self.runtime.spawn_blocking(move || {
-                            let result = ffmpeg::get_available_encoders();
-                            let auto = result
-                                .encoders
-                                .iter()
-                                .find(|(k, _)| {
-                                    k.starts_with("h264_") && result.auto_selectable.contains(k)
-                                })
-                                .map(|x| x.0.clone())
-                                .unwrap_or("libx264".into());
-                            app.send(Event::Encoders(result.encoders, auto))
-                        });
+                        self.runtime.spawn_blocking(move || discover(app));
                     }
                 }
                 Event::Sent(result) => {

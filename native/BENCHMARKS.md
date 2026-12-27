@@ -81,6 +81,31 @@ for most elapsed time.
   RGB samples. Mean absolute channel differences ranged from 2.22 to 2.39
   out of 255. The GPU reader holds extra memory while paused to support reuse.
 
+## 4K stress test
+
+On the same Windows PC, the two native paths also processed a 24-second
+3840 × 2160 test pattern. Use the fixture command below with 3840x2160,
+8 threads and CRF 22. The export preset and test sequence stayed the same.
+This extra test compares native decoder choices only.
+
+| Measurement | Native software decode | Native D3D11 |
+| --- | ---: | ---: |
+| First preview | 151 ms | 133 ms |
+| Play to first frame | 86.7 ms | 11.4 ms |
+| Playback working set | 295.6 MiB | 285.6 MiB |
+| Playback CPU | 2.864% | 0.750% |
+| Repeated seeks | 1.33 ms | 1.39 ms |
+| Varied positions | 183.9 ms | 99.2 ms |
+| Forward steps | 1.54 ms | 4.03 ms |
+| Import to encode request | 62.0 ms | 57.3 ms |
+| Import to saved file | 4.760 s | 4.755 s |
+
+The hardware run used DXGI surfaces. The longest measured jump took 269 ms.
+Each of the six 480p exports had 720 frames and audio, with 16,357,348 bytes
+per file. The preview decoder does not control FFmpeg's export-time decoding,
+scaling or encoding. Measurements were taken before the final timeline input
+changes.
+
 ## Renderer decision
 
 An earlier controlled run compared the same egui code with two window and
@@ -93,7 +118,7 @@ covers these two implementations only.
 | egui software + softbuffer |   43 ms |         31.5 MiB |            122.3 MiB |        1.18% |       1.35 ms |
 | eframe + OpenGL            |  164 ms |        143.7 MiB |            254.4 MiB |        1.41% |       0.77 ms |
 
-The uninstrumented Windows native executable is 11,888,128 bytes (11.3 MiB). The earlier
+The uninstrumented Windows native executable is about 11.3 MiB. The earlier
 Tauri 8.0 executable was 5,948,928 bytes and uses a separately installed
 WebView2 runtime. Neither binary includes FFmpeg.
 

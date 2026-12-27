@@ -52,7 +52,10 @@ The official installer and update channel continue to use Tauri.
   1/30 s steps. **J** and **K** go to In and Out. **[** and **]** extend
   the range, **Shift + Left/Right** adjusts the active handle, and **R** or
   **U** resets the trim. Right-click to copy or save a full-resolution PNG. The timeline
-  menu includes snap intervals, zoom and audio. Use the loop button for repeats.
+  menu includes snapping, clock labels and zoom up to 100×. Use the wheel
+  to pan and Ctrl/Cmd + wheel to zoom around the selection. Advanced and
+  Lossless Trim accept seconds, minutes:seconds or hours:minutes:seconds.
+  Use the loop button for repeats.
 - Choose Downloads, the source folder, a custom directory or a save dialog after
   encoding. Copy outputs, show the folder or do nothing. Enable close after
   success, save named presets and restore settings across launches.

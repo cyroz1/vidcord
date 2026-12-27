@@ -416,6 +416,43 @@ fn input(ui: &mut Ui, rect: Rect, title: &str, value: &mut String, hint: &str) {
             .hint_text(hint),
     );
 }
+pub(crate) fn timeline_label(t: f64, clock: bool) -> String {
+    if !clock {
+        return format!("{t:.1}s");
+    }
+    let n = (t * 10.).round() as u64;
+    format!(
+        "{}:{:02}:{:02}.{}",
+        n / 36000,
+        n / 600 % 60,
+        n / 10 % 60,
+        n % 10
+    )
+}
+pub(crate) fn timeline_seconds(input: &str) -> Option<f64> {
+    let parse = |s: &str| {
+        s.trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && *v >= 0.)
+    };
+    let mut parts = input.trim().trim_end_matches(['s', 'S']).split(':').rev();
+    let sec = parse(parts.next()?)?;
+    let Some(min) = parts.next() else {
+        return Some(sec);
+    };
+    let min = parse(min)?;
+    if sec >= 60. || min.fract() != 0. {
+        return None;
+    }
+    let hr = match parts.next() {
+        Some(hr) if min < 60. => parse(hr)?,
+        Some(_) => return None,
+        None => 0.,
+    };
+    let result = hr * 3600. + min * 60. + sec;
+    (parts.next().is_none() && hr.fract() == 0. && result.is_finite()).then_some(result)
+}
 fn metadata(c: &Clip) -> String {
     let (w, h) = c.dimensions();
     let codec = c.data["codec"]
@@ -981,21 +1018,44 @@ impl Editor {
         }
         let opts = button(ui, row(516., 32.), "···", false);
         Popup::menu(&opts).show(|ui| {
-            ui.label("Snap");
+            if !lossless {
+                ui.label("Snap");
+                ui.horizontal(|ui| {
+                    for step in [0., 0.1, 0.5, 1.] {
+                        ui.selectable_value(
+                            &mut self.snap,
+                            step,
+                            if step == 0. {
+                                "Off".into()
+                            } else {
+                                format!("{step}s")
+                            },
+                        );
+                    }
+                });
+            }
             ui.horizontal(|ui| {
-                for step in [0., 0.1, 0.5, 1.] {
-                    ui.selectable_value(
-                        &mut self.snap,
-                        step,
-                        if step == 0. {
-                            "Off".into()
-                        } else {
-                            format!("{step}s")
-                        },
-                    );
+                ui.label("Timeline zoom");
+                let previous = self.zoom;
+                if ui.button("−").clicked() {
+                    self.zoom = (self.zoom / 1.25).max(1.)
+                }
+                if ui
+                    .button(format!("{:.1}×", self.zoom))
+                    .on_hover_text("Reset zoom")
+                    .clicked()
+                {
+                    self.zoom = 1.
+                }
+                if ui.button("+").clicked() {
+                    self.zoom = (self.zoom * 1.25).min(100.)
+                }
+                if self.zoom != previous {
+                    self.timeline_center = Some((a + b) * 0.5)
                 }
             });
-            ui.add(Slider::new(&mut self.zoom, 1.0..=20.0).text("Timeline zoom"));
+            ui.checkbox(&mut self.clock_labels, "Time labels in h:m:s");
+            ui.label("Wheel to pan · Ctrl/Cmd + wheel to zoom");
             ui.checkbox(&mut self.preview.sound, "Play audio with ffplay");
             if ui.button("Reset trim").clicked() {
                 if let Some(c) = self.clips.get_mut(self.index) {
@@ -1004,8 +1064,13 @@ impl Editor {
                 self.zoom = 1.;
                 ui.close()
             }
-            ui.label("Space   Play / pause     I / O   In / out");
-            ui.label(", / .   Step 1/30 s     J / K   Go to In / Out");
+            ui.collapsing("Keyboard shortcuts", |ui| {
+                ui.label("Space   Play / pause     I / O   In / out");
+                ui.label(", / .   Step 1/30 s     J / K   Go to In / Out");
+                ui.label("[ / ]   Expand trim     R / U   Reset trim");
+                ui.label("Shift + arrow   Nudge active handle");
+                ui.label("Ctrl/Cmd + Z   Undo     Add Shift to redo");
+            });
         });
         if let Some(c) = self.clips.get_mut(self.index) {
             if set_in {
@@ -1027,13 +1092,41 @@ impl Editor {
                 }
             }
         }
-        let x = if advanced { 122. } else { 96. };
+        let clock = self.clock_labels;
+        let x = if clock {
+            142.
+        } else if advanced {
+            122.
+        } else {
+            96.
+        };
         let w = 578. - 2. * x;
         for (left, t, is_in) in [
             (30., a, true),
-            (if advanced { 468. } else { 504. }, b, false),
+            (
+                if clock {
+                    448.
+                } else if advanced {
+                    468.
+                } else {
+                    504.
+                },
+                b,
+                false,
+            ),
         ] {
-            let rect = r(left, y + 79., if advanced { 80. } else { 58. }, 32.);
+            let rect = r(
+                left,
+                y + 79.,
+                if clock {
+                    100.
+                } else if advanced {
+                    80.
+                } else {
+                    58.
+                },
+                32.,
+            );
             if advanced && d > 0. {
                 let mut val = t;
                 if ui
@@ -1043,7 +1136,8 @@ impl Editor {
                             .speed(0.1)
                             .range(0.0..=d)
                             .fixed_decimals(1)
-                            .suffix("s"),
+                            .custom_formatter(move |value, _| timeline_label(value, clock))
+                            .custom_parser(timeline_seconds),
                     )
                     .changed()
                 {
@@ -1055,7 +1149,7 @@ impl Editor {
                     }
                 }
             } else {
-                let text = format!("{t:.1}s");
+                let text = timeline_label(t, clock);
                 if is_in {
                     label(ui, rect, &text, 15., dim(ui), false, false)
                 } else {
@@ -1071,11 +1165,37 @@ impl Editor {
         }
         let bar = r(x, y + 92., w, 6.);
         let at = self.hover_time.unwrap_or(self.preview.at);
+        if ui.is_enabled()
+            && d > 0.
+            && self.drag_origin.is_none()
+            && ui.rect_contains_pointer(bar.expand2(vec2(5., 20.)))
+        {
+            let wheel = ui.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    Event::MouseWheel {
+                        delta, modifiers, ..
+                    } if delta.y != 0. => {
+                        Some((delta.y.signum() as f64, modifiers.command || modifiers.ctrl))
+                    }
+                    _ => None,
+                })
+            });
+            if let Some((sign, zoom)) = wheel {
+                if zoom {
+                    self.zoom = (self.zoom * 1.15_f64.powf(sign)).clamp(1., 100.);
+                    self.timeline_center = Some((a + b) * 0.5)
+                } else {
+                    let center = self.timeline_center.unwrap_or((a + b) * 0.5);
+                    self.timeline_center = Some((center - sign * 0.08 * d / self.zoom).clamp(0., d))
+                }
+            }
+        }
         let span = d.max(0.001) / self.zoom;
         let first = if self.drag_origin.is_some() {
             self.drag_start
         } else {
-            (self.preview.at - span / 2.).clamp(0., (d - span).max(0.))
+            (self.timeline_center.unwrap_or((a + b) * 0.5) - span / 2.)
+                .clamp(0., (d - span).max(0.))
         };
         let px = |t: f64| x + w * ((t - first) / span).clamp(0., 1.) as f32;
         let p = ui.painter();
@@ -1090,7 +1210,11 @@ impl Editor {
             3,
             if d > 0. { rgb(0x008aff) } else { rgb(0x195187) },
         );
-        for handle_x in [px(a), if d <= 0. { x + w } else { px(b) }] {
+        for value in [a, if d <= 0. { span } else { b }] {
+            if value < first || value > first + span {
+                continue;
+            }
+            let handle_x = px(value);
             p.rect(
                 r(handle_x - 3.5, y + 80., 7., 31.),
                 3,
@@ -1123,9 +1247,9 @@ impl Editor {
             let target = first + span * ((pt.x - x) / w).clamp(0., 1.) as f64;
             if drag.drag_started() {
                 let from = ui.input(|i| i.pointer.press_origin().unwrap_or(pt).x);
-                self.drag = if (from - px(a)).abs() < 9. {
+                self.drag = if a >= first && (from - px(a)).abs() < 9. {
                     1
-                } else if (from - px(b)).abs() < 9. {
+                } else if b <= first + span && (from - px(b)).abs() < 9. {
                     2
                 } else {
                     0
@@ -1139,7 +1263,7 @@ impl Editor {
             if drag.clicked() {
                 self.scrub(target, true)
             } else if drag.dragged() || drag.drag_stopped() {
-                let t = if self.snap > 0. {
+                let t = if !lossless && self.snap > 0. {
                     (target / self.snap).round() * self.snap
                 } else {
                     target
