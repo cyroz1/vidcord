@@ -13,7 +13,6 @@ export default defineConfig(async () => ({
   },
   build: {
     target: "es2022",
-    minify: "esbuild",
     // The multithreaded FFmpeg core spawns pthread workers from its
     // workerURL, and browsers refuse data: URL workers. Keep that one
     // script a real file instead of letting the inline limit fold it
