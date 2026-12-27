@@ -199,6 +199,11 @@ fn native_round_trip() {
             e.prefs.current.format = 1
         }
         click(&mut e, 272., if mode == 4 { 698. } else { 787. });
+        if mode == 0 {
+            assert_eq!(e.panel, "Keep original quality?");
+            e.panel.clear();
+            e.export()
+        }
         assert!(e.busy, "export click ignored in mode {mode}");
         wait(&mut e, |e| !e.busy);
         let file = root.join(format!("first-vidcord.{ext}"));

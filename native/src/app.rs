@@ -184,6 +184,7 @@ impl Editor {
         self.preview.stop();
         self.cancel_keys();
         self.notice = None;
+        self.panel.clear();
         self.generation = media::import(self.app.clone(), paths, latest);
         self.importing = true;
     }
@@ -228,6 +229,9 @@ impl Editor {
         }
         let batch = self.mode == 4 || mode == 4;
         self.mode = mode;
+        if let Some(c) = self.clips.get_mut(self.index) {
+            c.fallback_mb = None
+        }
         self.preview.stop();
         self.notice = None;
         if batch {
@@ -271,6 +275,23 @@ impl Editor {
             && !self.clips.is_empty()
             && (self.mode != 2 || self.clips[self.index].keys.is_some())
     }
+    pub fn request_export(&mut self) {
+        if !self.ready() {
+            return;
+        }
+        if self.clips[self.index]
+            .copy_offer(&self.prefs.current, self.mode)
+            .is_some()
+        {
+            self.panel = "Keep original quality?".into();
+            self.preview.stop();
+        } else {
+            self.export()
+        }
+    }
+    pub fn retry_available(&self) -> bool {
+        self.mode == 4 && self.clips.iter().any(|c| c.phase == "failed")
+    }
     pub fn export(&mut self) {
         if !self.ready() {
             return;
@@ -292,6 +313,13 @@ impl Editor {
             }
         }
         let clips = if self.mode == 4 {
+            let retry = self.retry_available();
+            for c in &mut self.clips {
+                if !retry || c.phase != "completed" {
+                    c.phase = "Queued".into();
+                    c.progress = 0
+                }
+            }
             self.clips.clone()
         } else {
             vec![self.clips[self.index].clone()]
@@ -377,6 +405,10 @@ impl Editor {
                 format!("{} videos", paths.len())
             }
         ));
+        if self.retry_available() {
+            self.message("Some videos failed. Retry the failed videos below.");
+            return;
+        }
         if self.prefs.current.close {
             self.app.1.send_viewport_cmd(ViewportCommand::Close)
         }
@@ -472,6 +504,13 @@ impl Editor {
                     }
                 }
                 Event::Progress(p) => {
+                    if let Some(c) = p["item_id"]
+                        .as_u64()
+                        .and_then(|id| self.clips.get_mut(id as usize))
+                    {
+                        c.progress = p["item_percent"].as_u64().unwrap_or_default();
+                        c.phase = p["phase"].as_str().unwrap_or("encoding").into();
+                    }
                     self.progress = p["percent"].as_f64().unwrap_or_default() as f32;
                     if !self.cancelling {
                         self.status = format!(

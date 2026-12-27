@@ -21,7 +21,7 @@ pub const TARGETS: [&str; 5] = [
 ];
 pub const CROPS: [&str; 8] = ["Off", "16:9", "1:1", "9:16", "4:3", "3:4", "4:5", "5:4"];
 pub const RES: [&str; 6] = ["Native", "4K", "1440p", "1080p", "720p", "480p"];
-pub const VIDEO: [&str; 8] = ["avi", "flv", "mkv", "mov", "mp4", "webm", "wmv", "m4v"];
+pub const VIDEO: [&str; 7] = ["avi", "flv", "mkv", "mov", "mp4", "webm", "wmv"];
 #[derive(PartialEq, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
@@ -104,6 +104,9 @@ pub struct Clip {
     pub start: f64,
     pub end: f64,
     pub tracks: Vec<usize>,
+    pub phase: String,
+    pub progress: u64,
+    pub fallback_mb: Option<f64>,
     pub keys: Option<Arc<Value>>,
     pub history: Vec<(f64, f64)>,
     pub redo: Vec<(f64, f64)>,
@@ -119,6 +122,9 @@ impl Clip {
             start: 0.,
             end: duration,
             tracks,
+            phase: "Queued".into(),
+            progress: 0,
+            fallback_mb: None,
             keys: None,
             history: vec![],
             redo: vec![],
@@ -171,6 +177,21 @@ impl Clip {
             self.start = a;
             self.end = b;
         }
+    }
+    pub fn copy_offer(&self, p: &Profile, mode: usize) -> Option<f64> {
+        let mb = match mode {
+            0 => [20., 50., 100., 500., 1024.][p.target],
+            1 => p.size.trim().parse::<f64>().ok()?,
+            _ => return None,
+        };
+        let bitrate = self.data["bitrate"].as_f64()?;
+        let all = self.data["audio_tracks"].as_array().map_or(0, Vec::len);
+        (self.tracks.len() == all
+            && bitrate > 0.
+            && mb.is_finite()
+            && mb > 0.
+            && mb * 8192. >= (self.end - self.start) * bitrate)
+            .then_some(mb)
     }
     pub fn options(
         &self,
@@ -293,7 +314,7 @@ impl Clip {
             gif_output_format: gif.then(|| p.extension(mode).into()),
             lossless_trim: lossless,
             fallback_output_path: fallback,
-            fallback_target_size_mb: None,
+            fallback_target_size_mb: if lossless { self.fallback_mb } else { None },
         })
     }
 }
@@ -392,6 +413,7 @@ pub async fn export(
         clips
             .iter()
             .enumerate()
+            .filter(|(_, c)| mode != 4 || c.phase != "completed")
             .map(|(id, c)| {
                 let dir = p.folder_for(&c.path).ok_or("Choose an output folder")?;
                 let out = unique(&c.path, &dir, p.extension(mode), &mut reserved);
@@ -419,7 +441,11 @@ pub async fn export(
         }
         let payload = serde_json::to_value(compression::compress_batch(app, items).await?)
             .map_err(|e| e.to_string())?;
-        if payload["success"] != true {
+        if payload["success"] != true
+            && !payload["results"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|row| row["success"] == true))
+        {
             return Err(payload["message"].as_str().unwrap_or("Batch failed").into());
         }
         Ok(payload["results"]
@@ -433,10 +459,13 @@ pub async fn export(
     // Only this job owns the cancellation receiver. Keep the export future
     // alive until FFmpeg exits and the reservation guard has cleaned up.
     tokio::select! {
-    result=&mut encode=>result,
-    _=&mut cancel=>{
-    if compression::cancel_compression(owner).await {return encode.await}
-    Err("Cancelled".into())
-    }
+        biased;
+        result = &mut encode => result,
+        _ = &mut cancel => {
+            if compression::cancel_compression(owner).await {
+                return encode.await;
+            }
+            Err("Cancelled".into())
+        }
     }
 }

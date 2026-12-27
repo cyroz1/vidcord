@@ -1131,6 +1131,18 @@ impl Editor {
             false,
             false,
         );
+        label(
+            ui,
+            r(468., 238., 90., 27.),
+            &format!(
+                "{} complete",
+                self.clips.iter().filter(|c| c.phase == "completed").count()
+            ),
+            13.,
+            dim(ui),
+            true,
+            false,
+        );
         if button(ui, r(455., 303., 90., 30.), "Clear queue", false).clicked() {
             self.clips.clear();
             self.mode = 0;
@@ -1179,11 +1191,18 @@ impl Editor {
                     label(
                         ui,
                         r(103., y + 43., 310., 18.),
-                        &format!("{:.1}s – {:.1}s", c.start, c.end),
+                        &format!("{}  ·  {:.1}s – {:.1}s", c.phase, c.start, c.end),
                         13.,
                         dim(ui),
                         false,
                         false,
+                    );
+                    center(
+                        ui,
+                        r(397., y + 7., 45., 28.),
+                        &format!("{}%", c.progress),
+                        12.,
+                        blue(ui),
                     );
                     for (j, txt) in ["↑", "↓", "×"].iter().enumerate() {
                         if button(ui, r(444. + j as f32 * 31., y + 7., 28., 30.), txt, false)
@@ -1387,6 +1406,7 @@ impl Editor {
                     [5, 10, 20][p.gif_size],
                     ["GIF", "WebP"][p.format]
                 ),
+                4 if self.retry_available() => "Retry failed videos".into(),
                 4 => format!("Compress {} videos", self.clips.len()),
                 _ => format!("Compress to {} MB", [20, 50, 100, 500, 1024][p.target]),
             }
@@ -1436,7 +1456,7 @@ impl Editor {
             if self.busy {
                 self.cancel()
             } else {
-                self.export()
+                self.request_export()
             }
         }
     }
@@ -1445,13 +1465,31 @@ impl Editor {
             return;
         }
         let mut open = true;
-        Window::new(&self.panel)
+        let title = self.panel.clone();
+        Window::new(&title)
             .open(&mut open)
             .resizable(false)
             .collapsible(false)
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .default_width(395.)
-            .show(ui.ctx(), |ui| match self.panel.as_str() {
+            .show(ui.ctx(), |ui| match title.as_str() {
+                "Keep original quality?" => {
+                    ui.label("This clip may already fit. Lossless Trim keeps the original streams. Cuts snap to nearby keyframes, so choose your trim points again.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Keep original quality").clicked() {
+                            let mb = self.clips[self.index].copy_offer(&self.prefs.current, self.mode);
+                            self.panel.clear();
+                            self.change_mode(2);
+                            let c = &mut self.clips[self.index];
+                            c.fallback_mb = mb;
+                            c.trim(0., c.duration, false);
+                        }
+                        if ui.button("Compress anyway").clicked() {
+                            self.panel.clear();
+                            self.export();
+                        }
+                    });
+                }
                 "Settings presets" => {
                     ui.horizontal(|ui| {
                         ui.text_edit_singleline(&mut self.name);

@@ -59,7 +59,7 @@ async function run() {
     await until(() => !!document.querySelector(".compress-btn"));
     mark("ready");
     if (process.argv[3] === "startup") return;
-    await sleep(2200);
+    await sleep(6500);
     mark("idle");
     await sleep(1800);
     mark("import");
