@@ -32,6 +32,12 @@ can behave differently.
 | Import to encode request, median of three | 73 ms | 51.5 ms | 47.3 ms |
 | Import to saved file, median of three | 1.002 s | 1.040 s | 1.046 s |
 
+A final D3D11 confirmation after the timeline changes measured 33.6 MiB idle,
+117 ms to first preview, 7.8 ms to start playback, 172 MiB and 0.629% CPU during
+playback. The repeated, varied and forward medians were 1.36, 60.72 and 2.71 ms.
+The encode request took 47.5 ms and the three exports finished in a median
+1.034 s. This extra run used the same fixture and verified DXGI surfaces again.
+
 ### Workflow and output verification
 
 With the app already running, the harness imported a new local path and
