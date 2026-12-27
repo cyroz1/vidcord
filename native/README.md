@@ -99,8 +99,13 @@ This leaves export encoder selection unchanged.
 
 Both paths cache up to 24 preview frames, including samples from playback,
 with at most one queued frame per request. Replacing a clip clears the cache.
-On Windows a long drag seek can show one interim frame up to 750 ms
-before the requested position. This never enters the exact frame cache.
+Windows hardware preview can show a coarse frame up to 4.25 seconds
+before a distant target and refine it as the decoder advances. The overlay
+shows the interim frame's time. Only final images enter the exact frame cache.
+For clips up to 30 seconds, the same reader can fill a 128-thumbnail cache
+after 100 ms idle at import. This takes at most three seconds of scanning
+between sample reads. Foreground requests cancel the scan. Longer clips
+collect thumbnails during playback and scrubbing without an import scan.
 Release preserves a matching in-flight seek or requests the final position.
 Full-resolution PNG capture and exports always read the source video.
 

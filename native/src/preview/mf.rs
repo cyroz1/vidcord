@@ -72,6 +72,8 @@ impl Reader {
             let attrs = attrs.unwrap();
             attrs.SetUnknown(&MF_SOURCE_READER_D3D_MANAGER, &manager)?;
             attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)?;
+            // Reduce decoder buffering after a flush. Older transforms may ignore this.
+            let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
 
             let source = MFCreateSourceReaderFromURL(&HSTRING::from(path), &attrs)?;
             source.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
@@ -110,11 +112,15 @@ impl Reader {
             })
         }
     }
-    fn stream(&mut self, job: &Job, current: &AtomicU64, ctx: &Context) -> Result<()> {
-        let [w, _] = self.size;
+    fn resize(&mut self, size: [usize; 2]) {
+        self.size = size;
+        let [w, _] = size;
         if self.columns.len() != w {
             self.columns = (0..w).map(|x| (2 * x + 1) * self.width / (2 * w)).collect();
         }
+    }
+    fn stream(&mut self, job: &Job, current: &AtomicU64, ctx: &Context) -> Result<()> {
+        self.resize(job.size);
         // SAFETY: ReadSample writes only to the supplied out variables. The
         // contiguous copy API checks slice length, including padded DXGI surfaces.
         unsafe {
@@ -129,7 +135,8 @@ impl Reader {
                     .SetCurrentPosition(&GUID::zeroed(), &((job.t * SECOND) as i64).into())?;
             }
             let mut last = -1.;
-            let mut hint = job.hint.as_ref();
+            let mut last_hint = f64::NEG_INFINITY;
+            let mut scan: Option<(Instant, &FrameSender)> = None;
             while current.load(Ordering::Acquire) == job.id {
                 let (mut flags, mut stamp, mut sample) = (0, 0, None);
                 self.source.ReadSample(
@@ -171,10 +178,26 @@ impl Reader {
                 );
                 let t = stamp.saturating_sub(offset) as f64 / SECOND;
                 self.cursor = Some(t);
-                // During a drag show one nearby preroll sample while still
-                // decoding toward the exact PTS. Never send it to the frame cache.
+                if let Some((deadline, tx)) = scan {
+                    if t >= job.end || Instant::now() >= deadline {
+                        break;
+                    }
+                    if t - last < 0.25 - 0.00001 {
+                        continue;
+                    }
+                    let buffer = sample.GetBufferByIndex(0)?;
+                    buffer.cast::<IMFDXGIBuffer>()?;
+                    let thumb = self.image(&buffer)?;
+                    if tx.try_send((t, thumb)).is_err() {
+                        break;
+                    }
+                    last = t;
+                    continue;
+                }
+                // Surface the first usable random-access sample and refine it as
+                // the decoder advances. Limit GPU readbacks to a few per GOP.
                 let early = t + 0.00001 < job.t;
-                if (early && (hint.is_none() || !(0.12..=0.75).contains(&(job.t - t))))
+                if early && (job.hint.is_none() || !hint_due(job.t, t, last_hint))
                     || t - last < 1. / 60. - 0.00001
                 {
                     continue;
@@ -187,8 +210,12 @@ impl Reader {
                 buffer.cast::<IMFDXGIBuffer>()?;
                 let img = self.image(&buffer)?;
                 if early {
-                    if let Some(tx) = hint.take() {
-                        let _ = tx.try_send((t, img));
+                    last_hint = t;
+                    if job
+                        .hint
+                        .as_ref()
+                        .is_some_and(|tx| tx.try_send((t, img)).is_ok())
+                    {
                         ctx.request_repaint();
                     }
                     continue;
@@ -205,7 +232,13 @@ impl Reader {
                     break;
                 }
                 ctx.request_repaint();
-                if job.clock.is_none() {
+                if let Some(tx) = &job.index {
+                    // First frame is already delivered. Only scan on idle, using
+                    // the same reader. Any foreground request wakes and cancels us.
+                    std::thread::park_timeout(Duration::from_millis(100));
+                    self.resize(job.size.map(|n| n.div_ceil(3)));
+                    scan = Some((Instant::now() + Duration::from_secs(3), tx));
+                } else if job.clock.is_none() {
                     break;
                 }
                 last = t;
@@ -294,7 +327,29 @@ impl Reader {
         ColorImage::new(self.size, out)
     }
 }
+fn hint_due(target: f64, t: f64, last: f64) -> bool {
+    // Always include a sample within 750 ms, even if the last coarse
+    // update landed just outside the window.
+    let gap = target - t;
+    (0.12..=4.25).contains(&gap) && (t - last >= 0.55 || (gap <= 0.75 && last < target - 0.75))
+}
+#[test]
+fn drag_preroll_limits_readbacks_and_includes_a_nearby_sample() {
+    let mut last = f64::NEG_INFINITY;
+    let mut count = 0;
+    for frame in 0..600 {
+        let t = frame as f64 / 60.;
+        if hint_due(10., t, last) {
+            assert!((0.12..=4.25).contains(&(10. - t)));
+            last = t;
+            count += 1;
+        }
+    }
+    assert!((2..=9).contains(&count));
+    assert!(10. - last <= 0.75);
+}
 struct Job {
+    index: Option<FrameSender>,
     size: [usize; 2],
     id: u64,
     t: f64,
@@ -305,21 +360,32 @@ struct Job {
 }
 pub(super) struct Worker {
     tx: mpsc::Sender<Job>,
+    pub(super) thumbnails: Receiver<(f64, ColorImage)>,
     current: Arc<AtomicU64>,
     thread: std::thread::Thread,
 }
 impl Worker {
     pub fn new(ctx: Context, path: std::path::PathBuf) -> Self {
         let (tx, rx) = mpsc::channel::<Job>();
+        let (index, thumbnails) = mpsc::sync_channel(128);
         let current = Arc::new(AtomicU64::new(0));
         let id = current.clone();
         let thread = std::thread::spawn(move || {
             if let Ok(mut reader) = Reader::open(&path, [1, 1]) {
-                while let Ok(job) = rx.recv() {
+                let mut index = Some(index);
+                while let Ok(mut job) = rx.recv() {
                     if job.id != id.load(Ordering::Acquire) {
                         continue;
                     }
-                    reader.size = job.size;
+                    if let Some(tx) = index.take() {
+                        if job.t == 0.
+                            && job.clock.is_none()
+                            && job.hint.is_none()
+                            && job.end <= 30.
+                        {
+                            job.index = Some(tx);
+                        }
+                    }
                     let result = reader.stream(&job, &id, &ctx);
                     drop(job);
                     ctx.request_repaint();
@@ -335,6 +401,7 @@ impl Worker {
         .clone();
         Self {
             tx,
+            thumbnails,
             current,
             thread,
         }
@@ -354,6 +421,7 @@ impl Worker {
         let (frames, rx) = mpsc::sync_channel(1);
         let id = self.current.fetch_add(1, Ordering::AcqRel) + 1;
         let _ = self.tx.send(Job {
+            index: None,
             size,
             hint,
             id,
@@ -379,11 +447,13 @@ fn hardware_fixture() {
     };
     let mut reader = Reader::open(std::path::Path::new(&path), [540, 304]).unwrap();
     for t in [0., 6.72, 17.28, 0.5] {
+        let (index, thumbs) = mpsc::sync_channel(4);
         let (frames, rx) = mpsc::sync_channel(1);
         let (hint, interim) = mpsc::sync_channel(1);
         reader
             .stream(
                 &Job {
+                    index: (t == 0.).then_some(index),
                     size: [540, 304],
                     hint: Some(hint),
                     id: 1,
@@ -398,8 +468,14 @@ fn hardware_fixture() {
             .unwrap();
         let (time, image) = rx.try_recv().unwrap();
         assert_eq!(time, t);
+        if t == 0. {
+            let thumbnails: Vec<_> = thumbs.try_iter().collect();
+            assert_eq!(thumbnails.len(), 4);
+            assert!(thumbnails.iter().all(|(_, image)| image.size == [180, 102]));
+            assert!(thumbnails.windows(2).all(|w| w[0].0 < w[1].0));
+        }
         if let Ok((stamp, _)) = interim.try_recv() {
-            assert!((0.12..=0.75).contains(&(t - stamp)));
+            assert!((0.12..=4.25).contains(&(t - stamp)));
         }
         let reference = command("ffmpeg")
             .args(["-ss", &t.to_string(), "-i"])

@@ -16,7 +16,8 @@ import psutil
 def run(binary, fixture):
     with tempfile.TemporaryDirectory(prefix="vidcord-perf-") as root:
         work = Path(root)
-        preview_only = "VIDCORD_BENCH_PREVIEW_ONLY" in os.environ
+        cold = "VIDCORD_BENCH_COLD" in os.environ
+        preview_only = cold or "VIDCORD_BENCH_PREVIEW_ONLY" in os.environ
         if preview_only and "VIDCORD_BENCH_EXPORT_ONLY" in os.environ:
             raise ValueError("Choose either preview or export benchmarking")
         for index in range(1 if preview_only else 4):
@@ -75,6 +76,13 @@ def run(binary, fixture):
             return
         print("startup_ms", int(rows[0][0]) - started)
         print("D3D11 preview/play", [r[3] for r in rows if r[1] in ("preview", "hardware_play")])
+        if cold:
+            for phase in ("preview", "feedback", "nearby", "exact"):
+                values = [float(row[2]) for row in rows if row[1] == phase]
+                assert len(values) == (1 if phase == "preview" else 20)
+                print(phase, "first_ms", values[0], "median_ms", statistics.median(values),
+                      "p95_ms", sorted(values)[int(0.95 * (len(values) - 1))], "samples", values)
+            return
         print("frames", next(r[3] for r in rows if r[1] == "pause"))
         for phase in ("preview", "first_frame", "repeat_seek", "fresh_seek", "forward_seek", "drag_feedback", "export", "finished"):
             if preview_only and phase in ("export", "finished"):

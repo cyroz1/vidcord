@@ -190,6 +190,9 @@ impl Preview {
             pixels.extend(row.iter().step_by(3).copied());
         }
         let thumb = ColorImage::new([w.div_ceil(3), h.div_ceil(3)], pixels);
+        self.insert_thumbnail(t, thumb);
+    }
+    fn insert_thumbnail(&mut self, t: f64, thumb: ColorImage) {
         self.thumbnails
             .retain(|(stamp, _)| (t - stamp).abs() > 0.04);
         if self.thumbnails.len() >= 128 {
@@ -252,7 +255,15 @@ impl Preview {
             }
             Err(mpsc::TryRecvError::Empty) => {
                 if let Some((stamp, image)) = self.hint.as_ref().and_then(|rx| rx.try_recv().ok()) {
-                    if self.texture.is_some() {
+                    self.remember(stamp, &image);
+                    let distance = (self.at - stamp).abs();
+                    // Never replace a better image with a more distant keyframe.
+                    if self.texture.is_some()
+                        && self
+                            .hint_time
+                            .or(self.last_frame)
+                            .is_none_or(|shown| distance < (self.at - shown).abs())
+                    {
                         self.present(ctx, image);
                         self.hint_time = Some(stamp);
                     }
@@ -264,6 +275,21 @@ impl Preview {
         self.decode(ctx, c, time, play, audible, false)
     }
     pub fn drag(&mut self, ctx: &Context, c: &Clip, time: f64) {
+        // Small pointer movements must not repeatedly rewind a long GOP to
+        // its keyframe. Let the current decode catch up, unless we already
+        // have a nearby thumbnail. Release bypasses this via request().
+        if self.pending()
+            && (self.at - time).abs() < 0.75
+            && self
+                .hint_time
+                .is_some_and(|stamp| (self.at - stamp).abs() > 0.75)
+            && !self
+                .thumbnails
+                .iter()
+                .any(|(t, _)| (t - time).abs() <= 0.14)
+        {
+            return;
+        }
         self.decode(ctx, c, time, false, false, true)
     }
     fn decode(
@@ -277,7 +303,17 @@ impl Preview {
     ) {
         let forward = self.forward.take();
         let previous = self.at;
+        let shown = self.hint_time.or(self.last_frame);
+        let defer = !self.hardware || self.pending() || self.settle.is_some();
         self.stop();
+        #[cfg(windows)]
+        while let Some((stamp, image)) = self
+            .worker
+            .as_ref()
+            .and_then(|w| w.thumbnails.try_recv().ok())
+        {
+            self.insert_thumbnail(stamp, image);
+        }
         self.error = false;
         let t = if self.exact && time < c.duration {
             time.max(0.)
@@ -301,16 +337,21 @@ impl Preview {
             if let Some((stamp, image)) = self
                 .thumbnails
                 .iter()
-                .filter(|(stamp, _)| (stamp - t).abs() <= 0.14)
+                .filter(|(stamp, _)| {
+                    let distance = (stamp - t).abs();
+                    distance <= 0.14
+                        || (distance <= 0.75 && shown.is_some_and(|old| (old - t).abs() > distance))
+                })
                 .min_by(|a, b| (a.0 - t).abs().total_cmp(&(b.0 - t).abs()))
                 .cloned()
             {
                 self.present(ctx, image);
                 self.hint_time = Some(stamp);
-                let delay = Duration::from_millis(55);
-                self.settle = Some(Instant::now() + delay);
                 ctx.request_repaint();
-                return;
+                if defer && (stamp - t).abs() <= 0.14 {
+                    self.settle = Some(Instant::now() + Duration::from_millis(24));
+                    return;
+                }
             }
         }
         let (w, h) = c.dimensions();
@@ -335,7 +376,9 @@ impl Preview {
                     .map(|(_, w)| w)
                     .unwrap_or_else(|| mf::Worker::new(ctx.clone(), c.path.clone()))
             });
-            let hint = _drag.then(|| {
+            // A nearby thumbnail is already more precise than coarse preroll.
+            let need_hint = _drag && self.hint_time.is_none_or(|stamp| (stamp - t).abs() > 0.14);
+            let hint = need_hint.then(|| {
                 let (tx, rx) = mpsc::sync_channel(1);
                 self.hint = Some(rx);
                 tx
@@ -624,6 +667,46 @@ mod tests {
         }
     }
 
+    #[test]
+    fn drag_preroll_only_presents_closer_images_and_never_claims_an_exact_hit() {
+        let ctx = Context::default();
+        let clip = Clip::new(
+            "unused".into(),
+            serde_json::json!({"duration":20.,"frame_rate":60.}).into(),
+        );
+        let mut p = Preview::default();
+        let image = || ColorImage::filled([6, 6], egui::Color32::RED);
+        p.show(&ctx, 0., image());
+        p.at = 10.;
+        let (tx, frames) = mpsc::sync_channel(1);
+        let (hint, rx) = mpsc::sync_channel(1);
+        p.session = Some(Session {
+            _decoder: None,
+            _audio: None,
+            audible: false,
+            frames,
+            received: false,
+        });
+        p.hint = Some(rx);
+        for (stamp, shown) in [(7., 7.), (9.5, 9.5), (8., 9.5)] {
+            hint.send((stamp, image())).unwrap();
+            p.poll(&ctx, &clip);
+            if stamp == 7. {
+                p.drag(&ctx, &clip, 10.05);
+                assert_eq!(p.at, 10.);
+                assert!(p.pending());
+            }
+            assert_eq!(p.hint_time, Some(shown));
+            assert_eq!(p.last_frame, Some(0.));
+            assert!(p.cache.is_empty());
+        }
+        assert_eq!(p.thumbnails.len(), 3);
+        tx.send((10., image())).unwrap();
+        p.poll(&ctx, &clip);
+        assert_eq!(p.last_frame, Some(10.));
+        assert!(p.hint_time.is_none());
+        assert_eq!(p.cache.len(), 1);
+    }
     #[test]
     fn drag_thumbnails_are_bounded_and_never_satisfy_an_exact_seek() {
         let ctx = Context::default();

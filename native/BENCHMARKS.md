@@ -5,7 +5,49 @@ latency for varied seeks from 75.8 to 53.0 ms.** The native median was 1.38 ms f
 and 3.00 ms for short forward steps. Tauri still handled distant jumps
 faster. Changing the frontend did not speed up the measured export.
 
-## 8.0 preview on a 1440p60 AV1 recording
+## Random scrubbing immediately after import
+
+Measured on Windows x64 with a Ryzen 7 7800X3D and Radeon RX 7900 GRE.
+The local OBS replay was 26.03 seconds of 2560 × 1440 AV1 at 60 fps with
+1,562 frames, three AAC streams and keyframes every 250 frames. Each of three
+fresh processes made 20 deterministic jumps without playing first, waiting
+for the exact image between jumps. Each number is the median across runs
+of that run's median, except the first jump and p95 rows. The baseline was
+f7de754 with the same drag harness. Its first feedback was already within
+750 ms of the target. Timings end at UI receipt, before display scanout.
+
+| Time in ms | Before | After | After 3.2 s idle |
+| --- | ---: | ---: | ---: |
+| Import to preview | 126.8 | 120.5 | 122.4 |
+| First jump, first image | 135.0 | 7.5 | 6.4 |
+| First jump, within 750 ms | 135.0 | 132.9 | 6.5 |
+| First jump, exact | 211.5 | 214.3 | 278.0 |
+| First image across jumps | 156.9 | 5.9 | 6.8 |
+| Within 750 ms across jumps | 156.9 | 6.8 | 6.9 |
+| Within 750 ms, p95 | 343.0 | 259.5 | 7.9 |
+| Exact across jumps | 233.7 | 231.0 | 237.8 |
+| Exact, p95 | 416.0 | 413.5 | 396.9 |
+
+Only the first jump begins with an empty scrub cache. Subsequent targets
+are distinct but can reuse thumbnails from previous jumps. The first
+image can be up to 4.25 seconds early. The speedup is in feedback while
+dragging. Exact frame latency remains dominated by decoding from a keyframe
+and the first exact jump after idle was slower here. The optional idle
+run allows a bounded thumbnail scan on the same hardware decoder.
+
+From the native directory with psutil installed, run each command three
+times with the same local recording.
+
+```powershell
+cargo build --locked --release --features e2e
+$env:VIDCORD_BENCH_COLD = "1"
+python bench.py target/release/vidcord-native.exe path/to/replay.mp4
+$env:VIDCORD_BENCH_IDLE = "1"
+python bench.py target/release/vidcord-native.exe path/to/replay.mp4
+Remove-Item Env:VIDCORD_BENCH_COLD, Env:VIDCORD_BENCH_IDLE
+```
+
+## Earlier 8.0 playback benchmark on a 1440p60 AV1 recording
 
 Windows x64, Ryzen 7 7800X3D (16 logical CPUs), Media Foundation D3D11
 playback, 9.28 s MP4 with three audio streams and keyframes 4.17 s apart.

@@ -51,6 +51,14 @@ impl Bench {
             ctx.request_repaint()
         });
     }
+    fn cold_drag(&mut self, e: &mut Editor) {
+        let fraction = 0.03 + ((self.n * 37 + 38) % 97) as f64 / 105.;
+        let c = &e.clips[0];
+        self.frames = e.preview.rendered;
+        self.clock = Instant::now();
+        e.preview.drag(&e.app.1, c, fraction * c.duration);
+        self.stage = 11;
+    }
     fn seek(&mut self, e: &mut Editor) {
         let fraction = if self.n < 20 {
             if self.n % 2 == 0 {
@@ -103,6 +111,15 @@ impl Bench {
             2 if e.preview.texture.is_some() => {
                 self.log("preview", usize::from(e.preview.hardware));
                 self.started = Instant::now();
+                if std::env::var_os("VIDCORD_BENCH_COLD").is_some() {
+                    if std::env::var_os("VIDCORD_BENCH_IDLE").is_some() {
+                        self.stage = 14;
+                        self.delay(e, 3200);
+                    } else {
+                        self.cold_drag(e);
+                    }
+                    return;
+                }
                 self.stage = 3;
                 self.delay(e, 1050);
             }
@@ -181,6 +198,34 @@ impl Bench {
                     self.n += 1;
                     self.stage = 7;
                     self.delay(e, 150)
+                }
+            }
+            14 if self.started.elapsed() >= Duration::from_millis(3200) => self.cold_drag(e),
+            11..=13 => {
+                let exact = e.preview.rendered > self.frames;
+                if self.stage == 11 && (exact || e.preview.hint_time.is_some()) {
+                    self.log("feedback", self.n);
+                    self.stage = 12;
+                }
+                if self.stage == 12
+                    && (exact
+                        || e.preview
+                            .hint_time
+                            .is_some_and(|stamp| (stamp - e.preview.at).abs() <= 0.75))
+                {
+                    self.log("nearby", self.n);
+                    self.stage = 13;
+                }
+                if exact {
+                    self.log("exact", self.n);
+                    self.n += 1;
+                    if self.n == 20 {
+                        self.log("finished", self.n);
+                        self.stage = 10;
+                        e.app.1.send_viewport_cmd(egui::ViewportCommand::Close);
+                    } else {
+                        self.cold_drag(e);
+                    }
                 }
             }
             _ => {}

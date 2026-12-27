@@ -893,7 +893,11 @@ impl Editor {
         center(
             ui,
             stamp,
-            &format!("{:.1}s / {:.1}s", self.preview.at, duration),
+            &format!(
+                "{:.1}s / {:.1}s",
+                self.preview.hint_time.unwrap_or(self.preview.at),
+                duration
+            ),
             14.,
             C::WHITE,
         );

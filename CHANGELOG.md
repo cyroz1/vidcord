@@ -14,6 +14,9 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ### Native desktop
 
+- Windows hardware preview now shows progressively closer frames while
+  scrubbing a newly imported clip. Short clips also build thumbnails while idle.
+
 - Reduced CPU use during Windows hardware playback. Scrubbing through recently
   viewed footage now shows a cached thumbnail while the exact frame loads.
 
