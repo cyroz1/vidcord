@@ -19,13 +19,21 @@ cargo run --release --locked --manifest-path native/Cargo.toml
 cargo run --release --locked --manifest-path native/Cargo.toml -- "/path/to/clip.mp4"
 ```
 
-The [native workflow](https://github.com/cyroz1/vidcord/actions/workflows/native.yml?query=branch%3Anative-rust)
-builds standalone executables for Windows and Linux. On macOS download
-`vidcord.dmg`, open it and drag vidcord to Applications. The native CI disk
-image contains an ad-hoc signed app for the runner architecture. CI mounts
-the image and checks the app signature, executable and Applications link.
-It is not notarized.
-The [packaging workflow](../.github/workflows/build.yml) produces Windows x64 and ARM64 installers, a universal Mac DMG and Linux x64 and ARM64 packages. On Windows, close any running copy after exports finish, review the per-user destination and click Install. The optional winget checkbox is off by default.
+The [multi-platform workflow](https://github.com/cyroz1/vidcord/actions/workflows/build.yml?query=branch%3Anative-rust)
+runs native checks and builds the release packages on app changes to
+`native-rust`. Download the file for your platform directly from the run.
+Artifacts are retained for seven days.
+
+- Windows x64 and ARM64 use the per-user one-click setup executable.
+- Linux x86-64 and ARM64 each have an AppImage, DEB, RPM and Arch
+  `.pkg.tar.zst`. The `.AppImage.zsync` file is update metadata. Make the
+  AppImage executable before running it.
+- macOS uses one universal DMG. Open it and drag vidcord to Applications.
+  CI mounts the image and checks both architectures, the ad-hoc signature
+  and the Applications link. The build is not notarized.
+
+Branch builds do not sign updater artifacts, publish releases or update
+package repositories.
 
 ## What works
 

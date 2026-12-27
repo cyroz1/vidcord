@@ -10,7 +10,7 @@ on:
     # NOTE: the "+" here is a one-or-more quantifier in GitHub's filter
     # matching (verified: pushes to 7.7 trigger this workflow), not a
     # literal plus. It matches exactly X.Y version branches.
-    branches: [main, "[0-9]+.[0-9]+"]
+    branches: [main, "[0-9]+.[0-9]+", native-rust]
     tags:
       - "v*"
     paths:
@@ -42,7 +42,7 @@ on:
       - ".github/workflows/build.yml"
   pull_request:
     # Same "+" quantifier semantics as the push filter above.
-    branches: [main, "[0-9]+.[0-9]+"]
+    branches: [main, "[0-9]+.[0-9]+", native-rust]
     paths:
       # Same app and packaging source filter as push. Docs and site-only PRs
       # do not need a full platform build.
@@ -152,40 +152,28 @@ jobs:
             arch: x86_64
             rust-target: x86_64-pc-windows-msvc
             tauri-target: x86_64-pc-windows-msvc
-            bundle: nsis
-            artifact-name: vidcord-windows-x86_64
 
           - platform: windows-latest
             arch: aarch64
             rust-target: aarch64-pc-windows-msvc
             tauri-target: aarch64-pc-windows-msvc
-            bundle: nsis
-            artifact-name: vidcord-windows-aarch64
 
           - platform: ubuntu-22.04
             arch: x86_64
             rust-target: x86_64-unknown-linux-gnu
             tauri-target: x86_64-unknown-linux-gnu
-            bundle: appimage,deb,rpm
-            artifact-name: vidcord-linux-x86_64
 
           - platform: ubuntu-22.04-arm
             arch: aarch64
             rust-target: aarch64-unknown-linux-gnu
             tauri-target: aarch64-unknown-linux-gnu
-            bundle: appimage,deb,rpm
-            artifact-name: vidcord-linux-aarch64
 
           - platform: macos-latest
             arch: universal
             rust-target: aarch64-apple-darwin,x86_64-apple-darwin
             tauri-target: universal-apple-darwin
-            bundle: dmg
-            artifact-name: vidcord-macos
 
     runs-on: ${{ matrix.platform }}
-    # Full Tauri builds are the slowest jobs here; bound them well below the
-    # 6-hour runner default so a hang fails fast instead of burning minutes.
     timeout-minutes: 60
 
     steps:
@@ -252,6 +240,20 @@ jobs:
       - name: Build installer
         run: npm run native:package -- ${{ matrix.tauri-target }}
 
+      - name: Verify universal disk image
+        if: runner.os == 'macOS'
+        run: |
+          set -eu
+          set -- native/target/installer/*/release/bundle/dmg/*.dmg
+          test "$#" -eq 1 && test -f "$1" || exit 1
+          hdiutil verify "$1"
+          mount="$(mktemp -d)"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$1"
+          trap 'hdiutil detach "$mount"' EXIT
+          test "$(readlink "$mount/Applications")" = /Applications
+          codesign --verify --deep --strict "$mount/vidcord.app"
+          lipo "$mount/vidcord.app/Contents/MacOS/vidcord" -verify_arch x86_64 arm64
+
       - name: Verify installer payload
         if: runner.os == 'Windows'
         shell: pwsh
@@ -297,6 +299,8 @@ jobs:
             cmp "$RUNNER_TEMP/installed/usr/bin/vidcord" "native/target/${{ matrix.tauri-target }}/release/vidcord-native"
             cp "${debs[0]}" "artifacts/vidcord_${version}_${deb_arch}.deb"
             cp "${rpms[0]}" "artifacts/vidcord_${version}_${arch}.rpm"
+            rpm -qp --queryformat '%{ARCH}\n' "${rpms[0]}" | grep -Fx "$arch"
+            rpm -qpl "${rpms[0]}" | grep -Fx /usr/bin/vidcord
           fi
 
       - name: Stage artifacts (Windows)
@@ -363,22 +367,65 @@ jobs:
           mv -f "$asset_name" "$appimage_abs"
           mv -f "${asset_name}.zsync" "$(dirname "$appimage_abs")/"
 
-      - name: Upload artifacts
+      - name: Upload one-click installer
+        if: runner.os == 'Windows'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: ${{ matrix.artifact-name }}
-          path: artifacts/
+          archive: false
+          path: artifacts/*.exe
           if-no-files-found: error
-          # AppImage, DMG and NSIS outputs are already compressed. Avoid a
-          # second CPU-heavy compression pass and bound transient CI storage.
-          compression-level: 0
+          retention-days: 7
+
+      - name: Upload universal disk image
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          archive: false
+          path: artifacts/*.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload AppImage
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          archive: false
+          path: artifacts/*.AppImage
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload AppImage update metadata
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          archive: false
+          path: artifacts/*.AppImage.zsync
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload Debian package
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          archive: false
+          path: artifacts/*.deb
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload RPM package
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          archive: false
+          path: artifacts/*.rpm
+          if-no-files-found: error
           retention-days: 7
 
   # Keep OIDC and attestation permissions out of jobs that execute PR-controlled
   # source and build scripts. This job only downloads the completed artifacts
   # and attests their digests on trusted tag/manual runs.
   attest-platform-builds:
-    needs: build
+    needs: [build, arch-package-build]
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -389,9 +436,10 @@ jobs:
       artifact-metadata: write
     steps:
       - name: Download platform artifacts
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          pattern: vidcord-*
+          skip-decompress: true
+          pattern: vidcord*
           path: release-artifacts
           merge-multiple: true
 
@@ -402,14 +450,10 @@ jobs:
 
   arch-package-build:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 45
     permissions:
       contents: read
-      attestations: write
-      id-token: write
-      artifact-metadata: write
     strategy:
       fail-fast: false
       matrix:
@@ -430,9 +474,10 @@ jobs:
           fetch-depth: 1
 
       - name: Download Linux package artifacts
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          pattern: vidcord-linux-*
+          skip-decompress: true
+          pattern: vidcord_*.deb
           path: release-assets
           merge-multiple: true
 
@@ -471,18 +516,12 @@ jobs:
           mkdir -p artifacts
           cp -- "${built_packages[0]}" artifacts/
 
-      - name: Attest pacman package
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
-        with:
-          subject-path: artifacts/*.pkg.tar.zst
-
-      - name: Upload pacman package
+      - name: Upload Arch package
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: vidcord-pacman-${{ matrix.arch }}
+          archive: false
           path: artifacts/*.pkg.tar.zst
           if-no-files-found: error
-          compression-level: 0
           retention-days: 7
 
   sign-release-artifacts:
@@ -499,11 +538,12 @@ jobs:
           fetch-depth: 1
 
       - name: Download release artifacts
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
+          skip-decompress: true
           path: release-artifacts
           merge-multiple: true
-          pattern: vidcord-*
+          pattern: vidcord*
 
       - name: Verify build artifact provenance
         env:
