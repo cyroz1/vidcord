@@ -63,6 +63,8 @@ const KEEP_ALIVE: Duration = Duration::from_millis(750);
 #[derive(Default)]
 pub struct Preview {
     session: Option<Session>,
+    hint: Option<Receiver<(f64, ColorImage)>>,
+    pub hint_time: Option<f64>,
     forward: Option<Forward>,
     #[cfg(windows)]
     worker: Option<mf::Worker>,
@@ -106,6 +108,8 @@ impl Preview {
         self.session.is_some() && !self.playing
     }
     pub fn stop(&mut self) {
+        self.hint = None;
+        self.hint_time = None;
         self.session = None;
         self.forward = None;
         #[cfg(windows)]
@@ -123,6 +127,8 @@ impl Preview {
         }
     }
     fn show(&mut self, ctx: &Context, t: f64, image: ColorImage) {
+        self.hint = None;
+        self.hint_time = None;
         self.at = t;
         self.rendered += 1;
         self.last_frame = Some(t);
@@ -173,10 +179,31 @@ impl Preview {
                 self.error = !s.received;
                 self.stop()
             }
-            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Empty) => {
+                if let Some((stamp, image)) = self.hint.as_ref().and_then(|rx| rx.try_recv().ok()) {
+                    if let Some(texture) = &mut self.texture {
+                        texture.set(image, TextureOptions::LINEAR);
+                        self.hint_time = Some(stamp);
+                    }
+                }
+            }
         }
     }
     pub fn request(&mut self, ctx: &Context, c: &Clip, time: f64, play: bool, audible: bool) {
+        self.decode(ctx, c, time, play, audible, false)
+    }
+    pub fn drag(&mut self, ctx: &Context, c: &Clip, time: f64) {
+        self.decode(ctx, c, time, false, false, true)
+    }
+    fn decode(
+        &mut self,
+        ctx: &Context,
+        c: &Clip,
+        time: f64,
+        play: bool,
+        audible: bool,
+        _drag: bool,
+    ) {
         let forward = self.forward.take();
         let previous = self.at;
         self.stop();
@@ -234,7 +261,12 @@ impl Preview {
                     .map(|(_, w)| w)
                     .unwrap_or_else(|| mf::Worker::new(ctx.clone(), c.path.clone()))
             });
-            let frames = worker.request(t, c.end, play, size);
+            let hint = _drag.then(|| {
+                let (tx, rx) = mpsc::sync_channel(1);
+                self.hint = Some(rx);
+                tx
+            });
+            let frames = worker.request(t, c.end, play, size, hint);
             self.session = Some(Session {
                 _decoder: None,
                 _audio: audio(),

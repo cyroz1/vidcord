@@ -58,14 +58,19 @@ impl Bench {
             } else {
                 0.72
             }
-        } else if self.n >= 40 {
+        } else if (40..60).contains(&self.n) {
             0.51 + (self.n - 40) as f64 / 240.
         } else {
             0.03 + ((self.n * 37) % 97) as f64 / 105.
         };
         self.frames = e.preview.rendered;
         self.clock = Instant::now();
-        e.seek(fraction * e.clips[0].duration, false);
+        let t = fraction * e.clips[0].duration;
+        if self.n >= 60 {
+            e.preview.drag(&e.app.1, &e.clips[0], t)
+        } else {
+            e.seek(t, false);
+        }
         self.stage = 5;
         e.app.1.request_repaint()
     }
@@ -82,6 +87,15 @@ impl Bench {
             }
             1 if self.started.elapsed().as_secs_f32() >= 4. => {
                 self.clock = Instant::now();
+                if std::env::var_os("VIDCORD_BENCH_EXPORT_ONLY").is_some() {
+                    if std::env::var_os("VIDCORD_BENCH_ORIGINAL").is_some() {
+                        e.prefs.current.target = 3;
+                    }
+                    self.n = 1;
+                    self.stage = 7;
+                    e.app.1.request_repaint();
+                    return;
+                }
                 self.log("import", 0);
                 e.load(vec![self.dir.join("clip-0.mp4")], false);
                 self.stage = 2;
@@ -112,12 +126,15 @@ impl Bench {
                     self.seek(e);
                 }
             }
-            5 if e.preview.rendered > self.frames => {
+            5 if e.preview.rendered > self.frames
+                || (self.n >= 60 && e.preview.hint_time.is_some()) =>
+            {
                 self.log(
                     match self.n {
                         0..20 => "repeat_seek",
                         20..40 => "fresh_seek",
-                        _ => "forward_seek",
+                        40..60 => "forward_seek",
+                        _ => "drag_feedback",
                     },
                     self.n,
                 );
@@ -127,7 +144,7 @@ impl Bench {
                 self.delay(e, 120);
             }
             6 if self.started.elapsed().as_millis() >= 100 => {
-                if self.n < 60 {
+                if self.n < 80 {
                     self.seek(e)
                 } else {
                     self.n = 1;

@@ -294,8 +294,8 @@ fn cancellation_before_launch_creates_no_files() {
     assert_eq!(d.path().read_dir().unwrap().count(), 0);
 }
 
-// Compare the real software paint against the Tauri client, excluding video
-// pixels. Allow text antialiasing, platform fonts and differences in icons.
+// Compare flat styling with native captures and foreground placement with
+// the 8.0 client. Ignore video, font rasterization and decorative highlights.
 #[test]
 fn windows_reference_layout() {
     use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
@@ -322,6 +322,14 @@ fn windows_reference_layout() {
         ))
         .unwrap()
         .into_rgb8();
+        let native = image::open(format!(
+            "{}/screenshots/native-{name}.png",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+        .into_rgb8();
+        assert_eq!(native.dimensions(), (578, h as u32));
+        let mut moved = 0;
         let mut pixels = vec![[0; 4]; 578 * h];
         let mut buffer = BufferMutRef::new(&mut pixels, 578, h);
         for _ in 0..3 {
@@ -353,12 +361,18 @@ fn windows_reference_layout() {
             }
             let pixel = pixels[(578 * y + x) as usize];
             measured += 1;
-            if (0..3).any(|k| pixel[k].abs_diff(p[k]) > 40) {
+            let foreground = |rgb: &[u8]| rgb[..3].iter().any(|v| *v > 120);
+            moved += usize::from(foreground(&pixel) != foreground(&p.0));
+            let flat = native.get_pixel(x, y);
+            if (0..3).any(|k| pixel[k].abs_diff(flat[k]) > 40) {
                 different += 1;
             }
         }
         let fraction = different as f64 / measured as f64;
         println!("{name} differing client pixels {:.1}%", 100. * fraction);
+        let shift = moved as f64 / measured as f64;
+        println!("{name} foreground mismatch {:.1}%", 100. * shift);
+        assert!(shift < 0.10, "{name} diverges from 8.0");
         assert!(fraction < 0.12, "{name} layout changed");
         assert!(
             pixels[578 * (h - 78) + 80][2] > 200,
@@ -405,6 +419,28 @@ fn control_gaps_and_hit_targets_scale_with_the_window() {
         let at = |x: f32, y: f32| {
             pixels[(y * scale).round() as usize * w + (x * scale).round() as usize]
         };
+        // Check actual ink bounds, not just the centers of font line boxes.
+        #[cfg(windows)]
+        for (name, left, right, y) in [
+            ("Advanced", 140., 220., 134.),
+            ("Off", 132., 166., 203.),
+            ("Downloads", 26., 176., 719.),
+            ("Export", 116., 488., 793.),
+        ] {
+            let mut rows =
+                (((y - 13.) * scale) as usize..((y + 13.) * scale) as usize).filter(|row| {
+                    ((left * scale) as usize..(right * scale) as usize)
+                        .any(|x| pixels[row * w + x][1] > 135)
+                });
+            let top = rows.next().expect("visible text");
+            let bottom = rows.next_back().unwrap_or(top);
+            let offset = (top + bottom + 1) as f32 / 2. - y * scale;
+            println!("{name} at {dpi} offset {offset}");
+            assert!(
+                offset.abs() <= 1.25 * scale + 0.5,
+                "{name} at {dpi} offset {offset}"
+            );
+        }
         for gap in [142., 214., 304., 468., 516.] {
             assert_eq!(
                 at(gap, 204.),

@@ -21,7 +21,12 @@ impl Preferences {
                 }
             }
         }
-        Self { current, presets }
+        Self {
+            current,
+            presets,
+            update_last_check: data["update_last_check"].as_f64().unwrap_or_default() as u64,
+            update_dismissed_version: data["update_dismissed_version"].as_str().map(str::to_owned),
+        }
     }
 }
 fn profile(v: &Value, mut p: Profile) -> Profile {
@@ -136,6 +141,14 @@ impl Editor {
     }
     pub fn check_updates(&mut self) {
         self.panel = "Updates".into();
+        self.query_release();
+    }
+    pub fn query_release(&mut self) {
+        if self.checking {
+            return;
+        }
+        self.checking = true;
+        self.release_version = None;
         self.update = None;
         self.update_message = "Checking for updates…".into();
         let app = self.app.clone();

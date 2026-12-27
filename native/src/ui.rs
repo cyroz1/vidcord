@@ -50,6 +50,10 @@ impl egui_software_backend::App for Editor {
 }
 pub fn setup(ctx: &Context) {
     ctx.set_zoom_factor(0.8);
+    ctx.all_styles_mut(|style| {
+        style.visuals.window_shadow = epaint::Shadow::NONE;
+        style.visuals.popup_shadow = epaint::Shadow::NONE;
+    });
     let mut fonts = FontDefinitions::default();
     let bold = FontFamily::Name("semibold".into());
     fonts.families.insert(
@@ -75,9 +79,13 @@ pub fn setup(ctx: &Context) {
         ),
     ] {
         if let Some(bytes) = paths.iter().find_map(|p| std::fs::read(p).ok()) {
-            fonts
-                .font_data
-                .insert(name.into(), FontData::from_owned(bytes).into());
+            let mut data = FontData::from_owned(bytes);
+            // Segoe UI's line box centers below the visible capital letters.
+            // Correct its baseline in em units for labels and editable fields.
+            if cfg!(windows) {
+                data.tweak.y_offset_factor = -0.11;
+            }
+            fonts.font_data.insert(name.into(), data.into());
             fonts
                 .families
                 .get_mut(&family)
@@ -117,25 +125,25 @@ fn dark(ui: &Ui) -> bool {
     ui.visuals().dark_mode
 }
 fn bg(ui: &Ui) -> C {
-    rgb(if dark(ui) { 0x101014 } else { 0xececf0 })
+    rgb(if dark(ui) { 0x15161a } else { 0xececf0 })
 }
 fn surface(ui: &Ui) -> C {
-    rgb(if dark(ui) { 0x222226 } else { 0xf6f6f8 })
+    rgb(if dark(ui) { 0x23252a } else { 0xf6f6f8 })
 }
 fn raised(ui: &Ui) -> C {
     rgb(if dark(ui) { 0x38383d } else { 0xffffff })
 }
 fn stroke(ui: &Ui) -> C {
-    rgb(if dark(ui) { 0x38383e } else { 0xdadadf })
+    rgb(if dark(ui) { 0x42454d } else { 0xdadadf })
 }
 fn fg(ui: &Ui) -> C {
     rgb(if dark(ui) { 0xe8e8eb } else { 0x1f1f21 })
 }
 fn dim(ui: &Ui) -> C {
-    rgb(if dark(ui) { 0x99999e } else { 0x5e5e63 })
+    rgb(if dark(ui) { 0xb7bbc4 } else { 0x51555e })
 }
 fn blue(ui: &Ui) -> C {
-    rgb(if dark(ui) { 0x1796ff } else { 0x007aff })
+    rgb(if dark(ui) { 0x85c6ff } else { 0x0054ad })
 }
 fn panel(ui: &Ui, rect: Rect, rad: u8, fill: C, border: C) {
     let p = ui.painter();
@@ -146,19 +154,9 @@ fn panel(ui: &Ui, rect: Rect, rad: u8, fill: C, border: C) {
         Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
-    p.hline(
-        rect.left() + rad as f32..=rect.right() - rad as f32,
-        rect.top() + 1.,
-        Stroke::new(1.0_f32, C::from_white_alpha(28)),
-    );
 }
 fn card(ui: &Ui, rect: Rect) {
-    ui.painter().rect_filled(
-        rect.translate(vec2(0., 3.)).expand(1.),
-        16,
-        C::from_black_alpha(if dark(ui) { 55 } else { 14 }),
-    );
-    panel(ui, rect, 15, surface(ui), stroke(ui))
+    panel(ui, rect, 10, surface(ui), stroke(ui))
 }
 fn label(ui: &Ui, rect: Rect, text: &str, size: f32, color: C, center: bool, bold: bool) {
     let font = if bold {
@@ -413,7 +411,7 @@ fn input(ui: &mut Ui, rect: Rect, title: &str, value: &mut String, hint: &str) {
             .vertical_align(Align::Center)
             .text_color(fg(ui))
             .font(FontId::proportional(14.))
-            .hint_text(hint),
+            .hint_text(RichText::new(hint).color(dim(ui))),
     );
 }
 pub(crate) fn timeline_label(t: f64, clock: bool) -> String {
@@ -843,7 +841,7 @@ impl Editor {
             )
         }
         let stamp = r(464., 502., 85., 25.);
-        ui.painter().rect_filled(stamp, 7, C::from_black_alpha(104));
+        ui.painter().rect_filled(stamp, 7, C::from_black_alpha(188));
         center(
             ui,
             stamp,
@@ -940,10 +938,19 @@ impl Editor {
     }
     fn scrub(&mut self, t: f64, done: bool) {
         self.hover_time = (!done).then_some(t);
-        // Let one decode finish while the pointer is moving. Intermediate
-        // positions coalesce to the latest one. Always honor the release.
-        if done || !self.preview.pending() && self.preview.last_frame != Some(t) {
+        // A matching in-flight request already ends with the exact frame.
+        // Coalesce movement until either the hint or final frame arrives.
+        if self.preview.pending() && self.preview.at == t {
+            return;
+        }
+        if done {
             self.seek(t, false)
+        } else if (!self.preview.pending() || self.preview.hint_time.is_some())
+            && (self.preview.pending() || self.preview.last_frame != Some(t))
+        {
+            if let Some(c) = self.clips.get(self.index) {
+                self.preview.drag(&self.app.1, c, t);
+            }
         }
     }
     fn timeline(&mut self, ui: &mut Ui) {
@@ -1659,26 +1666,8 @@ impl Editor {
         };
         let rect = full_row(771. + y, 44.);
         let enabled = self.ready() || self.busy;
-        if enabled {
-            for n in 1..=8 {
-                ui.painter().rect_filled(
-                    rect.expand(n as f32).translate(vec2(0., 2.)),
-                    15 + n,
-                    C::from_rgba_unmultiplied(0, 140, 255, 5),
-                );
-            }
-        }
-        panel(
-            ui,
-            rect,
-            15,
-            if enabled {
-                rgb(0x1587fb)
-            } else {
-                rgb(0x1b4065)
-            },
-            if enabled { rgb(0x68b2ff) } else { stroke(ui) },
-        );
+        let fill = if enabled { rgb(0x1468cf) } else { raised(ui) };
+        ui.painter().rect_filled(rect, 9, fill);
         if self.busy {
             ui.painter().rect_filled(
                 r(
@@ -1687,13 +1676,13 @@ impl Editor {
                     CONTENT * self.progress.clamp(0., 100.) / 100.,
                     44.,
                 ),
-                15,
-                rgb(0x0068d1),
+                9,
+                rgb(0x084b9e),
             );
         }
         center(
             ui,
-            rect,
+            rect.translate(vec2(0., -1.)),
             &text,
             19.,
             if enabled { C::WHITE } else { dim(ui) },
@@ -1754,6 +1743,10 @@ impl Editor {
                     ui.label(&self.update_message);
                     ui.label("Official installers use Tauri. This native preview has a separate executable.");
                     if self.update.is_some() && ui.button("Download and open verified Tauri installer").clicked(){self.install_release()}
+                    if self.release_version.is_some() && ui.button("Skip this release").clicked(){
+                        self.prefs.update_dismissed_version=self.release_version.clone();
+                        self.panel.clear();
+                    }
                     if ui.button("View releases").clicked(){let _=open::that_detached("https://github.com/cyroz1/vidcord/releases");}
                 }
                 "FFmpeg setup"=>{

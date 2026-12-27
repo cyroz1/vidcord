@@ -22,6 +22,7 @@ def run(binary, fixture):
         started = time.time_ns() // 1_000_000
         proc = subprocess.Popen([binary], env=env)
         samples = []
+        graphs = {}
         parent = psutil.Process(proc.pid)
         try:
             while proc.poll() is None:
@@ -32,6 +33,10 @@ def run(binary, fixture):
                     for child in [parent, *parent.children(recursive=True)]:
                         try:
                             with child.oneshot():
+                                if child.pid not in graphs and child.name().lower() in ("ffmpeg.exe", "ffmpeg"):
+                                    args = child.cmdline()
+                                    if "-b:v" in args:
+                                        graphs[child.pid] = [args[args.index(k)+1] if k in args else "-" for k in ("-hwaccel", "-hwaccel_output_format", "-vf", "-c:v")]
                                 cpu = child.cpu_times()
                                 processes[child.pid] = (cpu.user + cpu.system, child.memory_info().rss)
                         except psutil.Error:
@@ -55,13 +60,20 @@ def run(binary, fixture):
             ]))["streams"]
             assert any(s["codec_type"] == "audio" for s in streams)
             video = next(s for s in streams if s["codec_type"] == "video")
-            assert video["height"] == 480 and int(video["nb_frames"]) == 720, video
+            expected = 480
+            if env.get("VIDCORD_BENCH_ORIGINAL"):
+                expected = int(subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=height", "-of", "csv=p=0", fixture]))
+            assert video["height"] == expected and int(video["nb_frames"]) == 720, video
             print(output.name, output.stat().st_size, video["tags"].get("encoder"))
         assert len(list(work.glob("*-vidcord.mp4"))) == 3
+        print("export graphs", list(graphs.values()))
+        print("finished_ms", [float(r[2]) for r in rows if r[1] == "finished"])
+        if env.get("VIDCORD_BENCH_EXPORT_ONLY"):
+            return
         print("startup_ms", int(rows[0][0]) - started)
         print("D3D11 preview/play", [r[3] for r in rows if r[1] in ("preview", "hardware_play")])
         print("frames", next(r[3] for r in rows if r[1] == "pause"))
-        for phase in ("preview", "first_frame", "repeat_seek", "fresh_seek", "forward_seek", "export", "finished"):
+        for phase in ("preview", "first_frame", "repeat_seek", "fresh_seek", "forward_seek", "drag_feedback", "export", "finished"):
             values = [float(row[2]) for row in rows if row[1] == phase]
             print(phase, "median_ms", statistics.median(values), "samples", values)
         def stamp(name):

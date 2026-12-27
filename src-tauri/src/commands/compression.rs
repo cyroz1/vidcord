@@ -1761,7 +1761,59 @@ impl Drop for TemporaryOutput {
     }
 }
 
+// Only replace the complete video graph when the source can stay on the
+// encoder's device throughout. The existing retry retains the same encoder.
+struct DeviceGraph {
+    device: &'static str,
+    filter: Option<String>,
+}
+
+fn device_graph(opts: &CompressOptions, encoder: &str) -> Option<DeviceGraph> {
+    if opts.lossless_trim
+        || opts.gif_mode
+        || opts.output_fps.is_some()
+        || opts.crop_aspect_ratio.as_deref().unwrap_or("off") != "off"
+        || source_dimensions_need_even_fix(opts)
+        || !matches!(opts.source_pix_fmt.as_deref(), Some("yuv420p" | "nv12"))
+        || color_normalization_filter(opts, false, false).is_some()
+    {
+        return None;
+    }
+    let (device, scaler) = match encoder.rsplit('_').next()? {
+        "amf" => ("amf", "vpp_amf"),
+        "nvenc" => ("cuda", "scale_cuda"),
+        "qsv" => ("qsv", "scale_qsv"),
+        "vaapi" if opts.vaapi_device.is_some() => ("vaapi", "scale_vaapi"),
+        _ => return None,
+    };
+    let filter = if let Some(scale) = &opts.scale_filter {
+        let (w, h) = scale
+            .strip_prefix("scale=")
+            .unwrap_or(scale)
+            .split_once(':')?;
+        let (w, h) = (w.parse::<u32>().ok()?, h.parse::<u32>().ok()?);
+        if w == 0 || h == 0 || (w | h) & 1 != 0 {
+            return None;
+        }
+        Some(format!("{scaler}=w={w}:h={h}:format=nv12"))
+    } else {
+        None
+    };
+    Some(DeviceGraph { device, filter })
+}
+
+fn resident_export(opts: &CompressOptions, encoder: &str) -> Option<DeviceGraph> {
+    if cfg!(native_ui) && std::env::var_os("VIDCORD_SOFTWARE_EXPORT").is_none() {
+        device_graph(opts, encoder)
+    } else {
+        None
+    }
+}
+
 fn supports_auto_hardware_decode(opts: &CompressOptions, encoder: &str) -> bool {
+    if resident_export(opts, encoder).is_some() {
+        return true;
+    }
     encoder != "libx264"
         && encoder != "gif"
         && encoder != "libwebp_anim"
@@ -2569,7 +2621,21 @@ async fn run_ffmpeg_pass(
             ]);
         }
     }
-    if attempt.try_hardware_decode {
+    let graph = attempt
+        .try_hardware_decode
+        .then(|| resident_export(opts, &attempt.encoder))
+        .flatten();
+    if let Some(g) = &graph {
+        cmd_args.extend([
+            "-hwaccel".into(),
+            g.device.into(),
+            "-hwaccel_output_format".into(),
+            g.device.into(),
+        ]);
+        if g.device == "vaapi" {
+            cmd_args.extend(["-hwaccel_device".into(), "va".into()]);
+        }
+    } else if attempt.try_hardware_decode {
         cmd_args.extend(["-hwaccel".into(), "auto".into()]);
     }
 
@@ -2673,7 +2739,9 @@ async fn run_ffmpeg_pass(
             "-b:v".into(),
             format!("{}k", attempt.video_bitrate_k),
         ]);
-        let (video_filter, tags_bt709) = if has_hdr_color_transfer(opts) {
+        let (video_filter, tags_bt709) = if let Some(g) = graph {
+            (g.filter, false)
+        } else if has_hdr_color_transfer(opts) {
             let filter_opts = opts.clone();
             let filter_encoder = attempt.encoder.clone();
             tokio::task::spawn_blocking(move || {
@@ -3439,7 +3507,10 @@ async fn run_batch_item(
     let total_attempts = max_adaptive_attempts(&opts, target_bytes.is_some());
     let mut smallest_oversize_bytes: Option<u64> = None;
     let mut attempt = initial_attempt(&opts);
-    if attempt.try_hardware_decode && !hardware_decode_available(&opts.input_path).await {
+    if attempt.try_hardware_decode
+        && resident_export(&opts, &attempt.encoder).is_none()
+        && !hardware_decode_available(&opts.input_path).await
+    {
         // The smoke test already proved this input's hardware decode path
         // cannot initialise, so the first attempt goes straight to software
         // decode instead of failing mid-encode and restarting from zero.
@@ -4181,7 +4252,10 @@ pub async fn compress_video(app: AppHandle, opts: CompressOptions) -> Result<Str
     let total_attempts = max_adaptive_attempts(&opts, target_bytes.is_some());
     let mut smallest_oversize_bytes: Option<u64> = None;
     let mut attempt = initial_attempt(&opts);
-    if attempt.try_hardware_decode && !hardware_decode_available(&opts.input_path).await {
+    if attempt.try_hardware_decode
+        && resident_export(&opts, &attempt.encoder).is_none()
+        && !hardware_decode_available(&opts.input_path).await
+    {
         // The smoke test already proved this input's hardware decode path
         // cannot initialise, so the first attempt goes straight to software
         // decode instead of failing mid-encode and restarting from zero.
@@ -5487,6 +5561,43 @@ mod tests {
             fallback_output_path: None,
             fallback_target_size_mb: None,
         }
+    }
+
+    #[test]
+    fn device_graph_requires_compatible_filters_and_pixels() {
+        let mut o = retry_test_options("h264_amf", None);
+        assert!(device_graph(&o, &o.encoder).is_none());
+        o.source_pix_fmt = Some("yuv420p".into());
+        assert!(device_graph(&o, &o.encoder).unwrap().filter.is_none());
+        o.scale_filter = Some("854:480".into());
+        o.vaapi_device = Some("/dev/dri/renderD128".into());
+        for (encoder, device, scale) in [
+            ("h264_amf", "amf", "vpp_amf"),
+            ("hevc_nvenc", "cuda", "scale_cuda"),
+            ("h264_vaapi", "vaapi", "scale_vaapi"),
+            ("h264_qsv", "qsv", "scale_qsv"),
+        ] {
+            let g = device_graph(&o, encoder).unwrap();
+            assert_eq!(g.device, device);
+            assert_eq!(
+                g.filter.unwrap(),
+                format!("{scale}=w=854:h=480:format=nv12")
+            );
+        }
+        assert!(device_graph(&o, "libx264").is_none());
+        for scale in ["853:480", "854:480,fps=24", "-2:480"] {
+            o.scale_filter = Some(scale.into());
+            assert!(device_graph(&o, &o.encoder).is_none());
+        }
+        o.scale_filter = None;
+        o.output_fps = Some(24.);
+        assert!(device_graph(&o, &o.encoder).is_none());
+        o.output_fps = None;
+        o.crop_aspect_ratio = Some("1:1".into());
+        assert!(device_graph(&o, &o.encoder).is_none());
+        o.crop_aspect_ratio = None;
+        o.source_color_transfer = Some("smpte2084".into());
+        assert!(device_graph(&o, &o.encoder).is_none());
     }
 
     #[test]

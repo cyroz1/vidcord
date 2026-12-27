@@ -122,6 +122,7 @@ impl Reader {
                     .SetCurrentPosition(&GUID::zeroed(), &((job.t * SECOND) as i64).into())?;
             }
             let mut last = -1.;
+            let mut hint = job.hint.as_ref();
             while current.load(Ordering::Acquire) == job.id {
                 let (mut flags, mut stamp, mut sample) = (0, 0, None);
                 self.source.ReadSample(
@@ -163,7 +164,12 @@ impl Reader {
                 );
                 let t = stamp.saturating_sub(offset) as f64 / SECOND;
                 self.cursor = Some(t);
-                if t + 0.00001 < job.t || t - last < 1. / 60. - 0.00001 {
+                // During a drag show one nearby preroll sample while still
+                // decoding toward the exact PTS. Never send it to the frame cache.
+                let early = t + 0.00001 < job.t;
+                if (early && (hint.is_none() || !(0.12..=0.75).contains(&(job.t - t))))
+                    || t - last < 1. / 60. - 0.00001
+                {
                     continue;
                 }
                 if job.play && t >= job.end {
@@ -178,6 +184,13 @@ impl Reader {
                 }
                 plane.ContiguousCopyTo(&mut self.pixels)?;
                 let img = self.convert();
+                if early {
+                    if let Some(tx) = hint.take() {
+                        let _ = tx.try_send((t, img));
+                        ctx.request_repaint();
+                    }
+                    continue;
+                }
                 if job.play {
                     let (start, pts) = *origin.get_or_insert((Instant::now(), t));
                     let delay = Duration::from_secs_f64((t - pts).clamp(0., 86400.))
@@ -244,6 +257,7 @@ struct Job {
     t: f64,
     end: f64,
     play: bool,
+    hint: Option<FrameSender>,
     frames: mpsc::SyncSender<(f64, ColorImage)>,
 }
 pub(super) struct Worker {
@@ -292,11 +306,13 @@ impl Worker {
         end: f64,
         play: bool,
         size: [usize; 2],
+        hint: Option<FrameSender>,
     ) -> Receiver<(f64, ColorImage)> {
         let (frames, rx) = mpsc::sync_channel(1);
         let id = self.current.fetch_add(1, Ordering::AcqRel) + 1;
         let _ = self.tx.send(Job {
             size,
+            hint,
             id,
             t,
             end,
@@ -321,10 +337,12 @@ fn hardware_fixture() {
     let mut reader = Reader::open(std::path::Path::new(&path), [540, 304]).unwrap();
     for t in [0., 6.72, 17.28, 0.5] {
         let (frames, rx) = mpsc::sync_channel(1);
+        let (hint, interim) = mpsc::sync_channel(1);
         reader
             .stream(
                 &Job {
                     size: [540, 304],
+                    hint: Some(hint),
                     id: 1,
                     t,
                     end: 24.,
@@ -337,6 +355,9 @@ fn hardware_fixture() {
             .unwrap();
         let (time, image) = rx.try_recv().unwrap();
         assert_eq!(time, t);
+        if let Ok((stamp, _)) = interim.try_recv() {
+            assert!((0.12..=0.75).contains(&(t - stamp)));
+        }
         let reference = command("ffmpeg")
             .args(["-ss", &t.to_string(), "-i"])
             .arg(&path)

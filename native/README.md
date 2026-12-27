@@ -67,8 +67,20 @@ The official installer and update channel continue to use Tauri.
   The envelope opens the feedback form. Reports include recent log lines,
   and submission requires an explicit click.
 - The editor sends background notifications and shows Windows taskbar or macOS
-  Dock progress. Windows can stage supported binary video clipboard formats
-  up to 512 MiB. Linux file copies use a separate clipboard-owner process.
+  Dock progress. Binary video paste accepts up to 512 MiB. On Linux, install
+  wl-paste for Wayland or xclip for X11. Reveal selects batch outputs together. Linux file copies use a separate clipboard-owner process.
+
+## GPU export
+
+The native editor requests matching hardware surfaces for 8-bit NV12 or
+YUV 4:2:0 input with even dimensions and a compatible hardware encoder.
+FFmpeg uses AMF with vpp_amf, CUDA with scale_cuda, QSV with scale_qsv or
+VAAPI with scale_vaapi. Original-size exports omit the scaler. Cropping,
+frame-rate conversion, color normalization and animation keep their existing
+filter paths. A failed device graph retries with software decoding and the
+same encoder before normal fallback. Set VIDCORD_SOFTWARE_EXPORT=1 to disable
+these new graphs. Audio, muxing and the preview UI still use the CPU.
+Only the AMF graph has been measured on physical hardware.
 
 ## Preview
 
@@ -88,8 +100,9 @@ This leaves export encoder selection unchanged.
 
 Both paths cache up to 24 preview frames, including samples from playback,
 with at most one queued frame per request. Replacing a clip clears the cache.
-During a drag, the UI lets the current decode finish before asking for the
-latest position. Releasing the pointer supersedes any outstanding request.
+On Windows a long drag seek can show one interim frame up to 750 ms
+before the requested position. This never enters the exact frame cache.
+Release preserves a matching in-flight seek or requests the final position.
 Full-resolution PNG capture and exports always read the source video.
 
 ## Side-by-side Windows screenshots
@@ -115,7 +128,7 @@ The software layout tests cover 100%, 125%, 150% and 200% scale factors.
 
 ## Remaining differences
 
-- The layout follows the 8.0 controls. Fonts, icons, gradients, popups and
+- The layout follows the 8.0 controls. The flat theme intentionally omits glass effects. Fonts, icons, popups and
   disabled-state styling differ. Short displays scale the native surface as a
   unit. Tauri reflows individual controls. Only Windows screenshots were
   compared. The native focus order, screen-reader support and monitor changes
@@ -125,11 +138,11 @@ The software layout tests cover 100%, 125%, 150% and 200% scale factors.
   variable-frame-rate stepping need further work. Playback is capped at 60 fps.
   The portable path uses nominal frame rate. Hardware availability and timing
   on macOS and Linux have not been measured.
-- Updates are checked manually. The verified installer installs the official
+- The editor checks for official releases after eight seconds at startup, with a six-hour cooldown and per-version dismissal. The verified installer installs the official
   Tauri release. Native builds have no separate signed update feed. Settings
-  migration is one-way. Clipboard binary staging is Windows-only.
+  migration is one-way.
 - The queue and dialogs use native widgets and differ visually from the React
-  controls. File reveal selects the first saved item. OS permission prompts,
+  controls. OS permission prompts,
   notification activation, clipboard retention, Finder and Open With behavior
   require interactive verification on each desktop.
 
@@ -149,8 +162,6 @@ all five modes including animated WebP. The Linux workflow also launches a
 real window under Xvfb. The e2e build bypasses user profiles. Use a normal
 release build to evaluate settings persistence.
 
-The layout test renders each mode at the Windows reference scale, compares controls
-against the Tauri captures and checks the enabled export button separately. It
-excludes the video area and permits up to 12% of compared pixels to differ by
-more than 40 intensity levels in any RGB channel. This is a regression check,
-not pixel-perfect certification.
+The layout test compares rendered foreground placement with 8.0 and colors
+with the native flat-theme captures. It excludes video and checks the export
+button separately. Windows also checks visible text centers at four DPI settings.

@@ -16,6 +16,10 @@ use std::{
 
 #[derive(Default, PartialEq, Serialize, Deserialize, Clone)]
 pub struct Preferences {
+    #[serde(default)]
+    pub update_last_check: u64,
+    #[serde(default)]
+    pub update_dismissed_version: Option<String>,
     pub current: Profile,
     pub presets: BTreeMap<String, Profile>,
 }
@@ -52,6 +56,21 @@ impl Preferences {
         Ok(())
     }
 }
+fn unix_time() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+fn update_due(last: u64, now: u64) -> bool {
+    last == 0 || last > now || now - last >= 6 * 3600
+}
+#[test]
+fn update_cooldown_handles_clock_changes() {
+    assert!(!update_due(10, 21609));
+    assert!(update_due(10, 21610));
+    assert!(update_due(11, 10));
+}
 pub struct Editor {
     pub app: AppHandle,
     rx: Receiver<Event>,
@@ -65,6 +84,8 @@ pub struct Editor {
     pub description: String,
     pub sending: bool,
     pub update: Option<String>,
+    pub release_version: Option<String>,
+    pub checking: bool,
     pub update_message: String,
     pub scan_progress: String,
     pub page: usize,
@@ -103,7 +124,6 @@ pub struct Editor {
     pub drag_start: f64,
 
     pub dialog_info: String,
-    #[cfg(windows)]
     pasted: Vec<tempfile::NamedTempFile>,
     pub clipboard: Option<arboard::Clipboard>,
     pub staging: Option<tempfile::TempDir>,
@@ -172,6 +192,8 @@ impl Editor {
             description: String::new(),
             sending: false,
             update: None,
+            release_version: None,
+            checking: false,
             update_message: String::new(),
             scan_progress: String::new(),
             page: 0,
@@ -209,13 +231,21 @@ impl Editor {
             drag_start: 0.,
 
             dialog_info: String::new(),
-            #[cfg(windows)]
             pasted: vec![],
             clipboard: None,
             staging: None,
             #[cfg(feature = "e2e")]
             bench: crate::bench::Bench::new(),
         };
+        if !cfg!(any(test, feature = "e2e"))
+            && update_due(editor.prefs.update_last_check, unix_time())
+        {
+            let handle = editor.app.clone();
+            editor.runtime.spawn(async move {
+                tokio::time::sleep(Duration::from_secs(8)).await;
+                handle.send(Event::CheckRelease);
+            });
+        }
         editor.preview.sound = !cfg!(test);
         let paths = std::env::args_os()
             .skip(1)
@@ -523,9 +553,9 @@ impl Editor {
         }
         let action = self.prefs.current.action;
         if action == 1 || (action == 0 && self.copy_files(&paths).is_err()) {
-            let path = paths[0].clone();
+            let outputs = paths.clone();
             self.runtime
-                .spawn_blocking(move || crate::desktop::reveal(&path));
+                .spawn_blocking(move || crate::desktop::reveal(&outputs));
         }
         self.message(format!(
             "Saved {}",
@@ -560,7 +590,6 @@ impl Editor {
     pub fn paste(&mut self) {
         match arboard::Clipboard::new().and_then(|mut cb| cb.get().file_list()) {
             Ok(paths) => self.load(paths, false),
-            #[cfg(windows)]
             Err(_) => {
                 let app = self.app.clone();
                 let generation = self.generation;
@@ -568,8 +597,6 @@ impl Editor {
                     app.send(Event::Pasted(generation, crate::desktop::pasted_video()))
                 });
             }
-            #[cfg(not(windows))]
-            Err(_) => self.message("Copy a video file first"),
         }
     }
     pub fn snapshot(&mut self, copy: bool) {
@@ -648,9 +675,26 @@ impl Editor {
                         Err(e) => self.message(e),
                     }
                 }
+                Event::CheckRelease => {
+                    if update_due(self.prefs.update_last_check, unix_time()) {
+                        self.query_release();
+                    }
+                }
                 Event::Update(result) => {
+                    self.checking = false;
+                    self.prefs.update_last_check = unix_time();
+                    self.release_version = None;
+                    self.update = None;
                     self.update_message = match result {
                         Ok(v) if v["update_available"] == true => {
+                            self.release_version = v["latest_version"].as_str().map(str::to_owned);
+                            if self.release_version != self.prefs.update_dismissed_version
+                                && self.panel.is_empty()
+                                && !self.busy
+                                && !self.importing
+                            {
+                                self.panel = "Updates".into();
+                            }
                             if v["installer_available"] == true {
                                 self.update = v["latest_version"].as_str().map(str::to_owned)
                             }
@@ -667,7 +711,6 @@ impl Editor {
                     }
                 }
                 Event::Setup => self.panel = "FFmpeg setup".into(),
-                #[cfg(windows)]
                 Event::Pasted(id, result) if id == self.generation && !self.busy => match result {
                     Ok(file) => {
                         self.load(vec![file.path().to_owned()], false);
@@ -701,12 +744,8 @@ impl Editor {
                         }
                         for (path, data) in items {
                             if !self.clips.iter().any(|c| c.path == path) {
-                                #[cfg_attr(not(windows), allow(unused_mut))]
                                 let mut c = Clip::new(path, data);
-                                #[cfg(windows)]
-                                {
-                                    c.pasted = self.pasted.iter().any(|f| f.path() == c.path);
-                                }
+                                c.pasted = self.pasted.iter().any(|f| f.path() == c.path);
                                 self.clips.push(c)
                             }
                         }
@@ -715,7 +754,6 @@ impl Editor {
                         }
                         self.switch(0);
                     }
-                    #[cfg(windows)]
                     self.pasted
                         .retain(|f| self.clips.iter().any(|c| c.path == f.path()));
                     #[cfg(windows)]

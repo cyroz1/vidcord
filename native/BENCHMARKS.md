@@ -5,7 +5,50 @@ latency for varied seeks from 75.8 to 53.0 ms.** The native median was 1.38 ms f
 and 3.00 ms for short forward steps. Tauri still handled distant jumps
 faster. Changing the frontend did not speed up the measured export.
 
-## Measurements
+## GPU export and drag feedback
+
+On the Windows system below, these are median seconds from starting a fresh
+file import in the running app to a saved MP4. Three trials per cell used
+the same H.264 AMF encoder and source files on both paths. FFprobe verified
+720 video frames, output height and audio in each file. The warm application
+excludes startup, user interaction, file picker time and clipboard actions.
+
+| Source → output | CPU decode and resize | AMF surfaces | Time saved |
+| --- | ---: | ---: | ---: |
+| 1080p → 480p | 1.068 | 1.035 | 3% |
+| 4K → 480p | 4.881 | 2.395 | 51% |
+| 1080p → 1080p | 1.567 | 1.468 | 6% |
+| 4K → 4K | 4.440 | 4.164 | 6% |
+
+The 20 MB preset scales to 854×480. The CPU path needed three attempts
+per 4K file to fit, while the GPU path needed one. This is an end-to-end
+gain including retries. Original-size runs used the 500 MB preset without
+scaling. Sampled FFmpeg commands showed AMF hardware input and output
+surfaces and vpp_amf only on scaled exports. No driver-level copy trace was
+taken. The scaling algorithms differ and these timings do not measure quality.
+
+A separate run measured Windows D3D11 interactions. Each seek metric is
+the median of 20 requests. Drag feedback uses another set of varied positions
+and counts the first interim or final image. Only exact seeks count toward
+the other timings. Timings end at the UI texture update, before display scanout.
+
+| Measurement | 1080p | 4K |
+| --- | ---: | ---: |
+| First preview | 145 ms | 154 ms |
+| Cached seek | 1.05 ms | 1.09 ms |
+| Forward seek | 2.67 ms | 5.84 ms |
+| Varied exact seek | 49.6 ms | 100.7 ms |
+| Varied drag feedback | 15.2 ms | 40.7 ms |
+| Playback CPU, whole machine capacity | 0.74% | 0.78% |
+| Playback working set, process tree | 174 MiB | 285 MiB |
+
+For the 4K fixture change the generation command below to 3840x2160,
+8 threads and CRF 22. Run bench.py once per file with VIDCORD_BENCH_EXPORT_ONLY=1
+to reproduce the export table. Add VIDCORD_BENCH_ORIGINAL=1 for the original
+size and VIDCORD_SOFTWARE_EXPORT=1 for the CPU control. Unset both variables
+to return to default scaling and GPU processing.
+
+## Earlier measurements before GPU export
 
 Windows 11 Pro, Ryzen 7 7800X3D, 16 logical processors, Radeon RX 7900 GRE,
 125% scaling, FFmpeg 9.0.2. All three runs used instrumented release builds

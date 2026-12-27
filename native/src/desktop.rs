@@ -100,22 +100,25 @@ pub fn focus(ctx: &egui::Context) {
     ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
     ctx.send_viewport_cmd(ViewportCommand::Focus);
 }
-pub fn reveal(path: &std::path::Path) {
+#[cfg(windows)]
+include!("../../src-tauri/src/commands/windows_reveal.rs");
+
+pub fn reveal(paths: &[PathBuf]) {
     #[cfg(windows)]
-    let result = std::process::Command::new("explorer.exe")
-        .arg("/select,")
-        .arg(path)
-        .spawn();
+    let result = show_files_in_file_explorer_windows(paths);
     #[cfg(target_os = "macos")]
     let result = std::process::Command::new("open")
         .arg("-R")
-        .arg(path)
+        .args(paths)
         .spawn();
     #[cfg(target_os = "linux")]
-    let result = show_files_in_file_explorer_linux(&[path.to_owned()]);
+    let result = show_files_in_file_explorer_linux(paths);
     if result.is_err() {
-        if let Some(dir) = path.parent() {
-            let _ = open::that_detached(dir);
+        let mut seen = std::collections::HashSet::new();
+        for dir in paths.iter().filter_map(|p| p.parent()) {
+            if seen.insert(dir) {
+                let _ = open::that_detached(dir);
+            }
         }
     }
 }
@@ -234,6 +237,115 @@ pub fn show_files_in_file_explorer_linux(files: &[PathBuf]) -> Result<(), String
     )
     .map_err(|e| e.to_string())
 }
+const VIDEO_TYPES: [(&str, &str); 7] = [
+    ("video/mp4", "mp4"),
+    ("video/webm", "webm"),
+    ("video/quicktime", "mov"),
+    ("video/x-matroska", "mkv"),
+    ("video/x-msvideo", "avi"),
+    ("video/x-ms-wmv", "wmv"),
+    ("video/x-flv", "flv"),
+];
+#[cfg(any(not(windows), test))]
+fn stage_video(input: impl Read, ext: &str) -> Result<tempfile::NamedTempFile, String> {
+    const LIMIT: u64 = 512 * 1024 * 1024;
+    let mut file = tempfile::Builder::new()
+        .prefix("vidcord-paste-")
+        .suffix(&format!(".{ext}"))
+        .tempfile()
+        .map_err(|e| e.to_string())?;
+    let len = io::copy(&mut input.take(LIMIT + 1), &mut file).map_err(|e| e.to_string())?;
+    if len == 0 || len > LIMIT {
+        return Err("Clipboard video must be between 1 byte and 512 MB".into());
+    }
+    Ok(file)
+}
+#[test]
+fn staged_clipboard_owns_bytes_until_drop() {
+    assert!(stage_video(io::empty(), "mp4").is_err());
+    let f = stage_video(&b"sample"[..], "webm").unwrap();
+    let p = f.path().to_path_buf();
+    assert_eq!(std::fs::read(&p).unwrap(), b"sample");
+    drop(f);
+    assert!(!p.exists());
+}
+
+#[cfg(target_os = "macos")]
+pub fn pasted_video() -> Result<tempfile::NamedTempFile, String> {
+    use objc2_app_kit::NSPasteboard;
+    use objc2_foundation::NSString;
+    objc2::rc::autoreleasepool(|_| {
+        let board = NSPasteboard::generalPasteboard();
+        for (kind, ext) in [
+            ("public.mpeg-4", "mp4"),
+            ("com.apple.quicktime-movie", "mov"),
+        ]
+        .into_iter()
+        .chain(VIDEO_TYPES)
+        {
+            if let Some(data) = board.dataForType(&NSString::from_str(kind)) {
+                if data.length() > 512 * 1024 * 1024 {
+                    return Err("Clipboard video exceeds 512 MB".into());
+                }
+                return stage_video(data.to_vec().as_slice(), ext);
+            }
+        }
+        Err("Copy a video file first".into())
+    })
+}
+
+#[cfg(target_os = "linux")]
+pub fn pasted_video() -> Result<tempfile::NamedTempFile, String> {
+    use std::process::{Command, Stdio};
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let read = |kind: Option<&str>| {
+        let mut cmd = Command::new("timeout");
+        cmd.args(["15s", if wayland { "wl-paste" } else { "xclip" }]);
+        if wayland {
+            if let Some(mime) = kind {
+                cmd.args(["--no-newline", "--type", mime]);
+            } else {
+                cmd.arg("--list-types");
+            }
+        } else {
+            cmd.args([
+                "-selection",
+                "clipboard",
+                "-out",
+                "-target",
+                kind.unwrap_or("TARGETS"),
+            ]);
+        }
+        cmd.stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+    };
+    let missing = "Copy a video file first";
+    let mut query =
+        read(None).map_err(|_| "Binary paste requires wl-paste on Wayland or xclip on X11")?;
+    let mut types = String::new();
+    let result = query
+        .stdout
+        .take()
+        .unwrap()
+        .take(65536)
+        .read_to_string(&mut types);
+    let status = query.wait().map_err(|e| e.to_string())?;
+    if result.is_err() || !status.success() {
+        return Err(missing.into());
+    }
+    let (mime, ext) = VIDEO_TYPES
+        .into_iter()
+        .find(|(mime, _)| types.lines().any(|line| line == *mime))
+        .ok_or(missing)?;
+    let mut child = read(Some(mime)).map_err(|e| e.to_string())?;
+    let file = stage_video(child.stdout.take().unwrap(), ext);
+    if !child.wait().map_err(|e| e.to_string())?.success() {
+        return Err("Clipboard transfer failed".into());
+    }
+    file
+}
 #[cfg(windows)]
 pub fn pasted_video() -> Result<tempfile::NamedTempFile, String> {
     use windows::{
@@ -258,15 +370,7 @@ pub fn pasted_video() -> Result<tempfile::NamedTempFile, String> {
     unsafe {
         OpenClipboard(None).map_err(|_| "Clipboard busy")?;
         let _clipboard = Clipboard;
-        for (mime, ext) in [
-            ("video/mp4", "mp4"),
-            ("video/webm", "webm"),
-            ("video/quicktime", "mov"),
-            ("video/x-matroska", "mkv"),
-            ("video/x-msvideo", "avi"),
-            ("video/x-ms-wmv", "wmv"),
-            ("video/x-flv", "flv"),
-        ] {
+        for (mime, ext) in VIDEO_TYPES {
             let fmt = RegisterClipboardFormatW(&HSTRING::from(mime));
             if fmt == 0 || IsClipboardFormatAvailable(fmt).is_err() {
                 continue;
