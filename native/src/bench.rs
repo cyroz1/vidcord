@@ -61,7 +61,7 @@ impl Bench {
     }
     fn seek(&mut self, e: &mut Editor) {
         let fraction = if self.n < 20 {
-            if self.n % 2 == 0 {
+            if self.n.is_multiple_of(2) {
                 0.28
             } else {
                 0.72
