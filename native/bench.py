@@ -16,7 +16,10 @@ import psutil
 def run(binary, fixture):
     with tempfile.TemporaryDirectory(prefix="vidcord-perf-") as root:
         work = Path(root)
-        for index in range(4):
+        preview_only = "VIDCORD_BENCH_PREVIEW_ONLY" in os.environ
+        if preview_only and "VIDCORD_BENCH_EXPORT_ONLY" in os.environ:
+            raise ValueError("Choose either preview or export benchmarking")
+        for index in range(1 if preview_only else 4):
             shutil.copyfile(fixture, work / f"clip-{index}.mp4")
         env = dict(os.environ, VIDCORD_BENCH_DIR=root)
         started = time.time_ns() // 1_000_000
@@ -65,7 +68,7 @@ def run(binary, fixture):
                 expected = int(subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=height", "-of", "csv=p=0", fixture]))
             assert video["height"] == expected and int(video["nb_frames"]) == 720, video
             print(output.name, output.stat().st_size, video["tags"].get("encoder"))
-        assert len(list(work.glob("*-vidcord.mp4"))) == 3
+        assert len(list(work.glob("*-vidcord.mp4"))) == (0 if preview_only else 3)
         print("export graphs", list(graphs.values()))
         print("finished_ms", [float(r[2]) for r in rows if r[1] == "finished"])
         if env.get("VIDCORD_BENCH_EXPORT_ONLY"):
@@ -74,6 +77,8 @@ def run(binary, fixture):
         print("D3D11 preview/play", [r[3] for r in rows if r[1] in ("preview", "hardware_play")])
         print("frames", next(r[3] for r in rows if r[1] == "pause"))
         for phase in ("preview", "first_frame", "repeat_seek", "fresh_seek", "forward_seek", "drag_feedback", "export", "finished"):
+            if preview_only and phase in ("export", "finished"):
+                continue
             values = [float(row[2]) for row in rows if row[1] == phase]
             print(phase, "median_ms", statistics.median(values), "samples", values)
         def stamp(name):
@@ -81,6 +86,10 @@ def run(binary, fixture):
         for a, b, settle in [("ready", "import", 2200), ("preview", "play", 200),
                              ("play", "pause", 0), ("pause", "load", 0),
                              ("load", "finished", 0)]:
+            if preview_only and a == "load":
+                continue
+            if preview_only and b == "load":
+                b = "finished"
             window = [(t, p) for t, p in samples if stamp(a) + settle <= t < stamp(b)]
             memory = [sum(rss for _, rss in p.values()) / 2**20 for _, p in window]
             cpu = sum(max(0, v[0] - before.get(pid, v)[0])

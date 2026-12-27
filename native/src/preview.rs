@@ -76,6 +76,8 @@ pub struct Preview {
     exact: bool,
     hint: Option<Receiver<(f64, ColorImage)>>,
     pub hint_time: Option<f64>,
+    thumbnails: VecDeque<(f64, ColorImage)>,
+    settle: Option<Instant>,
     forward: Option<Forward>,
     #[cfg(windows)]
     worker: Option<mf::Worker>,
@@ -138,6 +140,7 @@ impl Preview {
         }
     }
     pub fn stop(&mut self) {
+        self.settle = None;
         self.steps.cancel();
         self.hint = None;
         self.hint_time = None;
@@ -171,7 +174,38 @@ impl Preview {
         // frame invalidates its mesh and egui releases the previous texture.
         self.texture = Some(ctx.load_texture("preview", image, TextureOptions::LINEAR));
     }
+    // Only sample frames already decoded. At most 128 * 180 * 102 RGBA
+    // pixels, independent of source resolution and clip duration.
+    fn remember(&mut self, t: f64, image: &ColorImage) {
+        if self
+            .thumbnails
+            .back()
+            .is_some_and(|(prev, _)| (t - prev).abs() < 0.099)
+        {
+            return;
+        }
+        let [w, h] = image.size;
+        let mut pixels = Vec::with_capacity(w.div_ceil(3) * h.div_ceil(3));
+        for row in image.pixels.chunks_exact(w).step_by(3) {
+            pixels.extend(row.iter().step_by(3).copied());
+        }
+        let thumb = ColorImage::new([w.div_ceil(3), h.div_ceil(3)], pixels);
+        self.thumbnails
+            .retain(|(stamp, _)| (t - stamp).abs() > 0.04);
+        if self.thumbnails.len() >= 128 {
+            self.thumbnails.pop_front();
+        }
+        self.thumbnails.push_back((t, thumb));
+    }
     pub fn poll(&mut self, ctx: &Context, clip: &Clip) {
+        if let Some(deadline) = self.settle {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                self.request(ctx, clip, self.at, false, false);
+            } else {
+                ctx.request_repaint_after(remaining);
+            }
+        }
         if let Some(t) = self.steps.poll(clip, self.at) {
             self.request(ctx, clip, t, false, false);
         }
@@ -187,7 +221,8 @@ impl Preview {
             Ok((t, image)) => {
                 s.received = true;
                 self.hardware = s._decoder.is_none();
-                if !self.playing || self.rendered.is_multiple_of(6) {
+                self.remember(t, &image);
+                if !self.playing || self.rendered.is_multiple_of(12) {
                     let key = self.key(clip, t);
                     self.cache.retain(|(k, _)| *k != key);
                     self.cache.push_back((key, image.clone()));
@@ -257,6 +292,24 @@ impl Preview {
                 self.show(ctx, t, entry.1.clone());
                 self.cache.push_back(entry);
                 self.forward = forward;
+                return;
+            }
+        }
+        // A drag hint is never an exact cache hit. Keep the decoder idle
+        // during rapid movement, and always resolve the final frame on release.
+        if _drag {
+            if let Some((stamp, image)) = self
+                .thumbnails
+                .iter()
+                .filter(|(stamp, _)| (stamp - t).abs() <= 0.14)
+                .min_by(|a, b| (a.0 - t).abs().total_cmp(&(b.0 - t).abs()))
+                .cloned()
+            {
+                self.present(ctx, image);
+                self.hint_time = Some(stamp);
+                let delay = Duration::from_millis(55);
+                self.settle = Some(Instant::now() + delay);
+                ctx.request_repaint();
                 return;
             }
         }
@@ -571,6 +624,39 @@ mod tests {
         }
     }
 
+    #[test]
+    fn drag_thumbnails_are_bounded_and_never_satisfy_an_exact_seek() {
+        let ctx = Context::default();
+        let clip = Clip::new(
+            "unused".into(),
+            serde_json::json!({"duration":30.,"frame_rate":60.}).into(),
+        );
+        let mut p = Preview::default();
+        let image = ColorImage::filled([12, 6], egui::Color32::RED);
+        for n in 0..150 {
+            p.remember(n as f64 / 10., &image);
+        }
+        assert_eq!(p.thumbnails.len(), 128);
+        for release in [true, false] {
+            p.drag(&ctx, &clip, 14.92);
+            assert_eq!(p.hint_time, Some(14.9));
+            assert_eq!(p.texture.as_ref().unwrap().size(), [4, 2]);
+            assert!(!p.pending());
+            p.cache.push_back((p.key(&clip, 14.92), image.clone()));
+            if release {
+                p.request(&ctx, &clip, 14.92, false, false);
+            } else {
+                p.settle = Some(Instant::now());
+                p.poll(&ctx, &clip);
+            }
+            assert_eq!(p.last_frame, Some(14.92));
+            assert!(p.hint_time.is_none() && p.settle.is_none());
+            assert_eq!(p.texture.as_ref().unwrap().size(), image.size);
+            p.cache.clear();
+        }
+        p.reset();
+        assert!(p.thumbnails.is_empty());
+    }
     #[test]
     fn cache_respects_frame_boundaries_and_clip_changes() {
         let ctx = Context::default();

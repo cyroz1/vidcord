@@ -146,6 +146,10 @@ impl Bench {
             6 if self.started.elapsed().as_millis() >= 100 => {
                 if self.n < 80 {
                     self.seek(e)
+                } else if std::env::var_os("VIDCORD_BENCH_PREVIEW_ONLY").is_some() {
+                    self.log("finished", 0);
+                    self.stage = 10;
+                    e.app.1.send_viewport_cmd(egui::ViewportCommand::Close)
                 } else {
                     self.n = 1;
                     self.stage = 7;

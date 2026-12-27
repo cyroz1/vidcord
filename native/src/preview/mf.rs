@@ -24,6 +24,8 @@ impl Drop for Runtime {
 struct Reader {
     source: IMFSourceReader,
     pixels: Vec<u8>,
+    columns: Vec<usize>,
+    rows: usize,
     width: usize,
     stride: usize,
     offset: Option<i64>,
@@ -94,7 +96,9 @@ impl Reader {
             let hd = fmt.GetUINT32(&MF_MT_YUV_MATRIX).is_ok_and(|v| v == 1);
             Ok(Self {
                 source,
-                pixels: vec![0; width * height * 3 / 2],
+                pixels: vec![],
+                columns: vec![],
+                rows: height,
                 width,
                 stride: width,
                 offset: None,
@@ -107,6 +111,10 @@ impl Reader {
         }
     }
     fn stream(&mut self, job: &Job, current: &AtomicU64, ctx: &Context) -> Result<()> {
+        let [w, _] = self.size;
+        if self.columns.len() != w {
+            self.columns = (0..w).map(|x| (2 * x + 1) * self.width / (2 * w)).collect();
+        }
         // SAFETY: ReadSample writes only to the supplied out variables. The
         // contiguous copy API checks slice length, including padded DXGI surfaces.
         unsafe {
@@ -152,7 +160,7 @@ impl Reader {
                         return Err(windows::Win32::Foundation::E_FAIL.into());
                     }
                     self.stride = stride;
-                    self.pixels.resize(stride * rows * 3 / 2, 0);
+                    self.rows = rows;
                 }
                 let offset = *self.offset.get_or_insert(
                     if job.t == 0. && (0..=2_000_000).contains(&stamp) {
@@ -177,12 +185,7 @@ impl Reader {
                 let buffer = sample.GetBufferByIndex(0)?;
                 // Require a DXGI surface, not just a successful device request.
                 buffer.cast::<IMFDXGIBuffer>()?;
-                let plane = buffer.cast::<IMF2DBuffer>()?;
-                if plane.GetContiguousLength()? as usize != self.pixels.len() {
-                    return Err(windows::Win32::Foundation::E_FAIL.into());
-                }
-                plane.ContiguousCopyTo(&mut self.pixels)?;
-                let img = self.convert();
+                let img = self.image(&buffer)?;
                 if early {
                     if let Some(tx) = hint.take() {
                         let _ = tx.try_send((t, img));
@@ -210,7 +213,58 @@ impl Reader {
         }
         Ok(())
     }
-    fn convert(&self) -> ColorImage {
+    fn image(&mut self, buffer: &IMFMediaBuffer) -> Result<ColorImage> {
+        let len = self.stride * self.rows * 3 / 2;
+        // Some DXGI surfaces can be read in place. Only sample visible NV12
+        // bytes. Never read row padding or keep a mapping past Unlock2D.
+        if let Ok(plane) = buffer.cast::<IMF2DBuffer2>() {
+            let (mut top, mut base, mut pitch, mut bytes) =
+                (std::ptr::null_mut(), std::ptr::null_mut(), 0, 0);
+            // SAFETY: initialized output slots, and a guard for every successful lock.
+            if unsafe {
+                plane.Lock2DSize(
+                    MF2DBuffer_LockFlags_Read,
+                    &mut top,
+                    &mut pitch,
+                    &mut base,
+                    &mut bytes,
+                )
+            }
+            .is_ok()
+            {
+                struct Mapping(IMF2DBuffer2);
+                impl Drop for Mapping {
+                    fn drop(&mut self) {
+                        // SAFETY: this guard exclusively owns the successful lock.
+                        unsafe {
+                            let _ = self.0.Unlock2D();
+                        }
+                    }
+                }
+                let _mapped = Mapping(plane);
+                if !top.is_null()
+                    && top == base
+                    && pitch as usize == self.stride
+                    && bytes as usize == len
+                {
+                    // SAFETY: a contiguous read-only NV12 mapping of exactly len
+                    // bytes. convert returns owned pixels before the guard drops.
+                    return Ok(self.convert(unsafe { std::slice::from_raw_parts(top, len) }));
+                }
+            }
+        }
+        let plane = buffer.cast::<IMF2DBuffer>()?;
+        // SAFETY: the destination is sized for this exact contiguous surface.
+        unsafe {
+            if plane.GetContiguousLength()? as usize != len {
+                return Err(windows::Win32::Foundation::E_FAIL.into());
+            }
+            self.pixels.resize(len, 0);
+            plane.ContiguousCopyTo(&mut self.pixels)?;
+        }
+        Ok(self.convert(&self.pixels))
+    }
+    fn convert(&self, pixels: &[u8]) -> ColorImage {
         // Sample directly at display size instead of expanding an entire 4K frame.
         let [w, h] = self.size;
         let (rv, gu, gv, bu) = if self.hd {
@@ -218,15 +272,16 @@ impl Reader {
         } else {
             (409, 100, 208, 516)
         };
-        let (y, uv) = self.pixels.split_at(self.pixels.len() / 3 * 2);
+        let (y, uv) = pixels.split_at(self.rows * self.stride);
         let mut out = Vec::with_capacity(w * h);
         let byte = |v: i32| (v >> 8).clamp(0, 255) as u8;
         for row in 0..h {
             let j = (2 * row + 1) * self.height / (2 * h);
-            for col in 0..w {
-                let i = (2 * col + 1) * self.width / (2 * w);
-                let l = 298 * (y[j * self.stride + i] as i32 - 16) + 128;
-                let k = (j / 2) * self.stride + (i & !1);
+            let y = &y[j * self.stride..][..self.width];
+            let uv = &uv[(j / 2) * self.stride..][..self.width];
+            for &i in &self.columns {
+                let l = 298 * (y[i] as i32 - 16) + 128;
+                let k = i & !1;
                 let u = uv[k] as i32 - 128;
                 let v = uv[k + 1] as i32 - 128;
                 out.push(egui::Color32::from_rgb(

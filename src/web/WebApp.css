@@ -1999,26 +1999,26 @@
   color: var(--web-error);
 }
 
-/* Hosted editor surface: keep the browser workflow compact and use the
-   desktop app's light-mode tokens while the surrounding page carries the
-   marketing story. */
+/* Match the native editor without changing the marketing page theme. */
 .web-editor-column {
-  --web-bg: rgb(236, 236, 240);
-  --web-surface: rgba(255, 255, 255, 0.55);
-  --web-surface-solid: rgba(255, 255, 255, 0.72);
-  --web-surface-muted: rgba(0, 0, 0, 0.04);
-  --web-border: rgba(0, 0, 0, 0.09);
-  --web-border-strong: rgba(0, 0, 0, 0.16);
-  --web-text: rgba(0, 0, 0, 0.88);
-  --web-muted: rgba(0, 0, 0, 0.62);
-  --web-subtle: rgba(0, 0, 0, 0.44);
-  --web-accent: #007aff;
-  --web-accent-soft: rgba(0, 122, 255, 0.12);
-  --web-accent-line: #0071e3;
-  --web-success: #28cd41;
-  --web-warning: #ff9500;
-  --web-error: #ff3b30;
-  --web-card-top: inset 0 1px 0 rgba(255, 255, 255, 0.92), inset 0 -1px 0 rgba(0, 0, 0, 0.04);
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  --web-bg: light-dark(#ececf0, #15161a);
+  --web-surface: light-dark(#f6f6f8, #23252a);
+  --web-surface-solid: light-dark(#fff, #38383d);
+  --web-surface-muted: light-dark(#e4e5ea, #303238);
+  --web-border: light-dark(#dadadf, #42454d);
+  --web-border-subtle: var(--web-border);
+  --web-border-strong: light-dark(#a5a8b0, #686d78);
+  --web-text: light-dark(#1f1f21, #e8e8eb);
+  --web-muted: light-dark(#51555e, #b7bbc4);
+  --web-subtle: light-dark(#626672, #a2a7b1);
+  --web-accent: light-dark(#0054ad, #85c6ff);
+  --web-accent-soft: light-dark(#ddebff, #324254);
+  --web-accent-line: light-dark(#1468cf, #4788c9);
+  --web-success: light-dark(#146633, #72db93);
+  --web-warning: light-dark(#864800, #ffc175);
+  --web-error: light-dark(#b21d23, #ff9892);
   width: 100%;
   max-width: 460px;
   justify-self: center;
@@ -2027,10 +2027,7 @@
   border: 1px solid var(--web-border);
   border-radius: 12px;
   background: var(--web-bg);
-  box-shadow:
-    0 2px 10px rgba(0, 0, 0, 0.08),
-    0 1px 2px rgba(0, 0, 0, 0.06),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  box-shadow: none;
   color: var(--web-text);
 }
 
@@ -2059,10 +2056,7 @@
   margin-bottom: 8px;
   border-color: var(--web-border);
   background: var(--web-surface);
-  box-shadow:
-    0 2px 10px rgba(0, 0, 0, 0.08),
-    0 1px 2px rgba(0, 0, 0, 0.06),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  box-shadow: none;
 }
 
 .web-editor-column .web-file-row {
@@ -2095,7 +2089,7 @@
 }
 
 .web-editor-column .web-controls-panel {
-  gap: 5px;
+  gap: 7px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -2107,11 +2101,11 @@
   padding: 2px;
   border-radius: 8px;
   background: var(--web-surface);
-  box-shadow: var(--web-card-top);
+  box-shadow: none;
 }
 
 .web-editor-column .web-mode-tabs button {
-  min-height: 28px;
+  min-height: 32px;
   border-radius: 6px;
   color: var(--web-muted);
   font-size: 11px;
@@ -2119,10 +2113,10 @@
 
 .web-editor-column .web-mode-tabs button:hover:not(:disabled),
 .web-editor-column .web-mode-tabs button.active {
-  border-color: rgba(0, 122, 255, 0.38);
+  border-color: var(--web-accent-line);
   color: var(--web-accent);
-  background: rgba(0, 122, 255, 0.1);
-  box-shadow: var(--web-card-top);
+  background: var(--web-accent-soft);
+  box-shadow: none;
 }
 
 .web-editor-column .web-settings-grid {
@@ -2143,7 +2137,7 @@
   border-radius: 6px;
   background-color: var(--web-surface);
   color: var(--web-text);
-  box-shadow: var(--web-card-top);
+  box-shadow: none;
   font-size: 13px;
 }
 
@@ -2160,7 +2154,8 @@
 .web-editor-column .web-field select:focus,
 .web-editor-column .web-field input:focus {
   border-color: var(--web-accent-line);
-  box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.28);
+  outline: 2px solid var(--web-accent);
+  outline-offset: 1px;
 }
 
 .web-editor-column .web-field > span small,
@@ -2182,10 +2177,7 @@
 .web-editor-column .web-queue-panel {
   border-color: var(--web-border);
   background: var(--web-surface);
-  box-shadow:
-    0 2px 10px rgba(0, 0, 0, 0.08),
-    0 1px 2px rgba(0, 0, 0, 0.06),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  box-shadow: none;
 }
 
 .web-editor-column .web-preview-panel {
@@ -2252,7 +2244,7 @@
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.38);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24);
+  box-shadow: none;
   color: rgba(255, 255, 255, 0.92);
   cursor: pointer;
   opacity: 0;
@@ -2261,7 +2253,7 @@
   transition:
     opacity 150ms cubic-bezier(0.23, 1, 0.32, 1),
     background 150ms ease;
-  backdrop-filter: blur(8px) saturate(160%);
+  backdrop-filter: none;
 }
 
 .web-preview-frame:hover .web-preview-play-button,
@@ -2303,7 +2295,7 @@
 }
 
 .web-editor-column .web-section-heading {
-  margin-bottom: 5px;
+  margin-bottom: 7px;
 }
 
 .web-editor-column .web-section-label {
@@ -2335,29 +2327,27 @@
 .web-editor-column .web-timeline-track {
   background: linear-gradient(
     to right,
-    rgba(0, 0, 0, 0.12) 0 var(--trim-start),
+    var(--web-border-strong) 0 var(--trim-start),
     var(--web-accent) var(--trim-start) var(--trim-end),
-    rgba(0, 0, 0, 0.12) var(--trim-end) 100%
+    var(--web-border-strong) var(--trim-end) 100%
   );
 }
 
 .web-editor-column .web-timeline-playhead {
   background: var(--web-text);
-  box-shadow: 0 0 0 2px rgba(236, 236, 240, 0.88);
+  box-shadow: none;
 }
 
 .web-editor-column .web-range::-webkit-slider-thumb {
   border-color: rgba(255, 255, 255, 0.35);
   background: var(--web-accent);
-  box-shadow:
-    0 2px 8px rgba(0, 0, 0, 0.3),
-    0 0 0 2px rgba(10, 132, 255, 0.32);
+  box-shadow: none;
 }
 
 .web-editor-column .web-range::-moz-range-thumb {
   border-color: rgba(255, 255, 255, 0.35);
   background: var(--web-accent);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  box-shadow: none;
 }
 
 .web-editor-column .web-lossless-note,
@@ -2374,7 +2364,7 @@
 
 .web-editor-column .web-note-icon {
   color: var(--web-accent);
-  background: rgba(10, 132, 255, 0.12);
+  background: var(--web-accent-soft);
 }
 
 .web-editor-column .web-export-summary {
@@ -2387,27 +2377,23 @@
   min-height: 42px;
   border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 12px;
-  background: linear-gradient(180deg, #409cff 0%, #0a84ff 100%);
-  box-shadow:
-    0 4px 16px rgba(10, 132, 255, 0.32),
-    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  background: #1468cf;
+  box-shadow: none;
   font-size: 14px;
   font-weight: 600;
 }
 
 .web-editor-column .web-export-button:hover:not(:disabled) {
-  background: linear-gradient(180deg, #5aaaff 0%, #0a84ff 100%);
-  box-shadow:
-    0 6px 22px rgba(10, 132, 255, 0.32),
-    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  background: #095bbd;
+  box-shadow: none;
 }
 
 .web-editor-column .web-progress-track {
-  background: rgba(0, 0, 0, 0.12);
+  background: var(--web-border-strong);
 }
 
 .web-editor-column .web-progress-track span {
-  background: linear-gradient(90deg, #0a84ff, #409cff);
+  background: #1468cf;
 }
 
 @media (hover: none) {
@@ -2576,17 +2562,10 @@
   }
 }
 
-/* Hosted editor parity: these values mirror the desktop app's light appearance
-   in App.css. The browser surface keeps only controls that can be implemented locally. */
-.web-editor-column {
-  padding: 8px 13px 14px;
-  --web-border-subtle: rgba(0, 0, 0, 0.05);
-}
-
 .web-editor-column .web-import-bar {
   height: 80px;
   min-height: 80px;
-  margin-bottom: 5px;
+  margin-bottom: 7px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -2610,10 +2589,7 @@
   gap: 6px;
   border: 1px dashed var(--web-border);
   background: var(--web-surface);
-  box-shadow:
-    0 2px 10px rgba(0, 0, 0, 0.08),
-    0 1px 2px rgba(0, 0, 0, 0.06),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  box-shadow: none;
   color: var(--web-muted);
 }
 
@@ -2639,7 +2615,7 @@
   border: 1px solid var(--web-border);
   border-radius: 6px;
   background: var(--web-surface-solid);
-  box-shadow: var(--web-card-top);
+  box-shadow: none;
   color: var(--web-text);
   padding: 6px 16px;
   font-size: 13px;
@@ -2649,10 +2625,7 @@
   gap: 10px;
   border: 1px solid var(--web-border-subtle);
   background: var(--web-surface);
-  box-shadow:
-    0 2px 10px rgba(0, 0, 0, 0.08),
-    0 1px 2px rgba(0, 0, 0, 0.06),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  box-shadow: none;
   color: var(--web-text);
   cursor: pointer;
 }
@@ -2686,26 +2659,26 @@
 }
 
 .web-editor-column .web-link-button {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 
 .web-editor-column .web-mode-tabs {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: 1fr 1fr 1.15fr 0.9fr 0.95fr;
   gap: 2px;
   padding: 2px;
   border-radius: 8px;
   background: var(--web-surface);
-  box-shadow: var(--web-card-top);
+  box-shadow: none;
 }
 
 .web-editor-column .web-mode-tabs button {
-  min-height: 28px;
+  min-height: 32px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: 6px;
   color: var(--web-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -2715,14 +2688,14 @@
 
 .web-editor-column .web-mode-tabs button:hover:not(:disabled),
 .web-editor-column .web-mode-tabs button.active {
-  border-color: rgba(0, 122, 255, 0.38);
+  border-color: var(--web-accent-line);
   color: var(--web-accent);
-  background: rgba(0, 122, 255, 0.1);
-  box-shadow: var(--web-card-top);
+  background: var(--web-accent-soft);
+  box-shadow: none;
 }
 
 .web-editor-column .web-settings-grid {
-  min-height: 49.5px;
+  min-height: 52px;
   height: auto;
   align-items: end;
   gap: 8px;
@@ -2792,7 +2765,7 @@
   border-color: var(--web-border);
   border-radius: 6px;
   background-color: var(--web-surface);
-  box-shadow: var(--web-card-top);
+  box-shadow: none;
   color: var(--web-text);
   font-size: 13px;
 }
@@ -2810,7 +2783,8 @@
 .web-editor-column .web-field select:focus,
 .web-editor-column .web-field input:focus {
   border-color: var(--web-accent-line);
-  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.32);
+  outline: 2px solid var(--web-accent);
+  outline-offset: 1px;
 }
 
 .web-editor-column .web-audio-actions {
@@ -2827,7 +2801,7 @@
   padding: 0;
   border-radius: 6px;
   background: var(--web-surface);
-  box-shadow: var(--web-card-top);
+  box-shadow: none;
 }
 
 .web-editor-column .web-audio-button:hover:not(:disabled) {
@@ -2836,8 +2810,8 @@
 }
 
 .web-editor-column .web-lossless-note {
-  min-height: 49.5px;
-  height: 49.5px;
+  min-height: 52px;
+  height: auto;
   align-items: center;
   gap: 8px;
   padding: 0 2px;
@@ -2885,10 +2859,7 @@
   border: 0;
   border-radius: 12px;
   background: var(--web-surface);
-  box-shadow:
-    0 2px 10px rgba(0, 0, 0, 0.08),
-    0 1px 2px rgba(0, 0, 0, 0.06),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  box-shadow: none;
 }
 
 .web-editor-column .web-preview-frame {
@@ -2900,6 +2871,11 @@
 
 .web-editor-column .web-preview-frame video {
   background: #000;
+}
+
+.web-editor-column .web-preview-frame:has(.web-preview-placeholder) {
+  background: var(--web-surface);
+  border: 1px solid var(--web-border);
 }
 
 .web-preview-placeholder {
@@ -2929,11 +2905,11 @@
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 6px;
   background: rgba(0, 0, 0, 0.38);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24);
+  box-shadow: none;
   color: rgba(255, 255, 255, 0.92);
   font-size: 11px;
   pointer-events: none;
-  backdrop-filter: blur(8px) saturate(160%);
+  backdrop-filter: none;
 }
 
 .web-editor-column .web-snapshot-button {
@@ -2950,18 +2926,15 @@
 .web-editor-column .web-timeline {
   position: relative;
   z-index: 5;
-  flex: 0 0 90px;
+  flex: 0 0 auto;
   min-width: 0;
   max-width: 100%;
-  height: 90px;
+  min-height: 104px;
   padding: 8px 10px;
   border: 1px solid var(--web-border-subtle);
   border-radius: 12px;
   background: var(--web-surface);
-  box-shadow:
-    0 2px 10px rgba(0, 0, 0, 0.08),
-    0 1px 2px rgba(0, 0, 0, 0.06),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  box-shadow: none;
   contain: layout style;
   display: flex;
   flex-direction: column;
@@ -3046,7 +3019,7 @@
   border: 1px solid var(--web-border);
   border-radius: 6px;
   background: var(--web-surface-solid);
-  box-shadow: var(--web-card-top);
+  box-shadow: none;
   color: var(--web-muted);
   font-size: 11px;
   line-height: 1;
@@ -3091,7 +3064,7 @@
   border: 1px solid var(--web-border);
   border-radius: 6px;
   background: var(--web-surface-solid);
-  box-shadow: var(--web-card-top);
+  box-shadow: none;
   color: var(--web-muted);
 }
 
@@ -3127,10 +3100,8 @@
   padding: 8px;
   border: 1px solid var(--web-border);
   border-radius: 8px;
-  background: rgba(248, 248, 250, 0.98);
-  box-shadow:
-    0 8px 40px rgba(0, 0, 0, 0.18),
-    0 2px 8px rgba(0, 0, 0, 0.1);
+  background: var(--web-surface-solid);
+  box-shadow: none;
   color: var(--web-muted);
   font-size: 11px;
   line-height: 1.3;
@@ -3197,7 +3168,7 @@
   border-radius: 6px;
   outline: none;
   background: var(--web-surface-solid);
-  box-shadow: var(--web-card-top);
+  box-shadow: none;
   color: var(--web-text);
   font-family: inherit;
   font-size: 11px;
@@ -3211,7 +3182,8 @@
 
 .web-time-label-input:focus {
   border-color: var(--web-accent-line);
-  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.32);
+  outline: 2px solid var(--web-accent);
+  outline-offset: 1px;
 }
 
 .web-time-label-input:disabled {
@@ -3243,14 +3215,14 @@
 
 .web-trim-dual-track {
   z-index: 0;
-  background: rgba(0, 0, 0, 0.12);
+  background: var(--web-border-strong);
 }
 
 .web-trim-dual-range {
   z-index: 1;
   width: 100%;
-  background: var(--web-accent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--web-accent) 35%, transparent);
+  background: #0a84ff;
+  box-shadow: none;
   transform-origin: left center;
 }
 
@@ -3288,8 +3260,8 @@
   left: 0;
   width: 2px;
   border-radius: 2px;
-  background: rgba(26, 32, 41, 0.92);
-  box-shadow: 0 0 0 2px rgba(236, 236, 240, 0.88);
+  background: var(--web-text);
+  box-shadow: none;
   cursor: ew-resize;
   pointer-events: auto;
   transform: translateX(-50%);
@@ -3302,7 +3274,7 @@
   border-right: 5px solid transparent;
   border-bottom: 0;
   border-left: 5px solid transparent;
-  border-top: 6px solid rgba(26, 32, 41, 0.92);
+  border-top: 6px solid var(--web-text);
   content: "";
   transform: translateX(-50%);
 }
@@ -3327,28 +3299,26 @@
 
 .web-trim-handle::-webkit-slider-thumb {
   box-sizing: border-box;
-  width: 5px;
+  width: 6px;
   height: 24px;
   margin-top: -10px;
   appearance: none;
   border: 1px solid rgba(255, 255, 255, 0.35);
   border-radius: 3px;
-  background: var(--web-accent);
-  box-shadow:
-    0 2px 8px rgba(0, 0, 0, 0.35),
-    0 0 0 2px rgba(10, 132, 255, 0.32);
+  background: #0a84ff;
+  box-shadow: none;
   cursor: ew-resize;
   pointer-events: auto;
 }
 
 .web-trim-handle::-moz-range-thumb {
   box-sizing: border-box;
-  width: 5px;
+  width: 6px;
   height: 24px;
   border: 1px solid rgba(255, 255, 255, 0.35);
   border-radius: 3px;
-  background: var(--web-accent);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  background: #0a84ff;
+  box-shadow: none;
   cursor: ew-resize;
   pointer-events: auto;
 }
@@ -3358,7 +3328,8 @@
 }
 
 .web-trim-handle:focus-visible::-webkit-slider-thumb {
-  box-shadow: 0 0 0 4px rgba(10, 132, 255, 0.32);
+  outline: 2px solid var(--web-accent);
+  outline-offset: 1px;
 }
 
 .web-editor-column .web-export-summary {
@@ -3377,45 +3348,15 @@
   padding: 8px 10px;
   border: 1px solid rgba(0, 0, 0, 0.08);
   border-radius: 12px;
-  background: linear-gradient(180deg, #409cff 0%, #0a84ff 100%);
-  box-shadow:
-    0 4px 16px rgba(10, 132, 255, 0.32),
-    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  background: #1468cf;
+  box-shadow: none;
   font-size: 14px;
   font-weight: 600;
 }
 
 .web-editor-column .web-export-button:hover:not(:disabled) {
-  background: linear-gradient(180deg, #5aaaff 0%, #0a84ff 100%);
-  box-shadow:
-    0 6px 22px rgba(10, 132, 255, 0.32),
-    inset 0 1px 0 rgba(255, 255, 255, 0.28);
-}
-
-/* Keep Chromium's native option popup on the same light surface as the
-   hosted editor. The Tauri surface has this in index/App.css, but the web
-   entry point owns its own theme variables and needs the equivalent rule. */
-.web-app select {
-  color-scheme: dark;
-}
-
-.web-editor-column select {
-  color-scheme: light;
-}
-
-.web-app select option {
-  background-color: rgb(28, 28, 32);
-  color: rgba(255, 255, 255, 0.92);
-}
-
-.web-app select optgroup {
-  background-color: rgb(28, 28, 32);
-  color: rgba(255, 255, 255, 0.62);
-}
-
-.web-app select option:checked {
-  background-color: #0a84ff;
-  color: #fff;
+  background: #095bbd;
+  box-shadow: none;
 }
 
 @media (max-width: 560px) {
@@ -3441,8 +3382,8 @@
     row-gap: 8px;
   }
 
-  .web-editor-column .web-audio-actions {
-    grid-column: 1 / -1;
+  .web-editor-column .web-standard-grid .web-audio-actions {
+    grid-column: auto;
     justify-content: flex-start;
   }
 
@@ -3454,17 +3395,17 @@
 }
 
 .web-editor-column select option {
-  background-color: rgb(248, 248, 250);
-  color: rgba(0, 0, 0, 0.88);
+  background-color: var(--web-surface-solid);
+  color: var(--web-text);
 }
 
 .web-editor-column select optgroup {
-  background-color: rgb(248, 248, 250);
-  color: rgba(0, 0, 0, 0.58);
+  background-color: var(--web-surface-solid);
+  color: var(--web-muted);
 }
 
 .web-editor-column select option:checked {
-  background-color: #007aff;
+  background-color: #1468cf;
   color: #fff;
 }
 
@@ -3516,7 +3457,7 @@
   border: 1px solid var(--line, var(--web-border-strong));
   border-radius: 12px;
   background: var(--surface, var(--web-surface-solid));
-  box-shadow: var(--shadow, 0 12px 30px rgb(0 0 0 / 35%));
+  box-shadow: none;
   color: var(--web-text);
   font-size: 13px;
   line-height: 1.45;

@@ -853,7 +853,7 @@ impl Editor {
             let sz = tex.size_vec2();
             let size = sz * (area.width() / sz.x).min(area.height() / sz.y);
             let dest = Rect::from_center_size(area.center(), size);
-            Image::new(tex).corner_radius(15).paint_at(ui, dest);
+            Image::new(tex).paint_at(ui, dest);
             if self.mode != 2 && self.prefs.current.crop > 0 {
                 let (a, b) = CROPS[self.prefs.current.crop].split_once(':').unwrap();
                 let ratio = a.parse::<f32>().unwrap() / b.parse::<f32>().unwrap();
@@ -1000,13 +1000,15 @@ impl Editor {
         self.hover_time = (!done).then_some(t);
         // A matching in-flight request already ends with the exact frame.
         // Coalesce movement until either the hint or final frame arrives.
-        if self.preview.pending() && self.preview.at == t {
+        if self.preview.at == t
+            && (self.preview.pending() || (!done && self.preview.hint_time.is_some()))
+        {
             return;
         }
         if done {
             self.seek(t, false)
         } else if (!self.preview.pending() || self.preview.hint_time.is_some())
-            && (self.preview.pending() || self.preview.last_frame != Some(t))
+            && (self.preview.hint_time.is_some() || self.preview.last_frame != Some(t))
         {
             if let Some(c) = self.clips.get(self.index) {
                 self.preview.drag(&self.app.1, c, t);

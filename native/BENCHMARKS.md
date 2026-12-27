@@ -5,6 +5,44 @@ latency for varied seeks from 75.8 to 53.0 ms.** The native median was 1.38 ms f
 and 3.00 ms for short forward steps. Tauri still handled distant jumps
 faster. Changing the frontend did not speed up the measured export.
 
+## 8.0 preview on a 1440p60 AV1 recording
+
+Windows x64, Ryzen 7 7800X3D (16 logical CPUs), Media Foundation D3D11
+playback, 9.28 s MP4 with three audio streams and keyframes 4.17 s apart.
+Compared release builds with the e2e feature against 213f37c. Each column
+reports the median of three runs. Each run played eight seconds and
+measured 20 requests per seek pattern. CPU includes the app and sampled
+children as a percentage of total machine capacity.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Playback CPU | 3.043% | 1.140% |
+| Frames presented to the UI | 479 | 479 |
+| Median playback working set | 219.5 MiB | 215.7 MiB |
+| Repeated seeks | 5.74 ms | 1.74 ms |
+| Short forward seeks | 2.90 ms | 2.50 ms |
+| Varied exact seeks | 221.97 ms | 62.44 ms |
+| First drag feedback | 140.97 ms | 5.58 ms |
+
+Times end when the UI receives an image, before display scanout. Dragging
+after playback can show a thumbnail within 140 ms of the target. The
+decoder resolves the precise frame on release or after 55 ms at rest.
+Unvisited regions still require decoding. Varied exact seek medians ranged
+from 45 to 225 ms after the change, with individual waits approaching
+400 ms. The drag figure should not be used to estimate exact seek time.
+
+To repeat the workload with a local MP4 at least nine seconds long, install
+psutil and run from the native directory in PowerShell. The comparison
+sampled processes every 35 ms and stopped after the last drag. The standard
+runner samples every 80 ms and closes the editor after the final settle delay.
+
+```powershell
+cargo build --locked --release --features e2e
+$env:VIDCORD_BENCH_PREVIEW_ONLY = "1"
+python bench.py target/release/vidcord-native.exe path/to/input.mp4
+Remove-Item Env:VIDCORD_BENCH_PREVIEW_ONLY
+```
+
 ## GPU export and drag feedback
 
 On the Windows system below, these are median seconds from starting a fresh

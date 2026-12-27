@@ -7,7 +7,15 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ## v8.0
 
+### Browser editor
+
+- Matched the native editor’s flat controls, timeline and spacing. The editor
+  follows the system light or dark appearance.
+
 ### Native desktop
+
+- Reduced CPU use during Windows hardware playback. Scrubbing through recently
+  viewed footage now shows a cached thumbnail while the exact frame loads.
 
 - Fixed a frozen video preview while the playhead advanced during playback or scrubbing.
 
