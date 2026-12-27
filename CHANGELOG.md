@@ -9,6 +9,8 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ### Native desktop
 
+- Fixed a frozen video preview while the playhead advanced during playback or scrubbing.
+
 - Preview audio now uses the default sound device and drives video timing.
   Step backward and forward using source timestamps on variable-rate clips.
 - Added screen-reader labels and actions, visible keyboard focus and a

@@ -163,11 +163,13 @@ impl Preview {
         self.at = t;
         self.rendered += 1;
         self.last_frame = Some(t);
-        if let Some(tex) = &mut self.texture {
-            tex.set(image, TextureOptions::LINEAR)
-        } else {
-            self.texture = Some(ctx.load_texture("preview", image, TextureOptions::LINEAR))
-        }
+        self.present(ctx, image);
+    }
+    fn present(&mut self, ctx: &Context, image: ColorImage) {
+        // The software renderer keys cached drawing by mesh and texture ID,
+        // not by pixel contents. Replace just the video handle so the next
+        // frame invalidates its mesh and egui releases the previous texture.
+        self.texture = Some(ctx.load_texture("preview", image, TextureOptions::LINEAR));
     }
     pub fn poll(&mut self, ctx: &Context, clip: &Clip) {
         if let Some(t) = self.steps.poll(clip, self.at) {
@@ -215,8 +217,8 @@ impl Preview {
             }
             Err(mpsc::TryRecvError::Empty) => {
                 if let Some((stamp, image)) = self.hint.as_ref().and_then(|rx| rx.try_recv().ok()) {
-                    if let Some(texture) = &mut self.texture {
-                        texture.set(image, TextureOptions::LINEAR);
+                    if self.texture.is_some() {
+                        self.present(ctx, image);
                         self.hint_time = Some(stamp);
                     }
                 }
@@ -526,6 +528,49 @@ pub fn snapshot(c: &Clip, time: f64) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn software_renderer_repaints_video_at_fixed_bounds() {
+        use egui::{pos2, vec2, Color32, Image, RawInput, Rect};
+        use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
+        let ctx = Context::default();
+        let mut preview = Preview::default();
+        let mut renderer = EguiSoftwareRender::new(ColorFieldOrder::Rgba).with_caching(true);
+        let mut pixels = vec![[0; 4]; 64 * 64];
+        let rect = Rect::from_min_size(pos2(0., 0.), vec2(64., 64.));
+        for (i, color) in [Color32::RED, Color32::GREEN, Color32::BLUE, Color32::RED]
+            .into_iter()
+            .enumerate()
+        {
+            preview.show(&ctx, i as f64 / 60., ColorImage::filled([32, 32], color));
+            let output = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(rect),
+                    ..Default::default()
+                },
+                |ui| {
+                    Image::new(preview.texture.as_ref().unwrap())
+                        .corner_radius(15)
+                        .paint_at(ui, rect);
+                },
+            );
+            let jobs = ctx.tessellate(output.shapes, output.pixels_per_point);
+            renderer.render(
+                &mut BufferMutRef::new(&mut pixels, 64, 64),
+                &jobs,
+                &output.textures_delta,
+                output.pixels_per_point,
+            );
+            assert_eq!(
+                pixels[32 * 64 + 32],
+                color.to_array(),
+                "stale preview at frame {i}"
+            );
+            if i > 0 {
+                assert_eq!(output.textures_delta.free.len(), 1);
+            }
+        }
+    }
+
     #[test]
     fn cache_respects_frame_boundaries_and_clip_changes() {
         let ctx = Context::default();
