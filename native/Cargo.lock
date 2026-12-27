@@ -4140,6 +4140,7 @@ dependencies = [
  "tauri-winres",
  "tempfile",
  "tokio",
+ "ttf-parser",
  "url",
  "windows 0.62.2",
  "windows-sys 0.61.2",

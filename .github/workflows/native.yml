@@ -65,14 +65,21 @@ jobs:
           xvfb-run -a /usr/bin/python3 bench.py target/release/vidcord-native "$RUNNER_TEMP/clip.mp4"
       - run: cargo build --release --locked
       - if: runner.os == 'macOS'
-        name: Package and verify Finder application
+        name: Build, mount and verify the macOS disk image
         run: sh package-macos.sh
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - if: runner.os == 'macOS'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          archive: false
+          path: native/target/release/vidcord.dmg
+          if-no-files-found: error
+          retention-days: 7
+      - if: runner.os != 'macOS'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: portable-native-${{ matrix.os }}
           path: |
             native/target/release/vidcord-native
             native/target/release/vidcord-native.exe
-            native/target/release/vidcord.app.zip
           if-no-files-found: error
           retention-days: 7

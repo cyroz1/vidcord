@@ -54,6 +54,7 @@ opt-level = 2
 opt-level = 1
 
 [target.'cfg(target_os = "macos")'.dependencies]
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 objc2 = "0.6"
 objc2-foundation = {version="0.3",default-features=false,features=["NSString","NSData","NSURL","NSAppleEventManager","NSAppleEventDescriptor","objc2-core-services","std"]}
 objc2-app-kit = {version="0.3",default-features=false,features=["NSApplication","NSPasteboard","NSDockTile","NSResponder","std"]}

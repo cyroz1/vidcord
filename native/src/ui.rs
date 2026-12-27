@@ -38,6 +38,46 @@ impl eframe::App for Editor {
         self.draw(ui)
     }
 }
+// Helvetica Neue is a collection. Its first face is not necessarily regular.
+#[cfg(target_os = "macos")]
+fn mac_face(bold: bool) -> Option<FontData> {
+    use ttf_parser::{fonts_in_collection, name_id, Face};
+    let name = if bold {
+        "HelveticaNeue-Medium"
+    } else {
+        "HelveticaNeue"
+    };
+    if let Ok(bytes) = std::fs::read("/System/Library/Fonts/HelveticaNeue.ttc") {
+        for index in 0..fonts_in_collection(&bytes).unwrap_or(1) {
+            let Ok(face) = Face::parse(&bytes, index) else {
+                continue;
+            };
+            if face.names().into_iter().any(|n| {
+                n.name_id == name_id::POST_SCRIPT_NAME
+                    && (n.name == name.as_bytes() || n.to_string().as_deref() == Some(name))
+            }) {
+                let mut data = FontData::from_owned(bytes);
+                data.index = index;
+                return Some(data);
+            }
+        }
+    }
+    let fallback = if bold { "Arial Bold.ttf" } else { "Arial.ttf" };
+    std::fs::read(format!("/System/Library/Fonts/Supplemental/{fallback}"))
+        .ok()
+        .map(FontData::from_owned)
+}
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn mac_editor_has_distinct_system_weights() {
+    let weight = |bold| {
+        let data = mac_face(bold).expect("missing macOS system font");
+        let face = ttf_parser::Face::parse(&data.font, data.index).unwrap();
+        assert!(face.glyph_index('A').is_some());
+        face.weight().to_number()
+    };
+    assert!(weight(true) > weight(false));
+}
 pub fn setup(ctx: &Context) {
     ctx.set_zoom_factor(0.8);
     ctx.all_styles_mut(|style| {
@@ -68,8 +108,17 @@ pub fn setup(ctx: &Context) {
             ],
         ),
     ] {
-        if let Some(bytes) = paths.iter().find_map(|p| std::fs::read(p).ok()) {
-            let mut data = FontData::from_owned(bytes);
+        #[cfg(target_os = "macos")]
+        let font = {
+            let _ = paths;
+            mac_face(name == "bold")
+        };
+        #[cfg(not(target_os = "macos"))]
+        let font = paths
+            .iter()
+            .find_map(|p| std::fs::read(p).ok())
+            .map(FontData::from_owned);
+        if let Some(mut data) = font {
             // Segoe UI's line box centers below the visible capital letters.
             // Correct its baseline in em units for labels and editable fields.
             if cfg!(windows) {

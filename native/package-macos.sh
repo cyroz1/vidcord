@@ -1,7 +1,9 @@
 #!/bin/sh
 # Run inside native on macOS after cargo build --release.
 set -eu
-app="$(mktemp -d)/vidcord.app"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+app="$work/image/vidcord.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/vidcord-native "$app/Contents/MacOS/"
 cp icons/icon.icns "$app/Contents/Resources/"
@@ -27,4 +29,14 @@ PY
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
-ditto -c -k --keepParent "$app" target/release/vidcord.app.zip
+ln -s /Applications "$work/image/Applications"
+dmg="target/release/vidcord.dmg"
+hdiutil create -ov -volname vidcord -fs HFS+ -format UDZO -srcfolder "$work/image" "$dmg"
+hdiutil verify "$dmg"
+mount="$work/mounted"
+mkdir "$mount"
+hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
+trap 'hdiutil detach "$mount" && rm -rf "$work"' EXIT
+test "$(readlink "$mount/Applications")" = /Applications
+test -x "$mount/vidcord.app/Contents/MacOS/vidcord-native"
+codesign --verify --strict "$mount/vidcord.app"
