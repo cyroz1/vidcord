@@ -251,6 +251,11 @@ fn icon(ui: &Ui, rect: Rect, s: &str, color: C) -> bool {
         ));
     };
     match s {
+        "Close dialog" => {
+            line(&[(-5., -5.), (5., 5.)]);
+            line(&[(-5., 5.), (5., -5.)]);
+        }
+        "−" => line(&[(-6., 0.), (6., 0.)]),
         "+" => {
             line(&[(-6., 0.), (6., 0.)]);
             line(&[(0., -6.), (0., 6.)]);
@@ -411,11 +416,46 @@ fn named(b: Response, label: &str) -> Response {
         .accesskit_node_builder(b.id, |node| node.set_label(label.to_owned()));
     b
 }
+fn option_switch(ui: &mut Ui, name: &str, enabled: &mut bool) {
+    let row = control_row(ui, 30.);
+    let response = hit(ui, row, name);
+    if response.clicked() {
+        *enabled = !*enabled;
+    }
+    response.widget_info(|| {
+        WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *enabled, name)
+    });
+    label(
+        ui,
+        row,
+        name,
+        14.,
+        if response.hovered() { blue(ui) } else { fg(ui) },
+        false,
+        false,
+    );
+    let track = Rect::from_center_size(row.right_center() - vec2(19., 0.), vec2(38., 22.));
+    let color = if *enabled { rgb(0x1669cb) } else { stroke(ui) };
+    ui.painter().rect_filled(track, 11, color);
+    ui.painter().circle_filled(
+        track.center() + vec2(if *enabled { 8. } else { -8. }, 0.),
+        8.,
+        C::WHITE,
+    );
+}
+fn control_row(ui: &mut Ui, height: f32) -> Rect {
+    ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover())
+        .0
+}
 fn hit(ui: &mut Ui, rect: Rect, name: &str) -> Response {
     let b = ui
         .interact(
             rect,
-            ui.id().with((rect.left() as i32, rect.top() as i32)),
+            if name == "Close dialog" {
+                Id::new("dialog close")
+            } else {
+                ui.id().with((rect.left() as i32, rect.top() as i32))
+            },
             Sense::click(),
         )
         .on_hover_cursor(CursorIcon::PointingHand);
@@ -1312,56 +1352,88 @@ impl Editor {
         }
         let opts = button(ui, row(516., 32.), "···", false);
         Popup::menu(&opts)
-            .width(322.)
+            .frame(
+                Frame::new()
+                    .inner_margin(14)
+                    .corner_radius(12)
+                    .fill(surface(ui))
+                    .stroke((1., stroke(ui))),
+            )
+            .width(344.)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
-                ui.spacing_mut().item_spacing = vec2(7., 7.);
-                ui.set_min_width(306.);
+                ui.set_width(316.);
+                ui.spacing_mut().item_spacing.y = 8.;
                 if !lossless {
-                    ui.label("Snap");
-                    ui.horizontal(|ui| {
-                        for step in [0., 0.1, 0.5, 1.] {
-                            ui.selectable_value(
-                                &mut self.snap,
-                                step,
-                                if step == 0. {
-                                    "Off".into()
-                                } else {
-                                    format!("{step}s")
-                                },
-                            );
-                        }
-                    });
-                }
-                ui.horizontal(|ui| {
-                    ui.label("Timeline zoom");
-                    let previous = self.zoom;
-                    if ui.button("−").clicked() {
-                        self.zoom = (self.zoom / 1.25).max(1.)
-                    }
-                    if ui
-                        .button(format!("{:.1}×", self.zoom))
-                        .on_hover_text("Reset zoom")
-                        .clicked()
+                    let heading = control_row(ui, 20.);
+                    label(ui, heading, "Snap interval", 15., fg(ui), false, true);
+                    let group = control_row(ui, 34.);
+                    for (i, (step, title)) in
+                        [(0., "Off"), (0.1, "0.1 s"), (0.5, "0.5 s"), (1., "1 s")]
+                            .into_iter()
+                            .enumerate()
                     {
-                        self.zoom = 1.
+                        let rect = r(group.left() + 81. * i as f32, group.top(), 73., 34.);
+                        if button(ui, rect, title, self.snap == step).clicked() {
+                            self.snap = step
+                        }
                     }
-                    let plus = ui.add_sized([34., 33.], Button::new(""));
-                    icon(ui, plus.rect, "+", fg(ui));
-                    if named(plus, "Zoom in").on_hover_text("Zoom in").clicked() {
-                        self.zoom = (self.zoom * 1.25).min(100.)
-                    }
-                    if self.zoom != previous {
-                        self.timeline_center = Some((a + b) * 0.5)
-                    }
-                });
-                ui.checkbox(&mut self.clock_labels, "Time labels in h:m:s");
-                ui.label("Wheel to pan · Ctrl/Cmd + wheel to zoom");
+                    ui.add_space(2.);
+                }
+                let zoom = control_row(ui, 36.);
+                let control = |x: f32, w: f32| r(zoom.right() - x, zoom.top(), w, 36.);
+                label(ui, zoom, "Timeline zoom", 15., fg(ui), false, true);
+                let previous = self.zoom;
+                if named(button(ui, control(164., 36.), "−", false), "Zoom out")
+                    .on_hover_text("Zoom out")
+                    .clicked()
+                {
+                    self.zoom = (self.zoom / 1.25).max(1.);
+                }
+                if named(
+                    button(ui, control(121., 78.), &format!("{:.1}×", self.zoom), false),
+                    "Reset zoom",
+                )
+                .on_hover_text("Reset zoom")
+                .clicked()
+                {
+                    self.zoom = 1.;
+                }
+                if named(button(ui, control(36., 36.), "+", false), "Zoom in")
+                    .on_hover_text("Zoom in")
+                    .clicked()
+                {
+                    self.zoom = (self.zoom * 1.25).min(100.);
+                }
+                if self.zoom != previous {
+                    self.timeline_center = Some((a + b) * 0.5);
+                }
+                let note = control_row(ui, 18.);
+                label(
+                    ui,
+                    note,
+                    if cfg!(target_os = "macos") {
+                        "Scroll to pan · ⌘ + scroll to zoom"
+                    } else {
+                        "Scroll to pan · Ctrl + scroll to zoom"
+                    },
+                    13.,
+                    dim(ui),
+                    false,
+                    false,
+                );
+                ui.separator();
+                option_switch(
+                    ui,
+                    "Show hours, minutes and seconds",
+                    &mut self.clock_labels,
+                );
                 if self.mode != 3 {
-                    ui.checkbox(&mut self.preview.sound, "Play preview audio");
+                    option_switch(ui, "Play preview audio", &mut self.preview.sound);
                 }
                 ui.separator();
-                if ui.button("Keyboard shortcuts…").clicked() {
+                let help = control_row(ui, 36.);
+                if button(ui, help, "Keyboard shortcuts", false).clicked() {
                     self.panel = "Keyboard shortcuts".into();
                     ui.close();
                 }
@@ -2057,22 +2129,114 @@ impl Editor {
             }
         }
     }
+    fn encoder_browser(&mut self, ui: &mut Ui, height: f32) {
+        let tabs = control_row(ui, 36.);
+        for (i, text) in ["In vidcord", "All FFmpeg encoders"].iter().enumerate() {
+            let rect = Rect::from_min_size(tabs.min + vec2(i as f32 * 220., 0.), vec2(212., 36.));
+            if button(ui, rect, text, self.all_encoders == (i == 1)).clicked() {
+                self.all_encoders = i == 1;
+                self.encoder_query.clear();
+            }
+        }
+        let search = ui.add_sized(
+            [432., 38.],
+            TextEdit::singleline(&mut self.encoder_query)
+                .hint_text("Search by name or description")
+                .margin(Margin::symmetric(10, 8))
+                .char_limit(100),
+        );
+        named(search, "Search encoders");
+        let query = self.encoder_query.trim().to_lowercase();
+        let mut entries = Vec::new();
+        if self.all_encoders {
+            entries.extend(self.dialog_info.lines().filter_map(encoder_row));
+        } else {
+            for (name, label) in &self.encoders {
+                let description = self
+                    .dialog_info
+                    .lines()
+                    .filter_map(encoder_row)
+                    .find(|(key, _)| key == name)
+                    .map_or_else(
+                        || label.split(" (").next().unwrap_or(label),
+                        |(_, desc)| desc,
+                    );
+                entries.push((name.as_str(), description));
+            }
+        }
+        entries.retain(|(name, desc)| {
+            query.is_empty()
+                || name.to_lowercase().contains(&query)
+                || desc.to_lowercase().contains(&query)
+        });
+        let hint = if self.all_encoders {
+            "Includes encoders unavailable for export in vidcord."
+        } else {
+            "Available for video export on this computer."
+        };
+        ui.label(RichText::new(hint).color(dim(ui)).size(14.));
+        // Keep the header and search box stationary while filtering or switching tabs.
+        let list_height = (height - 130.).min((self.encoders.len() as f32 * 72.).clamp(240., 390.));
+        ScrollArea::vertical()
+            .id_salt(("encoder list", self.all_encoders, &query))
+            .auto_shrink([false, false])
+            .min_scrolled_height(list_height)
+            .max_height(list_height)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 6.;
+                if entries.is_empty() {
+                    let msg = if self.dialog_info == "Loading…" {
+                        "Loading encoders…"
+                    } else if query.is_empty() {
+                        "No video encoders found. Check FFmpeg setup."
+                    } else {
+                        "No matches. Try a different name."
+                    };
+                    ui.label(msg);
+                }
+                for (name, desc) in entries {
+                    let desc = desc.split(" (codec ").next().unwrap_or(desc);
+                    let desc = desc
+                        .strip_prefix(name)
+                        .and_then(|s| s.strip_prefix(' '))
+                        .unwrap_or(desc);
+                    Frame::new()
+                        .fill(bg(ui))
+                        .inner_margin(Margin::symmetric(12, 9))
+                        .corner_radius(8)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.y = 3.;
+                            ui.label(RichText::new(name).strong().color(fg(ui)).size(15.));
+                            ui.add(Label::new(RichText::new(desc).size(14.).color(dim(ui))).wrap());
+                        });
+                }
+            });
+    }
     fn dialog(&mut self, ui: &mut Ui) {
         if self.panel.is_empty() {
             return;
         }
-        let mut open = true;
         let title = self.panel.clone();
-        let max_height = (ui.ctx().content_rect().height() - 140.).min(540.);
-        Window::new(&title)
-            .open(&mut open)
-            .resizable(false)
-            .collapsible(false)
-            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-            .fixed_size(vec2(432.,max_height))
+        let max_height = (ui.ctx().content_rect().height() - 144.).min(520.);
+        let modal = Modal::new(Id::new(("editor dialog",&title)))
+            .frame(Frame::new().inner_margin(18).corner_radius(14).fill(surface(ui)).stroke((1.,stroke(ui))))
+            .backdrop_color(C::from_black_alpha(110))
             .show(ui.ctx(), |ui| {
                 ui.spacing_mut().item_spacing=vec2(9.,10.);
                 ui.set_width(432.);
+                let header=control_row(ui,36.);
+                label(ui,Rect::from_min_max(header.min,header.max-vec2(44.,0.)),&title,19.,fg(ui),false,true);
+                let close=Rect::from_min_size(header.right_top()-vec2(36.,0.),Vec2::splat(36.));
+                if button(ui,close,"Close dialog",false).on_hover_text("Close (Esc)").clicked(){
+                    self.panel.clear();
+                    return;
+                }
+                if title=="Encoders" {
+                    self.encoder_browser(ui,max_height);
+                    return;
+                }
+                ui.separator();
                 ScrollArea::vertical().id_salt("dialog content").max_height(max_height).show(ui,|ui|match title.as_str(){
                 "Keyboard shortcuts"=>{
                     for (action,keys) in [("Play or pause","Space"),("Step one frame",",  /  ."),("Go to start or end","J  /  K"),("Set trim in or out","I  /  O"),("Expand selection","[  /  ]"),("Nudge trim handle","Shift + ← / →"),("Reset trim","R  /  U"),("Undo","Ctrl / ⌘ + Z"),("Redo","Ctrl / ⌘ + Shift + Z"),("Save frame","Ctrl / ⌘ + Shift + S")]{
@@ -2168,16 +2332,6 @@ impl Editor {
                         .inner
                     });
                 }
-                "Encoders" => {
-                    let mut found=false;
-                    for (name,description) in self.dialog_info.lines().filter_map(encoder_row){
-                        found=true;
-                        ui.label(RichText::new(name).strong().color(blue(ui)));
-                        ui.label(description);
-                        ui.separator();
-                    }
-                    if !found {ui.label(if self.dialog_info=="Loading…" {"Loading encoders…"}else{"No video encoders found. Check FFmpeg setup."});}
-                }
                 _ => {
                     let p = &mut self.prefs.current;
                     ui.label(RichText::new("Video encoder").strong());
@@ -2225,7 +2379,7 @@ impl Editor {
                 }
                 });
             });
-        if !open || ui.input(|i| i.key_pressed(Key::Escape)) {
+        if self.panel == title && modal.should_close() {
             self.panel.clear()
         }
     }

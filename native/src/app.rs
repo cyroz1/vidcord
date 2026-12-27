@@ -130,6 +130,8 @@ pub struct Editor {
     pub drag_start: f64,
 
     pub dialog_info: String,
+    pub encoder_query: String,
+    pub all_encoders: bool,
     pasted: Vec<tempfile::NamedTempFile>,
     pub clipboard: Option<arboard::Clipboard>,
     pending_rows: Vec<usize>,
@@ -241,6 +243,8 @@ impl Editor {
             drag_start: 0.,
 
             dialog_info: String::new(),
+            encoder_query: String::new(),
+            all_encoders: false,
             pasted: vec![],
             clipboard: None,
             pending_rows: vec![],
@@ -299,6 +303,8 @@ impl Editor {
     pub fn encoder_info(&mut self) {
         self.panel = "Encoders".into();
         self.dialog_info = "Loading…".into();
+        self.encoder_query.clear();
+        self.all_encoders = false;
         let app = self.app.clone();
         self.runtime.spawn_blocking(move || {
             app.send(Event::Info(

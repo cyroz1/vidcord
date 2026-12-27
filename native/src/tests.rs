@@ -810,3 +810,62 @@ fn audio_selection_and_trim_drag_are_mode_specific() {
     );
     assert_eq!(crate::ui::encoder_row(" V..... = Video"), None);
 }
+
+#[test]
+fn dialog_close_button_and_backdrop_dismiss() {
+    let mut e = Editor::new(Context::default());
+    e.panel = "Encoders".into();
+    e.all_encoders = true;
+    e.dialog_info = " V..... libx264 H.264 video encoder\n".repeat(90);
+    for _ in 0..5 {
+        frame(&mut e, vec![]);
+    }
+    let close = e
+        .app
+        .1
+        .read_response(egui::Id::new("dialog close"))
+        .unwrap()
+        .rect;
+    assert!(close.width() >= 34.);
+    click(&mut e, close.center().x, close.center().y);
+    assert!(e.panel.is_empty());
+    e.panel = "Keyboard shortcuts".into();
+    for _ in 0..4 {
+        frame(&mut e, vec![]);
+    }
+    click(&mut e, 12., 200.);
+    assert!(e.panel.is_empty());
+}
+
+#[test]
+fn timeline_options_stay_open_and_route_shortcuts() {
+    let mut e = Editor::new(Context::default());
+    e.clips.push(clip());
+    for _ in 0..3 {
+        frame(&mut e, vec![]);
+    }
+    click(&mut e, 532., 595.);
+    for _ in 0..5 {
+        frame(&mut e, vec![]);
+    }
+    click(&mut e, 515., 372.);
+    assert_eq!(e.zoom, 1.25);
+    click(&mut e, 515., 372.);
+    assert_eq!(e.zoom, 1.5625);
+    click(&mut e, 373., 545.);
+    assert_eq!(e.panel, "Keyboard shortcuts");
+    for _ in 0..4 {
+        frame(&mut e, vec![]);
+    }
+    frame(
+        &mut e,
+        vec![Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    assert!(e.panel.is_empty());
+}
