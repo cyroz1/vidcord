@@ -40,7 +40,7 @@ publication are tag-only.
 | `vidcord-bin` | FFmpeg, XKB, XCB, Wayland and desktop integration dependencies |
 | AppImage | System FFmpeg and FFprobe, plus FUSE on systems that require it |
 
-Install FFplay for preview sound. See the [FFmpeg setup guide](FFMPEG_SETUP.md).
+Preview audio uses the default ALSA output. See the [FFmpeg setup guide](FFMPEG_SETUP.md).
 
 ## Open videos and folders from a Linux file manager
 

@@ -1,6 +1,8 @@
 //! One persistent reader per clip. Each request owns its frame receiver.
+mod audio;
 #[cfg(windows)]
 mod mf;
+mod steps;
 use crate::{ffmpeg, media::Clip};
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use std::{
@@ -43,9 +45,16 @@ impl Drop for Process {
 struct Session {
     _decoder: Option<Arc<Process>>,
     audible: bool,
-    _audio: Option<Process>,
+    _audio: Option<Arc<audio::Clock>>,
     frames: Receiver<(f64, ColorImage)>,
     received: bool,
+}
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Some(clock) = self._audio.take() {
+            clock.cancel();
+        }
+    }
 }
 type FrameSender = mpsc::SyncSender<(f64, ColorImage)>;
 struct Advance {
@@ -63,6 +72,8 @@ const KEEP_ALIVE: Duration = Duration::from_millis(750);
 #[derive(Default)]
 pub struct Preview {
     session: Option<Session>,
+    steps: steps::Steps,
+    exact: bool,
     hint: Option<Receiver<(f64, ColorImage)>>,
     pub hint_time: Option<f64>,
     forward: Option<Forward>,
@@ -105,9 +116,29 @@ impl Preview {
         }
     }
     pub fn pending(&self) -> bool {
-        self.session.is_some() && !self.playing
+        self.steps.loading() || self.session.is_some() && !self.playing
+    }
+    pub fn step(&mut self, ctx: &Context, c: &Clip, delta: i32) {
+        if !self.steps.loading() {
+            self.stop();
+        }
+        if !self.exact {
+            self.cache.clear();
+            self.exact = true;
+        }
+        if let Some(t) = self.steps.add(ctx, c, self.at, delta) {
+            self.request(ctx, c, t, false, false);
+        }
+    }
+    fn key(&self, c: &Clip, t: f64) -> i64 {
+        if self.exact || c.data["variable_rate"] == true {
+            (t * 1e6).round() as i64
+        } else {
+            frame_key(t, c.fps())
+        }
     }
     pub fn stop(&mut self) {
+        self.steps.cancel();
         self.hint = None;
         self.hint_time = None;
         self.session = None;
@@ -139,6 +170,9 @@ impl Preview {
         }
     }
     pub fn poll(&mut self, ctx: &Context, clip: &Clip) {
+        if let Some(t) = self.steps.poll(clip, self.at) {
+            self.request(ctx, clip, t, false, false);
+        }
         if self
             .forward
             .as_ref()
@@ -152,7 +186,7 @@ impl Preview {
                 s.received = true;
                 self.hardware = s._decoder.is_none();
                 if !self.playing || self.rendered.is_multiple_of(6) {
-                    let key = frame_key(t, clip.fps());
+                    let key = self.key(clip, t);
                     self.cache.retain(|(k, _)| *k != key);
                     self.cache.push_back((key, image.clone()));
                     if self.cache.len() > 24 {
@@ -208,10 +242,14 @@ impl Preview {
         let previous = self.at;
         self.stop();
         self.error = false;
-        let t = time.clamp(0., (c.duration - 1. / c.fps()).max(0.));
+        let t = if self.exact && time < c.duration {
+            time.max(0.)
+        } else {
+            time.clamp(0., (c.duration - 1. / c.fps()).max(0.))
+        };
         self.at = t;
         if !play {
-            let frame = frame_key(t, c.fps());
+            let frame = self.key(c, t);
             if let Some(i) = self.cache.iter().position(|(key, _)| *key == frame) {
                 let entry = self.cache.remove(i).unwrap();
                 self.show(ctx, t, entry.1.clone());
@@ -228,29 +266,7 @@ impl Preview {
         ];
         let fps = c.fps().clamp(1., 60.);
         let duration = (c.end - t).max(1. / fps).min(c.duration);
-        let audio = || {
-            if play && audible && self.sound && !c.tracks.is_empty() {
-                command("ffplay")
-                    .args([
-                        "-autoexit",
-                        "-nodisp",
-                        "-vn",
-                        "-ast",
-                        &format!("a:{}", c.tracks[0]),
-                        "-ss",
-                        &t.to_string(),
-                        "-t",
-                        &duration.to_string(),
-                        "-i",
-                    ])
-                    .arg(&c.path)
-                    .spawn()
-                    .ok()
-                    .map(Process)
-            } else {
-                None
-            }
-        };
+        let audio = || play.then(|| audio::Clock::new(c, t, audible && self.sound));
         #[cfg(windows)]
         let warm = self.warm.take();
         #[cfg(windows)]
@@ -269,10 +285,11 @@ impl Preview {
                 self.hint = Some(rx);
                 tx
             });
-            let frames = worker.request(t, c.end, play, size, hint);
+            let clock = audio();
+            let frames = worker.request(t, c.end, clock.clone(), size, hint);
             self.session = Some(Session {
                 _decoder: None,
-                _audio: audio(),
+                _audio: clock,
                 frames,
                 received: false,
                 audible,
@@ -284,8 +301,12 @@ impl Preview {
         // On non-MF clips retain the rawvideo pipe during a forward drag.
         // Backpressure stops decoding between requests. A short idle timeout
         // releases FFmpeg even if the pointer never sends another event.
-        let advancing =
-            !play && t > previous && t - previous <= 0.45 && (1.0..=60.).contains(&c.fps());
+        let advancing = !self.exact
+            && c.data["variable_rate"] != true
+            && !play
+            && t > previous
+            && t - previous <= 0.45
+            && (1.0..=60.).contains(&c.fps());
         let key = frame_key(t, fps);
         if let Some(mut f) = forward.filter(|f| {
             advancing && f.frame < key && key - f.frame <= 28 && f.expires > Instant::now()
@@ -311,6 +332,17 @@ impl Preview {
             }
         }
         let mut decoder = command("ffmpeg");
+        let mut filter = if c.data["tone_map_preview"] == true {
+            crate::compression::hdr_filter(Some(size), "yuv444p")
+        } else {
+            format!("scale={}:{}:flags=fast_bilinear", size[0], size[1])
+        };
+        if play {
+            filter.push_str(",settb=AVTB,showinfo=checksum=0");
+            decoder
+                .args(["-v", "info", "-nostats"])
+                .stderr(Stdio::piped());
+        }
         #[cfg(not(windows))]
         if (play || advancing) && std::env::var_os("VIDCORD_SOFTWARE_PREVIEW").is_none() {
             decoder.args(["-hwaccel", "auto"]);
@@ -333,14 +365,10 @@ impl Preview {
                 "-filter_threads",
                 "1",
                 "-vf",
-                &if c.data["tone_map_preview"] == true {
-                    crate::compression::hdr_filter(Some(size), "yuv444p")
-                } else {
-                    format!("scale={}:{}:flags=fast_bilinear", size[0], size[1])
-                },
+                &filter,
             ]);
         if play {
-            decoder.args(["-t", &duration.to_string(), "-r", &fps.to_string()]);
+            decoder.args(["-t", &duration.to_string(), "-fps_mode", "passthrough"]);
         } else if advancing {
             decoder.args(["-r", &fps.to_string()]);
         } else {
@@ -401,16 +429,49 @@ impl Preview {
 
         let (tx, rx) = mpsc::sync_channel(1);
         let ctx = ctx.clone();
+        let clock = audio();
+        let timing = clock.clone();
+        // Rawvideo has no timestamps. Read the matching post-seek presentation
+        // times from the filter graph instead of manufacturing a constant rate.
+        let stamps = child.stderr.take().map(|stderr| {
+            use std::io::{BufRead, BufReader};
+            let (tx, rx) = mpsc::sync_channel(64);
+            std::thread::spawn(move || {
+                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    if line.contains("showinfo") {
+                        if let Some(pts) = line.split_once(" pts:").and_then(|(_, rest)| {
+                            rest.split_whitespace().next()?.parse::<i64>().ok()
+                        }) {
+                            if tx.send(pts as f64 / 1e6).is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            });
+            rx
+        });
         std::thread::spawn(move || {
             let mut bytes = vec![0; size[0] * size[1] * 4];
-            let mut index = 0;
-            let mut clock = None;
+            let mut last = -1.;
             while pipe.read_exact(&mut bytes).is_ok() {
-                let start = clock.get_or_insert_with(Instant::now);
-                let delta = index as f64 / fps;
-                let delay = Duration::from_secs_f64(delta).saturating_sub(start.elapsed());
-                if !delay.is_zero() {
-                    std::thread::sleep(delay)
+                let delta = if let Some(stamps) = &stamps {
+                    let Ok(delta) = stamps.recv_timeout(Duration::from_secs(2)) else {
+                        break;
+                    };
+                    if delta >= duration {
+                        break;
+                    }
+                    if delta - last < 1. / 60. - 0.00001 {
+                        continue;
+                    }
+                    last = delta;
+                    delta
+                } else {
+                    0.
+                };
+                if timing.as_ref().is_some_and(|clock| !clock.wait(t + delta)) {
+                    break;
                 }
                 if tx
                     .send((t + delta, ColorImage::from_rgba_premultiplied(size, &bytes)))
@@ -419,7 +480,6 @@ impl Preview {
                     break;
                 }
                 ctx.request_repaint();
-                index += 1;
             }
             drop(tx);
             ctx.request_repaint();
@@ -427,7 +487,7 @@ impl Preview {
         self.session = Some(Session {
             _decoder: Some(Arc::new(Process(child))),
             audible,
-            _audio: audio(),
+            _audio: clock,
             frames: rx,
             received: false,
         });

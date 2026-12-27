@@ -939,6 +939,9 @@ impl Editor {
 impl Drop for Editor {
     fn drop(&mut self) {
         self.preview.stop();
+        if self.task_progress.is_some() {
+            crate::desktop::progress(None);
+        }
         if self.busy {
             self.cancel();
             if let Some(job) = self.job.take() {

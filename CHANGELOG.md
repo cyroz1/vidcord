@@ -9,6 +9,13 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ### Native desktop
 
+- Preview audio now uses the default sound device and drives video timing.
+  Step backward and forward using source timestamps on variable-rate clips.
+- Added screen-reader labels and actions, visible keyboard focus and a
+  shorter preview layout for smaller displays.
+- Updated Windows taskbar progress and Explorer registration, Linux dock
+  progress and notification handling across platforms.
+
 - Retry one video or all unsuccessful videos in a batch. Cancelling an export
   or dismissing the save dialog now updates the queue to match the files kept.
 - Single exports show the finished size and percentage change. Snapshot names

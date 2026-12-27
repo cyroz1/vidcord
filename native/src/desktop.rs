@@ -141,6 +141,7 @@ pub fn reveal(paths: &[PathBuf]) {
 pub fn notifications(ctx: egui::Context) -> std::sync::mpsc::Sender<String> {
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
+        let listeners = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         for msg in rx {
             if ctx.input(|i| i.focused) {
                 continue;
@@ -151,9 +152,26 @@ pub fn notifications(ctx: egui::Context) -> std::sync::mpsc::Sender<String> {
                 .replace('<', "&lt;")
                 .replace('>', "&gt;");
             #[cfg(target_os = "macos")]
-            if notify_rust::check_bundle().is_err()
-                || !matches!(notify_rust::request_auth_blocking(), Ok(true))
-            {
+            if notify_rust::check_bundle().is_err() {
+                // Development builds have no bundle ID. Never pass message text as script.
+                let mut cmd = std::process::Command::new("/usr/bin/osascript");
+                cmd.args([
+                    "-e",
+                    "on run argv",
+                    "-e",
+                    "display notification (item 1 of argv) with title \"vidcord\"",
+                    "-e",
+                    "end run",
+                    "--",
+                    &msg,
+                ]);
+                if let Ok(child) = crate::gpu::spawn_captured_command(&mut cmd) {
+                    let _ = child.wait_for_output(Duration::from_secs(5));
+                }
+                continue;
+            }
+            #[cfg(target_os = "macos")]
+            if !matches!(notify_rust::request_auth_blocking(), Ok(true)) {
                 continue;
             }
             let mut n = notify_rust::Notification::new();
@@ -164,8 +182,24 @@ pub fn notifications(ctx: egui::Context) -> std::sync::mpsc::Sender<String> {
                 .timeout(Duration::from_secs(30));
             #[cfg(target_os = "linux")]
             n.action("default", "Open vidcord");
+            #[cfg(windows)]
+            if std::env::current_exe().is_ok_and(|exe| {
+                exe.file_name()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("vidcord.exe"))
+            }) {
+                n.app_id("com.cyroz1.vidcord");
+            }
+            if ctx.input(|i| i.focused) {
+                continue;
+            }
             match n.show() {
                 Ok(handle) => {
+                    use std::sync::atomic::Ordering::Relaxed;
+                    if listeners.load(Relaxed) >= 8 {
+                        continue;
+                    }
+                    listeners.fetch_add(1, Relaxed);
+                    let listeners = listeners.clone();
                     let ctx = ctx.clone();
                     std::thread::spawn(move || {
                         use notify_rust::NotificationResponse;
@@ -176,6 +210,7 @@ pub fn notifications(ctx: egui::Context) -> std::sync::mpsc::Sender<String> {
                                 focus(&ctx)
                             }
                         });
+                        listeners.fetch_sub(1, Relaxed);
                     });
                 }
                 Err(_) => crate::log::vidcord_log("System notification delivery failed"),
@@ -183,6 +218,17 @@ pub fn notifications(ctx: egui::Context) -> std::sync::mpsc::Sender<String> {
         }
     });
     tx
+}
+#[cfg(windows)]
+thread_local! {static MAIN_HWND:std::cell::Cell<isize>=const {std::cell::Cell::new(0)};}
+#[cfg(all(windows, not(feature = "glow")))]
+pub fn set_window(window: &winit::window::Window) {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    if let Ok(handle) = window.window_handle() {
+        if let RawWindowHandle::Win32(h) = handle.as_raw() {
+            MAIN_HWND.set(h.hwnd.get());
+        }
+    }
 }
 #[cfg(windows)]
 pub fn progress(percent: Option<u64>) {
@@ -193,7 +239,7 @@ pub fn progress(percent: Option<u64>) {
         static TASK:Option<(ITaskbarList3,windows::Win32::Foundation::HWND)>= {
             // SAFETY: the taskbar object stays on the window's STA thread.
             unsafe{
-                let hwnd=GetActiveWindow();
+                let hwnd=match MAIN_HWND.get(){0=>GetActiveWindow(), raw=>windows::Win32::Foundation::HWND(raw as *mut _)};
                 if hwnd.is_invalid(){None}else{
                     let task:windows::core::Result<ITaskbarList3>=CoCreateInstance(&TaskbarList,None,CLSCTX_INPROC_SERVER);
                     task.ok().filter(|t|t.HrInit().is_ok()).map(|t|(t,hwnd))
@@ -217,7 +263,45 @@ pub fn progress(percent: Option<u64>) {
 #[cfg(target_os = "macos")]
 pub use crate::macos::progress;
 #[cfg(target_os = "linux")]
-pub fn progress(_: Option<u64>) {}
+pub fn progress(percent: Option<u64>) {
+    // Unity-compatible docks track the signal sender, so reuse one session
+    // connection and hide progress on completion and cancellation.
+    static TX: std::sync::OnceLock<std::sync::mpsc::Sender<Option<u64>>> =
+        std::sync::OnceLock::new();
+    let tx = TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Option<u64>>();
+        std::thread::spawn(move || {
+            use zbus::zvariant::Value;
+            let Ok(bus) = zbus::blocking::Connection::session() else {
+                return;
+            };
+            while let Ok(percent) = rx.recv() {
+                let percent = rx.try_iter().last().unwrap_or(percent);
+                let props = std::collections::HashMap::from([
+                    ("progress-visible", Value::from(percent.is_some())),
+                    (
+                        "progress",
+                        Value::from(percent.unwrap_or(0).min(100) as f64 / 100.),
+                    ),
+                ]);
+                for id in [
+                    "application://vidcord.desktop",
+                    "application://com.cyroz1.vidcord-native.desktop",
+                ] {
+                    let _ = bus.emit_signal(
+                        None::<&str>,
+                        "/com/canonical/Unity/LauncherEntry/vidcord",
+                        "com.canonical.Unity.LauncherEntry",
+                        "Update",
+                        &(id, &props),
+                    );
+                }
+            }
+        });
+        tx
+    });
+    let _ = tx.send(percent);
+}
 
 #[cfg(target_os = "linux")]
 pub fn show_files_in_file_explorer_linux(files: &[PathBuf]) -> Result<(), String> {

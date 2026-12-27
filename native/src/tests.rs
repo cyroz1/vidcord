@@ -649,3 +649,90 @@ fn hdr_preview_and_snapshot() {
         image::load_from_memory(&original).unwrap().to_rgb8()
     );
 }
+
+#[test]
+#[ignore = "requires FFmpeg and FFprobe"]
+fn variable_rate_playback_and_steps() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("variable.mp4");
+    assert!(Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=25:duration=2",
+            "-vf",
+            "select='not(mod(n,4))+eq(mod(n,4),1)'",
+            "-fps_mode",
+            "vfr",
+            "-c:v",
+            "libx264",
+            "-bf",
+            "2"
+        ])
+        .arg(&path)
+        .status()
+        .unwrap()
+        .success());
+    let mut e = Editor::new(Context::default());
+    e.load(vec![path], false);
+    wait(&mut e, |e| e.ready() && e.preview.rendered > 0);
+    for (delta, want) in [(1, 0.04), (1, 0.16), (1, 0.20), (-1, 0.16), (-1, 0.04)] {
+        e.preview.step(&e.app.1, &e.clips[0], delta);
+        wait(&mut e, |e| !e.preview.pending());
+        assert!(!e.preview.error);
+        assert!(
+            (e.preview.at - want).abs() < 0.00001,
+            "{} != {}",
+            e.preview.at,
+            want
+        );
+    }
+    // Exercise the portable rawvideo pipe even on machines with D3D11.
+    std::sync::Arc::make_mut(&mut e.clips[0].data)["pix_fmt"] = json!("portable");
+    e.preview.reset();
+    e.seek(0., true);
+    let mut seen = vec![];
+    let start = Instant::now();
+    while e.preview.playing && start.elapsed() < Duration::from_secs(5) {
+        e.tick();
+        if let Some(t) = e.preview.last_frame {
+            if seen.last() != Some(&t) {
+                seen.push(t);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(!e.preview.error && !e.preview.playing);
+    assert_eq!(seen.len(), 26, "{seen:?}");
+    assert!((seen[2] - 0.16).abs() < 0.00001);
+    assert!(start.elapsed() >= Duration::from_millis(1900));
+}
+
+#[test]
+fn screen_reader_tree_names_controls_and_timeline() {
+    let ctx = Context::default();
+    let mut editor = Editor::new(ctx.clone());
+    editor.clips.push(clip());
+    ctx.enable_accesskit();
+    let output = ctx.run_ui(RawInput::default(), |ui| editor.draw(ui));
+    let tree = output.platform_output.accesskit_update.unwrap();
+    for name in [
+        "Add folder",
+        "Play video",
+        "Playhead in seconds",
+        "Set trim start",
+        "Save to",
+        "Normalize audio",
+        "Feedback",
+    ] {
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some(name)),
+            "missing {name}"
+        );
+    }
+}

@@ -221,7 +221,7 @@ and retry oversized results with safer bitrates and CPU fallback.
   to source keyframes; the desktop app prefers an MP4 stream-copy output, then
   the validated source container, and falls back to normal compression when
   neither is compatible.
-- **Desktop video preview** uses a persistent hardware decoder on eligible Windows inputs and system FFmpeg for other clips. Install FFplay for preview audio. Snapshots read the original file.
+- **Desktop video preview** uses a persistent hardware decoder on eligible Windows inputs and system FFmpeg for other clips. Preview audio uses the default audio device. Snapshots read the original file.
 - **Desktop hardware acceleration**, auto-detected at startup:
   - NVIDIA NVENC (`h264_nvenc`, `hevc_nvenc`)
   - AMD AMF (`h264_amf`, `hevc_amf`)
@@ -619,7 +619,7 @@ successful batch.
 | Key                        | Action                                   |
 | -------------------------- | ---------------------------------------- |
 | `Space`                    | Play / stop preview from the playhead    |
-| `,` / `.`                  | Step 1/30 second back / forward          |
+| `,` / `.`                  | Step to the previous / next video frame  |
 | `Shift` + `←` / `→`        | Nudge active trim handle by a small step |
 | `J` / `K`                  | Jump playhead to trim start / end        |
 | `[` / `]`                  | Nudge trim start / end by a small step   |
@@ -776,8 +776,7 @@ resolution in Advanced mode, or on desktop pick `hevc_*` (H.265) if your
 recipient can decode it.
 
 **Desktop video preview on Linux.**
-Install FFmpeg, FFprobe and FFplay on PATH. Video playback and snapshots
-use FFmpeg. FFplay provides audio during playback.
+Install FFmpeg and FFprobe on PATH. Preview audio uses the first selected track and the default output device.
 
 **Windows console flashes during a compress.**
 Shouldn't happen — every FFmpeg invocation sets `CREATE_NO_WINDOW`
@@ -964,7 +963,7 @@ Yes. vidcord ships APT, RPM, and pacman packages for x86_64 and aarch64, and an
 `.AppImage` for both Linux architectures. It is
 tested on GNOME, KDE Plasma, LXQt, Sway, and Hyprland on both X11 and Wayland.
 Hardware-accelerated encoding uses VAAPI via
-`/dev/dri/renderD*`. Preview uses host FFmpeg. For preview sound, install FFplay too.
+`/dev/dri/renderD*`. Preview uses host FFmpeg.
 
 ### Is there a CLI version?
 

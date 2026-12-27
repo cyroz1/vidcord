@@ -36,7 +36,14 @@ pub fn register() -> std::io::Result<()> {
         None,
         "Open with vidcord native",
     )?;
-    add(r"Directory\shell\vidcord.Native\command", None, &cmd)
+    add(r"Directory\shell\vidcord.Native\command", None, &cmd)?;
+    // Refresh Explorer's Open With cache without changing default associations.
+    use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+    // SAFETY: association changes take no item pointers.
+    unsafe {
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]

@@ -107,7 +107,6 @@ impl Reader {
         }
     }
     fn stream(&mut self, job: &Job, current: &AtomicU64, ctx: &Context) -> Result<()> {
-        let mut origin: Option<(Instant, f64)> = None;
         // SAFETY: ReadSample writes only to the supplied out variables. The
         // contiguous copy API checks slice length, including padded DXGI surfaces.
         unsafe {
@@ -172,7 +171,7 @@ impl Reader {
                 {
                     continue;
                 }
-                if job.play && t >= job.end {
+                if job.clock.is_some() && t >= job.end {
                     break;
                 }
                 let buffer = sample.GetBufferByIndex(0)?;
@@ -191,30 +190,19 @@ impl Reader {
                     }
                     continue;
                 }
-                if job.play {
-                    let (start, pts) = *origin.get_or_insert((Instant::now(), t));
-                    let delay = Duration::from_secs_f64((t - pts).clamp(0., 86400.))
-                        .saturating_sub(start.elapsed());
-                    if !delay.is_zero() {
-                        let deadline = Instant::now() + delay;
-                        while current.load(Ordering::Acquire) == job.id && Instant::now() < deadline
-                        {
-                            std::thread::park_timeout(
-                                deadline.saturating_duration_since(Instant::now()),
-                            )
-                        }
-                    }
+                if job.clock.as_ref().is_some_and(|clock| !clock.wait(t)) {
+                    break;
                 }
                 if current.load(Ordering::Acquire) != job.id
                     || job
                         .frames
-                        .send((if job.play { t } else { job.t }, img))
+                        .send((if job.clock.is_some() { t } else { job.t }, img))
                         .is_err()
                 {
                     break;
                 }
                 ctx.request_repaint();
-                if !job.play {
+                if job.clock.is_none() {
                     break;
                 }
                 last = t;
@@ -256,7 +244,7 @@ struct Job {
     id: u64,
     t: f64,
     end: f64,
-    play: bool,
+    clock: Option<Arc<audio::Clock>>,
     hint: Option<FrameSender>,
     frames: mpsc::SyncSender<(f64, ColorImage)>,
 }
@@ -304,7 +292,7 @@ impl Worker {
         &self,
         t: f64,
         end: f64,
-        play: bool,
+        clock: Option<Arc<audio::Clock>>,
         size: [usize; 2],
         hint: Option<FrameSender>,
     ) -> Receiver<(f64, ColorImage)> {
@@ -316,7 +304,7 @@ impl Worker {
             id,
             t,
             end,
-            play,
+            clock,
             frames,
         });
         rx
@@ -346,7 +334,7 @@ fn hardware_fixture() {
                     id: 1,
                     t,
                     end: 24.,
-                    play: false,
+                    clock: None,
                     frames,
                 },
                 &AtomicU64::new(1),

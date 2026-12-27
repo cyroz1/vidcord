@@ -174,7 +174,7 @@ WebView2 runtime. Neither binary includes FFmpeg.
 ## Reproduce from the repository root
 
 Close other vidcord instances before measuring. Install the regular repository
-toolchains, system FFmpeg, FFprobe, FFplay and Python with psutil. On Windows
+toolchains, system FFmpeg, FFprobe and Python with psutil. On Windows
 PowerShell, use a new path for the fixture.
 
 ```powershell

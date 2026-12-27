@@ -49,6 +49,7 @@ const config = {
       deb: {
         depends: [
           "ffmpeg",
+          "libasound2 | libasound2t64",
           "libxkbcommon0",
           "libxkbcommon-x11-0",
           "libxcb1",
@@ -57,7 +58,7 @@ const config = {
         ],
       },
       rpm: {
-        depends: ["ffmpeg", "libxkbcommon", "libxkbcommon-x11", "libxcb", "wayland", "xdg-utils"],
+        depends: ["ffmpeg", "alsa-lib", "libxkbcommon", "libxkbcommon-x11", "libxcb", "wayland", "xdg-utils"],
       },
     },
   },

@@ -8,8 +8,7 @@ in about one second on both frontends. Tauri still seeks faster to distant posit
 
 ## Run
 
-Use stable Rust and put system FFmpeg and FFprobe on PATH. Install FFplay for
-preview sound. WebP needs an FFmpeg build with `libwebp_anim`. The macOS CI job uses
+Use stable Rust and put system FFmpeg and FFprobe on PATH. WebP needs an FFmpeg build with `libwebp_anim`. The macOS CI job uses
 Homebrew's `ffmpeg-full`. On Ubuntu use the native dependencies from
 [the workflow](../.github/workflows/native.yml), including libxkbcommon-x11 on X11.
 
@@ -49,7 +48,7 @@ The [packaging workflow](../.github/workflows/build.yml) produces Windows x64 an
   On Windows, select a trusted installation folder to recover missing tools.
 - Click the preview to play or pause. Drag the preview or timeline to seek. Use
   **I** and **O** for cut points, **Space** for playback, **,** and **.** for
-  1/30 s steps. **J** and **K** go to In and Out. **[** and **]** extend
+  previous and next frame steps. **J** and **K** go to In and Out. **[** and **]** extend
   the range, **Shift + Left/Right** adjusts the active handle, and **R** or
   **U** resets the trim. Right-click to copy or save a full-resolution PNG. The timeline
   menu includes snapping, clock labels and zoom up to 100×. Use the wheel
@@ -128,16 +127,20 @@ The software layout tests cover 100%, 125%, 150% and 200% scale factors.
 
 ## Remaining differences
 
-- The layout follows the 8.0 controls. The flat theme intentionally omits glass effects. Fonts, icons, popups and
-  disabled-state styling differ. Short displays scale the native surface as a
-  unit. Tauri reflows individual controls. Only Windows screenshots were
-  compared. The native focus order, screen-reader support and monitor changes
-  need a separate accessibility and scaling pass.
-- Persistent D3D11 decoding targets Windows 8-bit 4:2:0 clips. FFplay runs
-  independently. Precise A/V synchronization, display-specific HDR color management and
-  variable-frame-rate stepping need further work. Playback is capped at 60 fps.
-  The portable path uses nominal frame rate. Hardware availability and timing
-  on macOS and Linux have not been measured.
+- The flat controls retain native styling. The software window uses AccessKit
+  for assistive technology. Short monitors shrink the preview before reducing
+  the overall scale. Windows uses the current monitor's work area.
+- The audio callback supplies a latency-adjusted clock for both D3D11 and
+  software playback. Silent clips and systems without audio output use a
+  monotonic clock. FFmpeg supplies PCM to the default device through CPAL.
+  Linux builds require the ALSA development package.
+- Frame stepping reads a bounded window of packet presentation timestamps
+  with FFprobe and sorts them into presentation order. When timestamps are
+  unavailable, stepping falls back to the source frame rate. Playback caps
+  display updates at 60 fps. Persistent D3D11 decoding targets eligible
+  Windows 8-bit 4:2:0 clips.
+- Device latency, assistive technology, mixed-DPI monitor transitions and
+  display-specific HDR behavior still need hardware-specific verification.
 - The editor checks for official releases after eight seconds at startup, with a six-hour cooldown and per-version dismissal. The 7.9 update channel and signature checks are retained. On first launch the editor imports compatible settings and presets into its own file, leaving the original intact.
 - The queue and dialogs use native widgets and differ visually from the React
   controls. OS permission prompts,

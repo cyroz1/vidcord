@@ -44,6 +44,8 @@ mod services;
 #[allow(dead_code)]
 mod settings;
 mod ui;
+#[cfg(not(feature = "glow"))]
+mod window;
 fn main() {
     #[cfg(target_os = "macos")]
     {

@@ -4,6 +4,7 @@ use std::time::Duration;
 
 pub fn run() {
     let mut viewport = ViewportBuilder::default()
+        .with_app_id("vidcord")
         .with_title("vidcord")
         .with_inner_size([463., 696.])
         .with_resizable(false)
@@ -29,22 +30,11 @@ pub fn run() {
     )
     .expect("create OpenGL window");
     #[cfg(not(feature = "glow"))]
-    {
-        let mut cfg = egui_software_backend::SoftwareBackendAppConfiguration::new();
-        cfg.viewport_builder = viewport;
-        egui_software_backend::run_app_with_software_backend(cfg, Editor::new)
-            .expect("create window");
-    }
+    crate::window::run(viewport);
 }
 #[cfg(feature = "glow")]
 impl eframe::App for Editor {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
-        self.draw(ui)
-    }
-}
-#[cfg(not(feature = "glow"))]
-impl egui_software_backend::App for Editor {
-    fn ui(&mut self, ui: &mut Ui, _: &mut egui_software_backend::SoftwareBackend) {
         self.draw(ui)
     }
 }
@@ -314,17 +304,57 @@ fn center(ui: &Ui, rect: Rect, text: &str, size: f32, color: C) {
         label(ui, rect, text, size, color, true, true)
     }
 }
-fn hit(ui: &mut Ui, rect: Rect) -> Response {
-    ui.interact(
-        rect,
-        ui.id().with((rect.left() as i32, rect.top() as i32)),
-        Sense::click(),
-    )
-    .on_hover_cursor(CursorIcon::PointingHand)
+fn focus_outline(ui: &Ui, b: &Response) {
+    if b.has_focus() {
+        ui.painter().rect_stroke(
+            b.rect.expand(1.),
+            7,
+            Stroke::new(2.0_f32, blue(ui)),
+            StrokeKind::Outside,
+        );
+    }
+}
+fn named(b: Response, label: &str) -> Response {
+    b.ctx
+        .accesskit_node_builder(b.id, |node| node.set_label(label.to_owned()));
+    b
+}
+fn hit(ui: &mut Ui, rect: Rect, name: &str) -> Response {
+    let b = ui
+        .interact(
+            rect,
+            ui.id().with((rect.left() as i32, rect.top() as i32)),
+            Sense::click(),
+        )
+        .on_hover_cursor(CursorIcon::PointingHand);
+    b.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), name));
+    focus_outline(ui, &b);
+    b
 }
 fn button(ui: &mut Ui, rect: Rect, text: &str, active: bool) -> Response {
-    let b = hit(ui, rect);
-    b.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), text));
+    let name = match text {
+        "☷" => "Audio and encoder options",
+        "ℹ" => "Available encoders",
+        "◁" => "Remove audio",
+        "×" if rect.width() > 32. => "Restore audio",
+        "≋" => "Normalize audio",
+        "│‹ In" => "Set trim start",
+        "›│Out" => "Set trim end",
+        "↶" => "Undo trim",
+        "↷" => "Redo trim",
+        "⇄" => "Loop playback",
+        "···" => "Timeline options",
+        "‹" => "Previous page",
+        "›" => "Next page",
+        "↑" => "Move video up",
+        "↓" => "Move video down",
+        "×" => "Remove video",
+        _ => text,
+    };
+    let b = hit(ui, rect, name);
+    if matches!(text, "⇄" | "≋" | "◁") || text == "×" && rect.width() > 32. {
+        b.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), active, name));
+    }
     panel(
         ui,
         rect,
@@ -366,7 +396,15 @@ fn combo(ui: &mut Ui, rect: Rect, title: &str, choices: &[&str], value: &mut usi
         )
     }
     let choice = choices.get(*value).copied().unwrap_or("");
-    let b = hit(ui, rect).on_hover_text(choice);
+    let title = if title.is_empty() {
+        "Settings preset"
+    } else {
+        title
+    };
+    let b = hit(ui, rect, title).on_hover_text(choice);
+    b.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, ui.is_enabled(), title));
+    b.ctx
+        .accesskit_node_builder(b.id, |node| node.set_value(choice.to_owned()));
     panel(
         ui,
         rect,
@@ -411,14 +449,17 @@ fn input(ui: &mut Ui, rect: Rect, title: &str, value: &mut String, hint: &str) {
         false,
     );
     panel(ui, rect, 8, surface(ui), stroke(ui));
-    ui.put(
-        rect.shrink2(vec2(INSET - 3., 4.)),
-        TextEdit::singleline(value)
-            .frame(Frame::NONE)
-            .vertical_align(Align::Center)
-            .text_color(fg(ui))
-            .font(FontId::proportional(14.))
-            .hint_text(RichText::new(hint).color(dim(ui))),
+    named(
+        ui.put(
+            rect.shrink2(vec2(INSET - 3., 4.)),
+            TextEdit::singleline(value)
+                .frame(Frame::NONE)
+                .vertical_align(Align::Center)
+                .text_color(fg(ui))
+                .font(FontId::proportional(14.))
+                .hint_text(RichText::new(hint).color(dim(ui))),
+        ),
+        title,
     );
 }
 pub(crate) fn timeline_label(t: f64, clock: bool) -> String {
@@ -479,7 +520,7 @@ impl Editor {
         self.tick();
         let audible = self.preview.sound && !self.prefs.current.mute;
         let ctx = ui.ctx().clone();
-        if !self.busy {
+        if !self.busy && self.panel.is_empty() {
             if !ctx.egui_wants_keyboard_input()
                 && ctx.input(|i| i.modifiers.command && i.key_pressed(Key::V))
             {
@@ -497,23 +538,18 @@ impl Editor {
             }
         }
         let batch = self.mode == 4;
-        let height = if batch { 769. } else { 869. };
-        let monitor = ctx.input(|i| i.viewport().monitor_size.unwrap_or(vec2(1920., 1080.)));
-        let scale = 0.8_f32
-            .min((monitor.y * ctx.zoom_factor() - 65.) / height)
-            .min((monitor.x * ctx.zoom_factor() - 10.) / 578.)
-            .max(0.32);
+        let monitor = ctx
+            .input(|i| i.viewport().monitor_size)
+            .map(|m| m * ctx.zoom_factor())
+            .unwrap_or(vec2(1920., 1080.));
+        let (height, scale) = fit_window(monitor, batch);
         if (ctx.zoom_factor() - scale).abs() > 0.001 {
             ctx.set_zoom_factor(scale)
         }
         let size = vec2(578., height);
         let bounds = ctx.content_rect();
         if (bounds.width() - size.x).abs() > 1.6 || (bounds.height() - height).abs() > 1.6 {
-            ctx.send_viewport_cmd(ViewportCommand::InnerSize(if cfg!(feature = "glow") {
-                size
-            } else {
-                size * scale
-            }));
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
         }
         ui.painter().rect_filled(bounds, 0, bg(ui));
         // Native drag fields use the same border and radius as the menus.
@@ -535,8 +571,8 @@ impl Editor {
             if batch {
                 self.queue(ui)
             } else {
-                self.player(ui);
-                self.timeline(ui)
+                self.player(ui, offset);
+                self.timeline(ui, offset)
             }
             self.output(ui, offset);
         });
@@ -551,6 +587,11 @@ impl Editor {
                 let rect = r(34., 585. + offset, 510., 49.);
                 panel(ui, rect, 10, raised(ui), blue(ui));
                 center(ui, rect, s, 14., fg(ui));
+                let notice = ui.interact(rect, Id::new("status_message"), Sense::hover());
+                notice.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, s));
+                ctx.accesskit_node_builder(notice.id, |node| {
+                    node.set_live(accesskit::Live::Polite)
+                });
             } else {
                 self.notice = None
             }
@@ -573,7 +614,7 @@ impl Editor {
             Stroke::new(2.0_f32, dim(ui)),
         );
         center(ui, r(466., 60., 95., 27.), "Add Folder", 14., dim(ui));
-        if hit(ui, folder).clicked() {
+        if hit(ui, folder, "Add folder").clicked() {
             if let Some(path) = rfd::FileDialog::new().pick_folder() {
                 self.load(vec![path], false)
             }
@@ -616,7 +657,7 @@ impl Editor {
                 false,
             );
             center(ui, r(377., 34., 71., 49.), "Change…", 14., blue(ui));
-            hit(ui, area).clicked()
+            hit(ui, area, &format!("Change video, {title}, {info}")).clicked()
         } else {
             label(
                 ui,
@@ -627,11 +668,11 @@ impl Editor {
                 true,
                 false,
             );
-            if hit(ui, r(55., 53., 105., 40.)).clicked() {
+            if hit(ui, r(55., 53., 105., 40.), "Paste Video").clicked() {
                 self.paste()
             }
             center(ui, r(55., 53., 105., 40.), "Paste Video", 14., dim(ui));
-            if hit(ui, r(286., 53., 129., 40.)).clicked() {
+            if hit(ui, r(286., 53., 129., 40.), "Latest Recording").clicked() {
                 if let Some(dir) = dirs::video_dir() {
                     self.load(vec![dir], true)
                 }
@@ -644,7 +685,7 @@ impl Editor {
                 dim(ui),
             );
             button(ui, r(160., 53., 123., 40.), "Browse File", false).clicked()
-                || hit(ui, r(18., 10., 438., 41.)).clicked()
+                || hit(ui, r(18., 10., 438., 41.), "Choose videos or a folder").clicked()
         };
         if browse {
             if let Some(files) = rfd::FileDialog::new()
@@ -665,7 +706,7 @@ impl Editor {
             } else if active {
                 button(ui, rect, name, true);
             } else {
-                let b = hit(ui, rect);
+                let b = hit(ui, rect, name);
                 center(
                     ui,
                     rect,
@@ -789,14 +830,14 @@ impl Editor {
             }
         }
     }
-    fn player(&mut self, ui: &mut Ui) {
-        let area = full_row(231., 304.);
+    fn player(&mut self, ui: &mut Ui, offset: f32) {
+        let area = full_row(231., 304. + offset);
         let Some(c) = self.clips.get(self.index) else {
             card(ui, area);
-            center(ui, r(19., 345., 540., 38.), "▷", 29., dim(ui));
+            center(ui, r(19., 345. + offset / 2., 540., 38.), "▷", 29., dim(ui));
             center(
                 ui,
-                r(19., 389., 540., 32.),
+                r(19., 389. + offset / 2., 540., 32.),
                 "No file selected",
                 16.,
                 dim(ui).gamma_multiply(0.6),
@@ -847,7 +888,7 @@ impl Editor {
                 C::WHITE,
             )
         }
-        let stamp = r(464., 502., 85., 25.);
+        let stamp = r(464., 502. + offset, 85., 25.);
         ui.painter().rect_filled(stamp, 7, C::from_black_alpha(188));
         center(
             ui,
@@ -859,6 +900,18 @@ impl Editor {
         let resp = ui
             .interact(area, Id::new("preview"), Sense::click_and_drag())
             .on_hover_cursor(CursorIcon::PointingHand);
+        resp.widget_info(|| {
+            WidgetInfo::labeled(
+                WidgetType::Button,
+                ui.is_enabled(),
+                if self.preview.playing {
+                    "Pause video"
+                } else {
+                    "Play video"
+                },
+            )
+        });
+        focus_outline(ui, &resp);
         if resp.hovered() {
             ui.painter()
                 .circle_filled(area.center(), 23., C::from_black_alpha(145));
@@ -890,7 +943,7 @@ impl Editor {
                 self.snapshot(false);
                 ui.close()
             }
-            ui.checkbox(&mut self.preview.sound, "Preview audio (ffplay)");
+            ui.checkbox(&mut self.preview.sound, "Preview audio");
         });
         if !self.busy && !ui.ctx().egui_wants_keyboard_input() && self.panel.is_empty() {
             let key = |k| ui.input(|i| i.key_pressed(k));
@@ -909,10 +962,10 @@ impl Editor {
             }
             let shift = ui.input(|i| i.modifiers.shift);
             if key(Key::Comma) || (!shift && key(Key::ArrowLeft)) {
-                self.seek(self.preview.at - 1. / 30., false)
+                self.preview.step(ui.ctx(), &self.clips[self.index], -1)
             }
             if key(Key::Period) || (!shift && key(Key::ArrowRight)) {
-                self.seek(self.preview.at + 1. / 30., false)
+                self.preview.step(ui.ctx(), &self.clips[self.index], 1)
             }
             let change = if key(Key::R) || key(Key::U) {
                 Some((0., duration, false))
@@ -960,8 +1013,8 @@ impl Editor {
             }
         }
     }
-    fn timeline(&mut self, ui: &mut Ui) {
-        let y = 543.;
+    fn timeline(&mut self, ui: &mut Ui, offset: f32) {
+        let y = 543. + offset;
         card(ui, full_row(y, 128.));
         let (a, b, d) = self
             .clips
@@ -1070,7 +1123,7 @@ impl Editor {
             });
             ui.checkbox(&mut self.clock_labels, "Time labels in h:m:s");
             ui.label("Wheel to pan · Ctrl/Cmd + wheel to zoom");
-            ui.checkbox(&mut self.preview.sound, "Play audio with ffplay");
+            ui.checkbox(&mut self.preview.sound, "Play preview audio");
             if ui.button("Reset trim").clicked() {
                 if let Some(c) = self.clips.get_mut(self.index) {
                     c.trim(0., d, lossless)
@@ -1257,6 +1310,26 @@ impl Editor {
                 Sense::click_and_drag(),
             )
             .on_hover_cursor(CursorIcon::ResizeHorizontal);
+        drag.widget_info(|| WidgetInfo::slider(ui.is_enabled(), at, "Playhead in seconds"));
+        focus_outline(ui, &drag);
+        drag.ctx.accesskit_node_builder(drag.id, |node| {
+            node.set_min_numeric_value(0.);
+            node.set_max_numeric_value(d);
+            node.add_action(accesskit::Action::Increment);
+            node.add_action(accesskit::Action::Decrement);
+        });
+        if ui.is_enabled() {
+            let focused = drag.has_focus();
+            let delta = ui.input(|i| {
+                let step = |k| focused && i.key_pressed(k);
+                let action = |a| i.has_accesskit_action_request(drag.id, a);
+                i32::from(step(Key::ArrowRight) || action(accesskit::Action::Increment))
+                    - i32::from(step(Key::ArrowLeft) || action(accesskit::Action::Decrement))
+            });
+            if delta != 0 {
+                self.preview.step(ui.ctx(), &self.clips[self.index], delta);
+            }
+        }
         if let Some(pt) = drag.interact_pointer_pos() {
             let target = first + span * ((pt.x - x) / w).clamp(0., 1.) as f64;
             if drag.drag_started() {
@@ -1394,6 +1467,20 @@ impl Editor {
                 let c = &self.clips[i];
                 let (start, end) = self.prefs.current.batch_range(c.duration);
                 let (rect, b) = ui.allocate_exact_size(vec2(508., 70.), Sense::click_and_drag());
+                b.widget_info(|| {
+                    WidgetInfo::labeled(
+                        WidgetType::Button,
+                        ui.is_enabled(),
+                        format!(
+                            "Video {}, {}, {}, {} percent",
+                            i + 1,
+                            c.name(),
+                            c.phase,
+                            c.progress
+                        ),
+                    )
+                });
+                focus_outline(ui, &b);
                 if b.drag_started() {
                     b.dnd_set_drag_payload(i)
                 }
@@ -1502,9 +1589,12 @@ impl Editor {
             (293., "Trim from end (s)", &mut profile.batch_end),
         ] {
             label(ui, r(x, 507., 267., 22.), name, 15., dim(ui), false, false);
-            ui.put(
-                r(x, 531., 267., FIELD_HEIGHT),
-                DragValue::new(val).speed(0.1).range(0.0..=f64::MAX),
+            named(
+                ui.put(
+                    r(x, 531., 267., FIELD_HEIGHT),
+                    DragValue::new(val).speed(0.1).range(0.0..=f64::MAX),
+                ),
+                name,
             );
         }
     }
@@ -1617,7 +1707,7 @@ impl Editor {
             false,
             false,
         );
-        if hit(ui, row(GUTTER, 48.))
+        if hit(ui, row(GUTTER, 48.), "About vidcord, updates and setup")
             .on_hover_text("Updates and setup")
             .clicked()
         {
@@ -1633,7 +1723,8 @@ impl Editor {
         .enumerate()
         {
             let rect = row(66. + i as f32 * 36., 36.);
-            let b = hit(ui, rect).on_hover_text(*link);
+            let b =
+                hit(ui, rect, ["Feedback", "Website", "GitHub", "Sponsor"][i]).on_hover_text(*link);
             center(
                 ui,
                 rect,
@@ -1716,7 +1807,7 @@ impl Editor {
             19.,
             if enabled { C::WHITE } else { dim(ui) },
         );
-        if self.panel.is_empty() && enabled && hit(ui, rect).clicked() {
+        if self.panel.is_empty() && enabled && hit(ui, rect, &text).clicked() {
             if self.busy {
                 self.cancel()
             } else {
@@ -1779,7 +1870,7 @@ impl Editor {
                     if ui.button("View releases").clicked(){let _=open::that_detached("https://github.com/cyroz1/vidcord/releases");}
                 }
                 "FFmpeg setup"=>{
-                    ui.label("vidcord needs FFmpeg and FFprobe. Preview sound uses FFplay.");
+                    ui.label("vidcord needs FFmpeg and FFprobe.");
                     ui.label(&self.install_message);
                     let title=if self.installing{"Installing…"}else if self.privileged{"Continue with administrator authorization"}else if cfg!(windows){"Install Gyan.FFmpeg with winget and accept package agreements"}else{"Install FFmpeg"};
                     if ui.add_enabled(!self.installing,Button::new(title)).clicked(){self.install_tools(self.privileged)}
@@ -1795,7 +1886,7 @@ impl Editor {
                 }
                 "Feedback"=>{
                     ui.label("Describe what happened. Sending a report includes recent vidcord log lines, which may contain file paths, plus your OS and app version.");
-                    ui.add(TextEdit::multiline(&mut self.description).desired_rows(5).char_limit(8192));
+                    named(ui.add(TextEdit::multiline(&mut self.description).desired_rows(5).char_limit(8192)),"Feedback description");
                     if ui.add_enabled(!self.sending && !self.description.trim().is_empty(),Button::new(if self.sending{"Sending…"}else{"Send report"})).clicked(){self.feedback()}
                     if ui.button("Email description without logs").clicked(){
                         let mut url=url::Url::parse("mailto:owner@vidcord.app").unwrap();
@@ -1805,7 +1896,7 @@ impl Editor {
                 }
                 "Settings presets" => {
                     ui.horizontal(|ui| {
-                        ui.text_edit_singleline(&mut self.name);
+                        named(ui.text_edit_singleline(&mut self.name),"Preset name");
                         if ui.button("Save").clicked() && !self.name.trim().is_empty() {
                             self.prefs
                                 .presets
@@ -1873,4 +1964,32 @@ impl Editor {
             self.panel.clear()
         }
     }
+}
+
+// Shrink the player before shrinking text on short or high-DPI displays.
+fn fit_window(monitor: Vec2, batch: bool) -> (f32, f32) {
+    let available = (monitor.y - 65.).max(1.);
+    let height = if batch {
+        769.
+    } else {
+        (available / 0.8).floor().clamp(705., 869.)
+    };
+    let scale = 0.8_f32
+        .min(available / height)
+        .min((monitor.x - 10.) / 578.)
+        .max(0.32);
+    (height, scale)
+}
+#[test]
+fn monitor_reflow_preserves_controls_and_restores_full_height() {
+    for dpi in [1., 1.25, 1.5, 2.] {
+        for batch in [true, false] {
+            let monitor = vec2(1920., 1080.) / dpi;
+            let (h, s) = fit_window(monitor, batch);
+            assert!(h * s <= monitor.y - 64.9);
+            assert!(578. * s <= monitor.x - 9.9);
+        }
+    }
+    assert_eq!(fit_window(vec2(1280., 720.), false), (818., 0.8));
+    assert_eq!(fit_window(vec2(1920., 1080.), false), (869., 0.8));
 }

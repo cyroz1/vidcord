@@ -36,7 +36,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev xvfb xauth python3-psutil
+          sudo apt-get install -y ffmpeg libasound2-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev xvfb xauth python3-psutil
       - if: runner.os == 'macOS'
         run: |
           brew install ffmpeg-full
@@ -47,6 +47,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --release --locked --features e2e --all-targets -- -D warnings
       - run: cargo test --release --locked --features e2e
+      - name: Check variable frame rate playback and bidirectional stepping
+        run: cargo test --release --locked --features e2e variable_rate_playback_and_steps -- --ignored --nocapture
       - name: Import, seek, capture, trim, export and inspect every output format
         run: cargo test --release --locked --features e2e native_round_trip -- --ignored --nocapture
       - if: runner.os == 'Linux'
