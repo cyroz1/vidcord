@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
-import urllib.request
+from upgrade_fixture import fixture
 import winreg
 
 
@@ -44,10 +44,8 @@ def run(installer, payload):
     folder = Path(os.environ["LOCALAPPDATA"]) / "vidcord"
     if folder.exists():
         raise RuntimeError("Expected a clean Windows profile")
-    old = Path(os.environ["RUNNER_TEMP"]) / "vidcord_7.9.0_x64-setup.exe"
-    urllib.request.urlretrieve("https://github.com/cyroz1/vidcord/releases/download/v7.9/" + old.name, old)
-    if digest(old) != "ed8ac4270b53d752017b79a944f1858c0a89f2744f94708e6a0e15885afa8364":
-        raise RuntimeError("Unexpected 7.9 installer digest")
+    arch = "arm64" if installer.name.endswith("_arm64-setup.exe") else "x64"
+    old = fixture(f"vidcord_7.9.0_{arch}-setup.exe")
     subprocess.run([old, "/S"], check=True, timeout=90)
     exe = folder / "vidcord.exe"
     assert exe.is_file() and digest(exe) != digest(payload)
@@ -74,7 +72,9 @@ def run(installer, payload):
     key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\vidcord"
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as installed:
         assert winreg.QueryValueEx(installed, "DisplayVersion")[0] == json.loads(Path("package.json").read_text())["version"]
-    print("Upgraded 7.9 in place with one click and preserved settings.")
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Directory\shell\vidcord\command") as key:
+        assert winreg.QueryValueEx(key, "")[0] == f'"{exe}" "%1"'
+    print(f"Upgraded 7.9 {arch} in place with one click and preserved settings.")
 
 
 if __name__ == "__main__":

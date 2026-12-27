@@ -35,6 +35,9 @@ on:
       - "scripts/package-native.mjs"
       - "scripts/one-click.mjs"
       - "scripts/test-windows-upgrade.py"
+      - "scripts/test-linux-upgrade.sh"
+      - "scripts/upgrade_fixture.py"
+      - "scripts/release-7.9.json"
       - "scripts/publish-linux-repositories.sh"
       - "scripts/render-arch-package.mjs"
       - "packaging/**"
@@ -65,6 +68,9 @@ on:
       - "scripts/package-native.mjs"
       - "scripts/one-click.mjs"
       - "scripts/test-windows-upgrade.py"
+      - "scripts/test-linux-upgrade.sh"
+      - "scripts/upgrade_fixture.py"
+      - "scripts/release-7.9.json"
       - "scripts/publish-linux-repositories.sh"
       - "scripts/render-arch-package.mjs"
       - "packaging/**"
@@ -246,13 +252,31 @@ jobs:
           set -eu
           set -- native/target/installer/*/release/bundle/dmg/*.dmg
           test "$#" -eq 1 && test -f "$1" || exit 1
+          old="$(python3 scripts/upgrade_fixture.py vidcord_7.9.0_universal.dmg)"
+          work="$(mktemp -d)"
+          mkdir "$work/old" "$work/Applications"
+          hdiutil attach -readonly -nobrowse -mountpoint "$work/old" "$old"
+          trap 'hdiutil detach "$work/old"' EXIT
+          app="$work/Applications/vidcord.app"
+          ditto "$work/old/vidcord.app" "$app"
+          plist=Contents/Info.plist
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/$plist")" = 7.9.0
+          identifier="$(plutil -extract CFBundleIdentifier raw "$app/$plist")"
+          hdiutil detach "$work/old"
+          trap - EXIT
           hdiutil verify "$1"
           mount="$(mktemp -d)"
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$1"
           trap 'hdiutil detach "$mount"' EXIT
           test "$(readlink "$mount/Applications")" = /Applications
           codesign --verify --deep --strict "$mount/vidcord.app"
-          lipo "$mount/vidcord.app/Contents/MacOS/vidcord" -verify_arch x86_64 arm64
+          # Reproduce Finder's whole-bundle replacement in a temporary Applications folder.
+          mv "$app" "$work/previous.app"
+          ditto "$mount/vidcord.app" "$app"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/$plist")" = "$identifier"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/$plist")" = "$(node -p 'require("./native/tauri.conf.json").version')"
+          lipo "$app/Contents/MacOS/vidcord" -verify_arch x86_64 arm64
+          codesign --verify --deep --strict "$app"
 
       - name: Verify installer payload
         if: runner.os == 'Windows'
@@ -269,7 +293,7 @@ jobs:
           }
 
       - name: Upgrade the released 7.9 Windows installation in place
-        if: matrix.rust-target == 'x86_64-pc-windows-msvc'
+        if: runner.os == 'Windows'
         env:
           VIDCORD_RUNNER: ${{ runner.environment }}
         shell: pwsh
@@ -366,6 +390,10 @@ jobs:
           # Replace the staged AppImage and its zsync delta file with the repacked ones.
           mv -f "$asset_name" "$appimage_abs"
           mv -f "${asset_name}.zsync" "$(dirname "$appimage_abs")/"
+
+      - name: Upgrade 7.9 Linux packages in isolated roots
+        if: runner.os == 'Linux'
+        run: bash scripts/test-linux-upgrade.sh ${{ matrix.arch }}
 
       - name: Upload one-click installer
         if: runner.os == 'Windows'
@@ -515,6 +543,24 @@ jobs:
           fi
           mkdir -p artifacts
           cp -- "${built_packages[0]}" artifacts/
+
+      - name: Upgrade 7.9 in a disposable Arch container
+        run: |
+          set -euo pipefail
+          old="$(python3 scripts/upgrade_fixture.py vidcord-bin-7.9.0-1-${{ matrix.arch }}.pkg.tar.zst)"
+          mkdir "$RUNNER_TEMP/expected"
+          dpkg-deb -x release-assets/*_${{ matrix.deb_arch }}.deb "$RUNNER_TEMP/expected"
+          docker run --rm --network none \
+            --mount "type=bind,source=$old,target=/old.pkg.tar.zst,readonly" \
+            --mount "type=bind,source=$PWD/artifacts,target=/new,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/expected/usr/bin/vidcord,target=/expected,readonly" \
+            ${{ matrix.image }} bash -ec '
+              pacman -Udd --noconfirm --noscriptlet /old.pkg.tar.zst
+              test "$(pacman -Q vidcord-bin)" = "vidcord-bin 7.9.0-1"
+              pacman -Udd --noconfirm --noscriptlet /new/*.pkg.tar.zst
+              test -x /usr/bin/vidcord
+              cmp /expected /usr/bin/vidcord
+            '
 
       - name: Upload Arch package
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

@@ -1,0 +1,13 @@
+{
+  "vidcord-bin-7.9.0-1-aarch64.pkg.tar.zst": "dda4b21cc822995fa26e379be099cbab54757f3eca7138b23071dad51644c64c",
+  "vidcord-bin-7.9.0-1-x86_64.pkg.tar.zst": "14d22e6e25096788aef20fbbf906ca5ebc330f9bad7787ae61eefc07012e52e7",
+  "vidcord_7.9.0_aarch64.AppImage": "8a38084a183e5b9ff5a16fb16f3b7cc1d40fceab46d183992162b6f7c6e85896",
+  "vidcord_7.9.0_aarch64.rpm": "66a97414add77cac084c54a77721a57c1b9350eecd73ac9c61a0d808ae26caa9",
+  "vidcord_7.9.0_amd64.AppImage": "983d6e6c65e4d02954870a0da20d134eaf34a4fe197c0bfdb4961ea99f4ddd79",
+  "vidcord_7.9.0_amd64.deb": "d5db7095524dd61fda8993cbb490f94328f9daf017fbf2dc34ca145c3d702364",
+  "vidcord_7.9.0_arm64-setup.exe": "2bdf83cda8d75f992e5cf7952b3a37ec558fa680ed3fcb0cf12089866acd648b",
+  "vidcord_7.9.0_arm64.deb": "4a87c3cc17d10435590272dd06d20e54e6e4924722da2f151d2e22f76c23c8f1",
+  "vidcord_7.9.0_universal.dmg": "07f4ac6346686732a633a3df0e43f756dc3d9f7190f9e92cd2f77d5fb5508678",
+  "vidcord_7.9.0_x64-setup.exe": "ed8ac4270b53d752017b79a944f1858c0a89f2744f94708e6a0e15885afa8364",
+  "vidcord_7.9.0_x86_64.rpm": "095292dcaae1a08f44bb651ce4f3f4c130b4aec50c655486140aa69aebecd930"
+}

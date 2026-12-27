@@ -62,15 +62,9 @@ pub fn register() -> std::io::Result<()> {
         .to_str()
         .filter(|s| !s.chars().any(char::is_control))
         .ok_or(io::ErrorKind::InvalidInput)?;
-    let escaped = exe
-        .replace('%', "%%")
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('$', "\\$")
-        .replace(char::from(96), "\\\x60")
-        .replace('\\', "\\\\");
+    let escaped = escape_path(exe);
     let mut file = tempfile::NamedTempFile::new_in(&folder)?;
-    writeln!(file,"[Desktop Entry]\nType=Application\nName=vidcord native\nExec=\"{escaped}\" %F\nIcon=video-x-generic\nTerminal=false\nCategories=AudioVideo;Video;\nMimeType=inode/directory;video/mp4;video/x-msvideo;video/quicktime;video/x-matroska;video/x-flv;video/x-ms-wmv;video/webm;\nX-Vidcord-Native=true")?;
+    writeln!(file,"[Desktop Entry]\nType=Application\nName=vidcord\nExec=\"{escaped}\" %F\nIcon=video-x-generic\nTerminal=false\nCategories=AudioVideo;Video;\nMimeType=inode/directory;video/mp4;video/x-msvideo;video/quicktime;video/x-matroska;video/x-flv;video/x-ms-wmv;video/webm;\nX-Vidcord-Native=true")?;
     if std::fs::read_to_string(&path).is_ok_and(|s| s.contains("X-Vidcord-Native=true")) {
         file.persist(path)?;
     } else {
@@ -109,4 +103,93 @@ pub fn copy_files(paths: &[std::path::PathBuf]) -> std::io::Result<()> {
         let _ = owner.wait();
     });
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn escape_path(exe: &str) -> String {
+    exe.replace('%', "%%")
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('$', "\\$")
+        .replace(char::from(96), "\\\x60")
+        .replace('\\', "\\\\")
+}
+
+#[cfg(target_os = "linux")]
+pub fn refresh_appimage() {
+    let Some(exe) = std::env::var_os("APPIMAGE").map(std::path::PathBuf::from) else {
+        return;
+    };
+    if exe.is_absolute() && exe.is_file() {
+        std::thread::spawn(move || {
+            if let (Some(dir), Some(exe)) = (dirs::data_local_dir(), exe.to_str()) {
+                let _ = refresh_launcher(&dir.join("applications"), exe);
+            }
+        });
+    }
+}
+
+// Keep the desktop ID selected by the file manager. Do not create an
+// association at startup or touch desktop entries managed by another app.
+#[cfg(target_os = "linux")]
+fn refresh_launcher(folder: &std::path::Path, exe: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    if exe.chars().any(char::is_control) {
+        return Ok(());
+    }
+    for (name, marker) in [
+        (
+            "com.cyroz1.vidcord.desktop",
+            "X-Vidcord-AppImage-Integration=true",
+        ),
+        ("com.cyroz1.vidcord-native.desktop", "X-Vidcord-Native=true"),
+    ] {
+        let path = folder.join(name);
+        if !path
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= 65536)
+        {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path)?;
+        if !text.lines().any(|s| s == marker) {
+            continue;
+        }
+        let Some(old) = text.lines().find(|s| s.starts_with("Exec=")) else {
+            continue;
+        };
+        let command = format!("Exec=\"{}\" %F", escape_path(exe));
+        if old != command {
+            let mut file = tempfile::NamedTempFile::new_in(folder)?;
+            for line in text.lines() {
+                writeln!(file, "{}", if line == old { &command } else { line })?;
+            }
+            file.persist(path)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn appimage_upgrade_preserves_desktop_id_and_unowned_entries() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("com.cyroz1.vidcord.desktop");
+    let exe = "/tmp/new clip 100%.AppImage";
+    refresh_launcher(root.path(), exe).unwrap();
+    assert_eq!(root.path().read_dir().unwrap().count(), 0);
+    for marker in [
+        "# X-Vidcord-AppImage-Integration=true",
+        "X-Vidcord-AppImage-Integration=true",
+    ] {
+        let content = format!("[Desktop Entry]\nExec=old %U\n{marker}\n");
+        std::fs::write(&path, &content).unwrap();
+        refresh_launcher(root.path(), exe).unwrap();
+        let result = std::fs::read_to_string(&path).unwrap();
+        if marker.starts_with('#') {
+            assert_eq!(result, content)
+        } else {
+            assert!(result.contains("new clip 100%%.AppImage\" %F"))
+        }
+    }
 }

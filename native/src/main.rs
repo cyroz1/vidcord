@@ -80,6 +80,10 @@ fn main() {
             Err(e) => log::vidcord_log(&format!("Instance forwarding unavailable: {e}")),
         }
     }
+    #[cfg(target_os = "linux")]
+    if !cfg!(feature = "e2e") {
+        integration::refresh_appimage();
+    }
     install_default_crypto_provider();
     #[cfg(target_os = "macos")]
     let _documents = macos::listen();
