@@ -2442,7 +2442,22 @@ async fn run_ffmpeg_pass(
     }
 
     let mut cmd_args: Vec<String> = Vec::new();
-    cmd_args.extend(["-hide_banner".into(), "-nostdin".into(), "-y".into()]);
+    // Skip stream dumps and encoder summaries, preserving fallback diagnostics.
+    cmd_args.extend(
+        [
+            "-hide_banner",
+            "-nostdin",
+            "-y",
+            "-loglevel",
+            "warning",
+            if context.emit_progress {
+                "-stats"
+            } else {
+                "-nostats"
+            },
+        ]
+        .map(String::from),
+    );
 
     if attempt.encoder.ends_with("_vaapi") {
         if let Some(ref dev) = opts.vaapi_device {
@@ -2459,6 +2474,11 @@ async fn run_ffmpeg_pass(
         .then(|| resident_export(opts, &attempt.encoder))
         .flatten();
     if let Some(g) = &graph {
+        // AMF scales on device. A CPU filter pool adds threads without
+        // parallelizing the video work. Leave software retries unrestricted.
+        if g.device == "amf" {
+            cmd_args.extend(["-filter_threads".into(), "1".into()]);
+        }
         cmd_args.extend([
             "-hwaccel".into(),
             g.device.into(),
@@ -2572,6 +2592,11 @@ async fn run_ffmpeg_pass(
             "-b:v".into(),
             format!("{}k", attempt.video_bitrate_k),
         ]);
+        // Limit queued GPU surfaces on the native AMF path only. This
+        // leaves rate control, reference frames and lookahead unchanged.
+        if attempt.encoder == "h264_amf" && graph.is_some() {
+            cmd_args.extend(["-async_depth".into(), "4".into()]);
+        }
         let (video_filter, tags_bt709) = if let Some(g) = graph {
             (g.filter, false)
         } else if has_hdr_color_transfer(opts) {

@@ -157,7 +157,23 @@ impl CapturedChild {
                 self.terminate_and_reap();
                 return Ok(None);
             }
-            std::thread::sleep(remaining.min(DISCOVERY_POLL_INTERVAL));
+            let interval = remaining.min(DISCOVERY_POLL_INTERVAL);
+            #[cfg(windows)]
+            {
+                // Wake immediately on exit while retaining periodic output limit checks.
+                use std::os::windows::io::AsRawHandle;
+                use windows_sys::Win32::{
+                    Foundation::WAIT_FAILED, System::Threading::WaitForSingleObject,
+                };
+                let millis = interval.as_nanos().div_ceil(1_000_000) as u32;
+                // SAFETY: self owns the child handle throughout this bounded wait.
+                if unsafe { WaitForSingleObject(self.child.as_raw_handle(), millis) } == WAIT_FAILED
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            #[cfg(not(windows))]
+            std::thread::sleep(interval);
         }
     }
 }

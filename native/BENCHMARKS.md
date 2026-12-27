@@ -5,6 +5,105 @@ latency for varied seeks from 75.8 to 53.0 ms.** The native median was 1.38 ms f
 and 3.00 ms for short forward steps. Tauri still handled distant jumps
 faster. Changing the frontend did not speed up the measured export.
 
+## Repeated Windows measurements with the smaller AMF queue
+
+This follow-up compares the previous local performance pass against the
+current build. Both use the same release e2e instrumentation. Benchmark
+playback decodes the audio and uses the device clock but sends silence to
+the device. Normal desktop playback and exported audio are unaffected.
+
+Each build had three full runs and three immediate-drag runs per input.
+The 24-second H.264/AAC fixtures used 1920 × 1080 and 3840 × 2160 frames
+at 30 fps. FFmpeg 9.1 used AMF hardware decoding, vpp_amf scaling and
+H.264 AMF encoding on a Radeon RX 7900 GRE with a Ryzen 7 7800X3D.
+All 36 exports contained audio and 720 frames at 854 × 480. The SHA-256
+hash of the complete MP4 matched across builds for each input.
+
+Each cell shows the previous and current median. Preview combines all six
+imports per input. CPU is normalized across 16 logical processors. Peak
+working set includes child processes and uses 25 ms sampling. Export
+timing starts after import and includes the save. Small differences can
+be within normal run-to-run variation.
+
+| Measurement | 1080p before → after | 4K before → after |
+| --- | ---: | ---: |
+| Metadata ready (ms) | 40.37 → 41.78 | 57.67 → 50.7 |
+| Import to preview (ms) | 103.2 → 103.74 | 137.51 → 132.69 |
+| Play to first texture (ms) | 3.89 → 4.04 | 17.47 → 19.0 |
+| Playback CPU (%) | 0.539 → 0.637 | 0.56 → 0.551 |
+| Scrubbing CPU (%) | 0.261 → 0.241 | 0.458 → 0.405 |
+| Post-import indexing CPU (%) | 2.144 → 2.592 | 1.899 → 1.152 |
+| First load and export CPU (%) | 3.445 → 3.557 | 2.883 → 2.542 |
+| Peak during pause and scrubbing (MiB) | 125.4 → 109.0 | 144.9 → 145.5 |
+| Peak total working set (MiB) | 178.01 → 171.93 | 182.34 → 173.07 |
+| Alternating seeks (ms) | 1.88 → 1.7 | 1.94 → 1.36 |
+| Varied seeks (ms) | 1.15 → 1.13 | 1.82 → 1.71 |
+| Varied seeks p95 (ms) | 1.48 → 1.46 | 82.28 → 98.8 |
+| Forward seeks (ms) | 1.12 → 1.11 | 1.2 → 1.0 |
+| Drag feedback after playback (ms) | 1.17 → 1.27 | 1.38 → 0.93 |
+| Immediate drag to exact frame (ms) | 39.59 → 38.92 | 81.42 → 80.38 |
+| Export request to saved MP4 (ms) | 1608.02 → 1613.45 | 2780.92 → 2700.29 |
+
+The AMF H.264 device path queues four surfaces for encoding. It retains
+the previous bitrate, scale algorithm, encoder preset and audio settings.
+A trial delaying every index resume by 100 ms slowed 4K jumps. The final
+build allows the initial 100 ms settle period and resumes after 12 ms on
+subsequent seeks. Only the first jump in each immediate-drag run starts
+with an empty history. Results are specific to this machine and driver.
+
+To reproduce the full series, run the native harness below three times per
+input with each binary. Repeat with `VIDCORD_BENCH_COLD=1` to measure the
+first 20 jumps without playback. Compare the `sha256` lines from both
+binaries for the same input. Hashing happens after timing.
+
+## Native 8.0 performance pass against cfb4d56
+
+The following Windows x64 medians compare a clean build of cfb4d56 with
+the first optimized working tree on a Ryzen 7 7800X3D and Radeon RX 7900 GRE.
+Both ran the release e2e harness with FFmpeg 9.1, D3D11 preview and
+AMF decode, scaling and H.264 encode. The 24-second 1080p30 input had
+720 frames and AAC audio. Each of four full runs per build played
+eight seconds, sought to 80 positions and saved three 854 × 480 MP4s.
+FFprobe found 720 frames and audio in all 24 files. Each file was
+19,080,915 bytes. The player delivered 240 textures in every run.
+
+| Measurement | Clean | Optimized |
+| --- | ---: | ---: |
+| Warm launch to first UI callback, 10 alternating launches per build | 32.5 ms | 31.0 ms |
+| Import to export-ready metadata | 46.52 ms | 41.20 ms |
+| Import to preview texture | 105.82 ms | 101.01 ms |
+| Play to first texture | 9.14 ms | 5.63 ms |
+| Playback CPU | 0.691% | 0.600% |
+| Scrubbing CPU | 0.332% | 0.251% |
+| Alternating seeks after playback | 1.78 ms | 1.70 ms |
+| Varied seeks after playback | 1.28 ms | 1.08 ms |
+| Forward steps | 1.22 ms | 1.07 ms |
+| Drag feedback after playback | 1.18 ms | 1.04 ms |
+| Peak app working set | 112.35 MiB | 109.67 MiB |
+| Peak working set with children | 179.42 MiB | 177.71 MiB |
+| Export request to saved file | 1.637 s | 1.613 s |
+| Import to saved file | 1.684 s | 1.655 s |
+
+In three additional runs per build, each with 20 jumps immediately
+after import, median drag feedback fell from 5.49 to 4.96 ms. Median
+exact-frame delivery went from 39.49 to 38.82 ms, with p95 moving from
+80.06 to 70.29 ms. Median initial preview in those runs went from
+94.08 to 98.12 ms. Only the first jump starts with empty scrub history.
+
+The comparison pools observations within a workload. CPU is the share of
+16 logical processors. Working set is sampled about every 25 ms and
+reported as the median of per-run peaks. It can double-count shared
+pages and miss short peaks. First UI callback and texture delivery
+precede display scanout. The first frame can be the initial texture.
+The e2e build skips production instance forwarding and update checks.
+
+Results varied across launches. CPU during the short post-import indexing
+window rose from 2.38% to 2.98%, and CPU during the first load through
+export rose from 3.33% to 3.97%. Peak working set in the interval from
+pause through scrubbing rose from 112.35 to 136.40 MiB. The overall peaks
+were lower. Export times overlapped across builds, so the small difference
+does not establish a repeatable encoding speedup.
+
 ## Windows hardware seek regression check
 
 For short clips (up to 30 seconds), the Media Foundation worker uses a bounded

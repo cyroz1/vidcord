@@ -1,5 +1,6 @@
 """Run the instrumented native window on a local MP4 fixture with a known video frame count. Requires psutil."""
 import csv
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -54,7 +55,7 @@ def run(binary, fixture):
                     pass
                 if processes:
                     samples.append((time.time_ns() // 1_000_000, processes))
-                time.sleep(0.08)
+                time.sleep(0.025)
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -64,6 +65,13 @@ def run(binary, fixture):
         if proc.returncode or not rows or rows[-1][1] != "finished":
             raise RuntimeError(rows[-4:])
         for output in work.glob("*-vidcord.mp4"):
+            # Hash after timing. Read in chunks so large exports do not
+            # need a second full-file allocation in the benchmark driver.
+            digest = hashlib.sha256()
+            with output.open("rb") as src:
+                for chunk in iter(lambda: src.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            print("sha256", digest.hexdigest())
             streams = json.loads(subprocess.check_output([
                 "ffprobe", "-v", "error", "-show_streams", "-of", "json", output
             ]))["streams"]
@@ -75,6 +83,21 @@ def run(binary, fixture):
             assert video["height"] == expected and int(video["nb_frames"]) == frames, video
             print(output.name, output.stat().st_size, video["tags"].get("encoder"))
         assert len(list(work.glob("*-vidcord.mp4"))) == (0 if preview_only else 3)
+        # Report the largest simultaneous working set, not the sum of
+        # independent per-process peaks, which can occur at different times.
+        print("peak_MiB", max(sum(rss for _, rss in group.values())
+                              for _, group in samples) / 2**20)
+        print("parent_peak_MiB", max(group.get(parent.pid, (0, 0))[1]
+                                     for _, group in samples) / 2**20)
+        if not preview_only:
+            # Both events share the clock started at load. Subtract the
+            # import time so an improvement in probing cannot masquerade
+            # as faster encoding.
+            starts = {r[3]: float(r[2]) for r in rows if r[1] == "export"}
+            durations = [round(float(r[2]) - starts[r[3]], 3)
+                         for r in rows if r[1] == "finished"]
+            assert len(starts) == len(durations) == 3 and min(durations) > 0
+            print("export_ms", durations)
         print("export graphs", list(graphs.values()))
         print("finished_ms", [float(r[2]) for r in rows if r[1] == "finished"])
         if env.get("VIDCORD_BENCH_EXPORT_ONLY"):
@@ -98,6 +121,7 @@ def run(binary, fixture):
             return int(next(r[0] for r in rows if r[1] == name))
         for a, b, settle in [("ready", "import", 2200), ("preview", "play", 200),
                              ("play", "pause", 0), ("pause", "load", 0),
+                             ("pause", "load", 200),
                              ("load", "finished", 0)]:
             if preview_only and a == "load":
                 continue
@@ -109,7 +133,10 @@ def run(binary, fixture):
                       for (_, before), (_, after) in zip(window, window[1:])
                       for pid, v in after.items())
             elapsed = (window[-1][0] - window[0][0]) / 1000
-            print(a, "median_peak_MiB", round(statistics.median(memory), 1), round(max(memory), 1),
+            # Keep the instantaneous pause peak and distinguish it from
+            # sustained memory after the audio decoder has exited.
+            label = "settled" if a == "pause" and settle else a
+            print(label, "median_peak_MiB", round(statistics.median(memory), 1), round(max(memory), 1),
                   "CPU_pct", round(100 * cpu / elapsed / psutil.cpu_count(), 3))
 
 

@@ -1,4 +1,12 @@
 fn main() {
+    println!("cargo:rerun-if-changed=../public/icon.png");
+    let icon = image::open("../public/icon.png")
+        .expect("read app icon")
+        .thumbnail(64, 64)
+        .into_rgba8();
+    assert_eq!(icon.dimensions(), (64, 64));
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::write(out.join("icon.rgba"), icon.as_raw()).expect("write window icon");
     #[cfg(windows)]
     {
         println!("cargo:rerun-if-changed=icons/icon.ico");

@@ -46,6 +46,7 @@ struct Reader {
     stride: usize,
     offset: Option<i64>,
     cursor: Option<f64>,
+    fresh: bool,
     resume: bool,
     height: usize,
     size: [usize; 2],
@@ -138,6 +139,7 @@ impl Reader {
                 stride: width,
                 offset: None,
                 cursor: None,
+                fresh: true,
                 resume: false,
                 height,
                 size,
@@ -164,7 +166,9 @@ impl Reader {
                 // A hit leaves the native reader at its previous cursor. Resume
                 // an interrupted scan there only when the user has stopped moving.
                 if let (Some(tx), Some(_)) = (&job.index, self.cursor) {
-                    std::thread::park_timeout(Duration::from_millis(100));
+                    if !idle_for_scan(current, job.id, false) {
+                        return Ok(());
+                    }
                     scan = Some((Instant::now() + self.scan_left, tx));
                 } else {
                     return Ok(());
@@ -176,7 +180,11 @@ impl Reader {
         unsafe {
             // Adjacent drag samples and forward frame steps can reuse the
             // decoded GOP. Backward or distant requests must flush it.
+            // A new source reader already starts at zero. Do not flush
+            // the first decode, but still seek on replay or after EOF.
+            let at_start = std::mem::take(&mut self.fresh) && job.t == 0.;
             if scan.is_none()
+                && !at_start
                 && !self.cursor.is_some_and(|pos| {
                     job.t > pos + 0.00001 && (self.resume || job.t - pos <= 0.45)
                 })
@@ -247,17 +255,14 @@ impl Reader {
                     queue.push_back((prev, pts, sample.clone()));
                     if queue.len() > 3 {
                         let (before, stamp, frame) = queue.pop_front().unwrap();
-                        self.store_sample(before, stamp, frame)?;
-                        if let Some((_, tx)) = scan {
-                            let time = stamp as f64 / SECOND;
-                            if time - last >= 0.25 - 0.00001 {
-                                if let Some(img) = self.lookup(time, job.size) {
-                                    if tx.try_send((time, Preview::thumbnail(&img))).is_err() {
-                                        break;
-                                    }
-                                    last = time;
-                                }
+                        let time = stamp as f64 / SECOND;
+                        let due = scan.is_some() && time - last >= 0.25 - 0.00001;
+                        let thumb = self.store_sample(before, stamp, frame, due)?;
+                        if let (Some((_, tx)), Some(img)) = (scan, thumb) {
+                            if tx.try_send((time, img)).is_err() {
+                                break;
                             }
+                            last = time;
                         }
                     }
                 }
@@ -311,13 +316,15 @@ impl Reader {
                 {
                     break;
                 }
-                ctx.request_repaint();
+                super::frame_ready(ctx);
                 if let Some(tx) = &job.index {
                     // First frame is already delivered. Only scan on idle, using
                     // the same reader. Any foreground request wakes and cancels us.
-                    std::thread::park_timeout(Duration::from_millis(100));
                     if self.exact.is_none() {
                         self.exact = exact::Frames::new(job.size, self.coverage.clone());
+                    }
+                    if !idle_for_scan(current, job.id, at_start) {
+                        return Ok(());
                     }
                     scan = Some((Instant::now() + self.scan_left, tx));
                 } else if job.clock.is_none() {
@@ -330,7 +337,7 @@ impl Reader {
             }
             if current.load(Ordering::Acquire) == job.id {
                 for (prev, stamp, frame) in queue {
-                    self.store_sample(prev, stamp, frame)?;
+                    self.store_sample(prev, stamp, frame, false)?;
                 }
             }
         }
@@ -344,24 +351,51 @@ impl Reader {
             yuv.as_chunks::<3>().0.iter().map(|&px| color(px)).collect(),
         ))
     }
-    fn store_sample(&mut self, previous: i64, pts: i64, sample: IMFSample) -> Result<()> {
+    fn store_sample(
+        &mut self,
+        previous: i64,
+        pts: i64,
+        sample: IMFSample,
+        thumbnail: bool,
+    ) -> Result<Option<ColorImage>> {
         // SAFETY: A decoded sample on the owning Media Foundation thread.
         let buffer = unsafe { sample.GetBufferByIndex(0)? };
         buffer.cast::<IMFDXGIBuffer>()?;
-        let data = self.map(&buffer, |reader, pixels, stride, rows| {
-            reader.sample(pixels, stride, rows, |px| px)
-        })?;
-        if let Some(cache) = &mut self.exact {
-            cache.put(previous, pts, data.as_flattened());
+        let Some(cache) = &mut self.exact else {
+            return Ok(None);
+        };
+        if cache.yuv.len() != self.size[0] * self.size[1] * 3 {
+            return Ok(None);
         }
-        Ok(())
+        // Reads and writes run on this same worker. Reuse the read buffer
+        // for sampling instead of allocating one YUV frame per index entry.
+        let mut data = std::mem::take(&mut cache.yuv);
+        let result = self.map(&buffer, |reader, pixels, stride, rows| {
+            reader.sample_into(pixels, stride, rows, data.as_chunks_mut::<3>().0, |px| px);
+        });
+        let cache = self.exact.as_mut().unwrap();
+        cache.yuv = data;
+        result?;
+        cache.put(previous, pts);
+        // Match Preview::thumbnail's sampling grid without reading back the
+        // cache file or converting pixels that the thumbnail discards.
+        Ok(thumbnail.then(|| Self::index_thumbnail(&cache.yuv, self.size, self.hd)))
+    }
+    fn index_thumbnail(data: &[u8], [w, h]: [usize; 2], hd: bool) -> ColorImage {
+        let color = Self::color(hd);
+        let mut pixels = Vec::with_capacity(w.div_ceil(3) * h.div_ceil(3));
+        for row in data.as_chunks::<3>().0.chunks_exact(w).step_by(3) {
+            pixels.extend(row.iter().step_by(3).map(|&px| color(px)));
+        }
+        ColorImage::new([w.div_ceil(3), h.div_ceil(3)], pixels)
     }
     fn image(&mut self, buffer: &IMFMediaBuffer) -> Result<ColorImage> {
         self.map(buffer, |reader, pixels, stride, rows| {
-            ColorImage::new(
-                reader.size,
-                reader.sample(pixels, stride, rows, Self::color(reader.hd)),
-            )
+            ColorImage::new(reader.size, {
+                let mut out = vec![egui::Color32::TRANSPARENT; reader.size[0] * reader.size[1]];
+                reader.sample_into(pixels, stride, rows, &mut out, Self::color(reader.hd));
+                out
+            })
         })
     }
     // One reusable staging surface across all cursors. Lock2D on every decoder
@@ -514,28 +548,78 @@ impl Reader {
             )
         }
     }
-    fn sample<T>(
+    fn sample_into<T>(
         &self,
         pixels: &[u8],
         stride: usize,
         rows: usize,
+        out: &mut [T],
         convert: impl Fn([u8; 3]) -> T,
-    ) -> Vec<T> {
+    ) {
         let [w, h] = self.size;
         let (y, uv) = pixels.split_at(rows * stride);
-        let mut out = Vec::with_capacity(w * h);
-        for row in 0..h {
+        for (row, dst) in out.chunks_exact_mut(w).enumerate() {
             let j = (2 * row + 1) * self.height / (2 * h);
             let y = &y[j * stride..][..self.width];
             let uv = &uv[(j / 2) * stride..][..self.width];
-            for &i in &self.columns {
+            for (px, &i) in dst.iter_mut().zip(&self.columns) {
                 let k = i & !1;
-                out.push(convert([y[i], uv[k], uv[k + 1]]));
+                *px = convert([y[i], uv[k], uv[k + 1]]);
             }
         }
-        out
     }
 }
+#[test]
+fn index_thumbnails_match_decoded_grid() {
+    for size in [[1, 1], [11, 7], [540, 304]] {
+        let bytes: Vec<u8> = (0..size[0] * size[1] * 3).map(|n| n as u8).collect();
+        for hd in [false, true] {
+            let color = Reader::color(hd);
+            let image = ColorImage::new(
+                size,
+                bytes
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|&px| color(px))
+                    .collect(),
+            );
+            assert_eq!(
+                Reader::index_thumbnail(&bytes, size, hd),
+                Preview::thumbnail(&image)
+            );
+        }
+    }
+}
+// A previous cancel can leave an unpark token behind. Wait until the
+// actual idle deadline before resuming disk writes between drag events.
+fn idle_for_scan(current: &AtomicU64, id: u64, initial: bool) -> bool {
+    // Let startup settle. After a seek, resume within a frame so the
+    // decoder can cover nearby positions before the next jump.
+    let deadline = Instant::now() + Duration::from_millis(if initial { 100 } else { 12 });
+    while current.load(Ordering::Acquire) == id {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return true;
+        }
+        std::thread::park_timeout(remaining);
+    }
+    false
+}
+#[test]
+fn cancelled_scan_cannot_resume_from_a_stale_wake() {
+    std::thread::spawn(|| {
+        let current = AtomicU64::new(12);
+        assert!(!idle_for_scan(&current, 11, false));
+        std::thread::current().unpark();
+        let start = Instant::now();
+        assert!(idle_for_scan(&current, 12, true));
+        assert!(start.elapsed() >= Duration::from_millis(100));
+    })
+    .join()
+    .unwrap();
+}
+
 fn hint_due(target: f64, t: f64, last: f64) -> bool {
     // Always include a sample within 750 ms, even if the last coarse
     // update landed just outside the window.

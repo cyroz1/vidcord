@@ -30,7 +30,8 @@ pub(super) struct Frames {
     // PTS in Media Foundation ticks -> preceding decoded PTS and file offset.
     entries: Coverage,
     bytes: u64,
-    yuv: Vec<u8>,
+    appending: bool,
+    pub(super) yuv: Vec<u8>,
 }
 
 impl Frames {
@@ -55,6 +56,7 @@ impl Frames {
             size,
             entries,
             bytes: 0,
+            appending: true,
             yuv: vec![0; size[0] * size[1] * 3],
         })
     }
@@ -64,12 +66,13 @@ impl Frames {
             && !self.entries.0.lock().unwrap().contains_key(&pts)
     }
 
-    pub fn put(&mut self, previous: i64, pts: i64, data: &[u8]) {
-        if previous >= pts || data.len() != self.yuv.len() || !self.needs(pts) {
+    pub fn put(&mut self, previous: i64, pts: i64) {
+        if previous >= pts || !self.needs(pts) {
             return;
         }
-        if self.file.seek(SeekFrom::Start(self.bytes)).is_err()
-            || self.file.write_all(data).is_err()
+        // During a sequential scan only a lookup moves the file cursor.
+        if (!self.appending && self.file.seek(SeekFrom::Start(self.bytes)).is_err())
+            || self.file.write_all(&self.yuv).is_err()
         {
             self.bytes = LIMIT;
             return;
@@ -79,6 +82,7 @@ impl Frames {
             .lock()
             .unwrap()
             .insert(pts, (previous, self.bytes));
+        self.appending = true;
         self.bytes += self.yuv.len() as u64;
     }
 
@@ -87,6 +91,7 @@ impl Frames {
             return None;
         }
         let offset = self.entries.offset(t)?;
+        self.appending = false;
         self.file.seek(SeekFrom::Start(offset)).ok()?;
         self.file.read_exact(&mut self.yuv).ok()?;
         Some(&self.yuv)
@@ -121,12 +126,22 @@ mod tests {
             size: [1, 1],
             entries: Coverage::default(),
             bytes: 0,
+            appending: true,
             yuv: vec![0; 3],
         };
-        frames.put(0, 500_000, &[1, 2, 3]);
-        frames.put(0, 500_000, &[7, 8, 9]);
+        frames.yuv.copy_from_slice(&[1, 2, 3]);
+        frames.put(0, 500_000);
+        frames.yuv.copy_from_slice(&[7, 8, 9]);
+        frames.put(0, 500_000);
         assert_eq!(frames.get(0.05, [1, 1]), Some([1, 2, 3].as_slice()));
         assert!(frames.get(0.05, [2, 2]).is_none());
+        frames.yuv.copy_from_slice(&[4, 5, 6]);
+        frames.put(500_000, 1_000_000);
+        assert_eq!(frames.get(0.05, [1, 1]), Some([1, 2, 3].as_slice()));
+        frames.yuv.copy_from_slice(&[7, 8, 9]);
+        frames.put(1_000_000, 1_500_000);
+        assert_eq!(frames.get(0.1, [1, 1]), Some([4, 5, 6].as_slice()));
+        assert_eq!(frames.get(0.15, [1, 1]), Some([7, 8, 9].as_slice()));
         frames.file.set_len(0).unwrap();
         assert!(frames.get(0.05, [1, 1]).is_none());
         frames.bytes = LIMIT;

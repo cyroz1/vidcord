@@ -9,14 +9,11 @@ pub fn run() {
         .with_inner_size([463., 696.])
         .with_resizable(false)
         .with_maximize_button(false);
-    if let Ok(img) = image::load_from_memory(include_bytes!("../../public/icon.png")) {
-        let img = img.thumbnail(64, 64).into_rgba8();
-        viewport = viewport.with_icon(IconData {
-            width: img.width(),
-            height: img.height(),
-            rgba: img.into_raw(),
-        });
-    }
+    viewport = viewport.with_icon(IconData {
+        width: 64,
+        height: 64,
+        rgba: include_bytes!(concat!(env!("OUT_DIR"), "/icon.rgba")).to_vec(),
+    });
     #[cfg(feature = "glow")]
     eframe::run_native(
         "vidcord",

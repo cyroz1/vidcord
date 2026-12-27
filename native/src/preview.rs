@@ -23,6 +23,13 @@ use std::{
 fn frame_key(time: f64, fps: f64) -> i64 {
     ((time - 0.00001) * fps).ceil() as i64
 }
+// Each delivered frame needs one paint. A zero delay in egui schedules
+// a second settling paint as well. A positive sub-frame delay wakes the
+// event loop immediately after egui subtracts its predicted frame time.
+fn frame_ready(ctx: &Context) {
+    ctx.request_repaint_after(Duration::from_nanos(1));
+}
+
 fn command(tool: &str) -> Command {
     let mut cmd = Command::new(tool);
     #[cfg(windows)]
@@ -114,7 +121,7 @@ pub struct Preview {
     exact: bool,
     hint: Option<Receiver<(f64, ColorImage)>>,
     pub hint_time: Option<f64>,
-    thumbnails: VecDeque<(f64, ColorImage)>,
+    thumbnails: VecDeque<(f64, Arc<ColorImage>)>,
     settle: Option<Instant>,
     forward: Option<Forward>,
     #[cfg(windows)]
@@ -124,7 +131,7 @@ pub struct Preview {
     pub hardware: bool,
     #[cfg(windows)]
     fallback: bool,
-    cache: VecDeque<(i64, ColorImage)>,
+    cache: VecDeque<(i64, Arc<ColorImage>)>,
     pub texture: Option<TextureHandle>,
     pub at: f64,
     pub playing: bool,
@@ -134,7 +141,7 @@ pub struct Preview {
     pub sound: bool,
     pub track: Option<usize>,
     loop_audio: Option<LoopAudio>,
-    loop_frame: Option<(f64, ColorImage)>,
+    loop_frame: Option<(f64, Arc<ColorImage>)>,
 }
 impl Preview {
     pub fn capture_time(&self, c: &Clip) -> f64 {
@@ -226,7 +233,7 @@ impl Preview {
             ..Self::default()
         }
     }
-    fn show(&mut self, ctx: &Context, t: f64, image: ColorImage) {
+    fn show(&mut self, ctx: &Context, t: f64, image: impl Into<egui::ImageData>) {
         self.hint = None;
         self.hint_time = None;
         self.at = t;
@@ -234,7 +241,7 @@ impl Preview {
         self.last_frame = Some(t);
         self.present(ctx, image);
     }
-    fn present(&mut self, ctx: &Context, image: ColorImage) {
+    fn present(&mut self, ctx: &Context, image: impl Into<egui::ImageData>) {
         // The software renderer keys cached drawing by mesh and texture ID,
         // not by pixel contents. Replace just the video handle so the next
         // frame invalidates its mesh and egui releases the previous texture.
@@ -267,7 +274,7 @@ impl Preview {
         if self.thumbnails.len() >= 128 {
             self.thumbnails.pop_front();
         }
-        self.thumbnails.push_back((t, thumb));
+        self.thumbnails.push_back((t, Arc::new(thumb)));
     }
     pub fn poll(&mut self, ctx: &Context, clip: &Clip) {
         if let Some(deadline) = self.settle {
@@ -291,6 +298,8 @@ impl Preview {
         let Some(s) = &mut self.session else { return };
         match s.frames.try_recv() {
             Ok((t, image)) => {
+                // Share immutable pixels across the renderer, loop restart and seek history.
+                let image = Arc::new(image);
                 s.received = true;
                 self.hardware = s._decoder.is_none();
                 if (t - clip.start).abs() < 0.5 / clip.fps() {
@@ -653,7 +662,13 @@ impl Preview {
             use std::io::{BufRead, BufReader};
             let (tx, rx) = mpsc::sync_channel(64);
             std::thread::spawn(move || {
-                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                let mut reader = BufReader::new(stderr);
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    if !matches!(reader.read_line(&mut line), Ok(1..)) {
+                        break;
+                    }
                     if line.contains("showinfo") {
                         if let Some(pts) = line.split_once(" pts:").and_then(|(_, rest)| {
                             rest.split_whitespace().next()?.parse::<i64>().ok()
@@ -668,9 +683,18 @@ impl Preview {
             rx
         });
         std::thread::spawn(move || {
-            let mut bytes = vec![0; size[0] * size[1] * 4];
+            // FFmpeg outputs the same premultiplied RGBA layout as Color32.
+            // Read into the final allocation and reuse it when skipping a frame.
+            let mut pixels = vec![egui::Color32::TRANSPARENT; size[0] * size[1]];
             let mut last = -1.;
-            while pipe.read_exact(&mut bytes).is_ok() {
+            loop {
+                pixels.resize(size[0] * size[1], egui::Color32::TRANSPARENT);
+                if pipe
+                    .read_exact(bytemuck::cast_slice_mut(&mut pixels))
+                    .is_err()
+                {
+                    break;
+                }
                 let delta = if let Some(stamps) = &stamps {
                     let Ok(delta) = stamps.recv_timeout(Duration::from_secs(2)) else {
                         break;
@@ -690,12 +714,15 @@ impl Preview {
                     break;
                 }
                 if tx
-                    .send((t + delta, ColorImage::from_rgba_premultiplied(size, &bytes)))
+                    .send((
+                        t + delta,
+                        ColorImage::new(size, std::mem::take(&mut pixels)),
+                    ))
                     .is_err()
                 {
                     break;
                 }
-                ctx.request_repaint();
+                frame_ready(&ctx);
             }
             drop(tx);
             ctx.request_repaint();
@@ -881,7 +908,8 @@ mod tests {
             assert_eq!(p.hint_time, Some(14.9));
             assert_eq!(p.texture.as_ref().unwrap().size(), [4, 2]);
             assert!(!p.pending());
-            p.cache.push_back((p.key(&clip, 14.92), image.clone()));
+            p.cache
+                .push_back((p.key(&clip, 14.92), Arc::new(image.clone())));
             if release {
                 p.request(&ctx, &clip, 14.92, false, false);
             } else {
@@ -919,6 +947,12 @@ mod tests {
                 received: false,
             });
             p.poll(&ctx, &clip);
+            if n == 0 {
+                assert!(Arc::ptr_eq(
+                    &p.cache.back().unwrap().1,
+                    &p.loop_frame.as_ref().unwrap().1
+                ));
+            }
         }
         assert_eq!(p.cache.len(), 24);
         assert_eq!(p.cache.front().unwrap().0, 16);

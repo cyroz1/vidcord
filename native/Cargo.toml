@@ -40,6 +40,9 @@ same-file = "1"
 zbus = "6.9"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+[build-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+
 [dependencies.image]
 version="0.25"
 default-features=false
