@@ -21,6 +21,8 @@ static FFMPEG_AVAIL_CACHE: OnceLock<Mutex<Option<(bool, Instant)>>> = OnceLock::
 const FFMPEG_CACHE_TTL: Duration = Duration::from_secs(30);
 const COMMAND_PROBE_TIMEOUT: Duration = Duration::from_secs(4);
 
+pub const SETUP_GUIDE: &str = "https://github.com/cyroz1/vidcord/blob/main/docs/FFMPEG_SETUP.md";
+
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 pub struct FfmpegInstallResult {
@@ -782,7 +784,7 @@ pub async fn install_ffmpeg_dependency(opts: Option<FfmpegInstallOptions>) -> Ff
                                 "Get-Command ffmpeg; Get-Command ffprobe".to_string(),
                             ),
                             guide_url: Some(
-                                "https://github.com/cyroz1/vidcord/blob/main/FFMPEG_SETUP.md"
+                                SETUP_GUIDE
                                     .to_string(),
                             ),
                         }
@@ -795,20 +797,20 @@ pub async fn install_ffmpeg_dependency(opts: Option<FfmpegInstallOptions>) -> Ff
                         output.status.code().unwrap_or(-1)
                     ),
                     hint_command: Some("winget install Gyan.FFmpeg".to_string()),
-                    guide_url: Some("https://github.com/cyroz1/vidcord/blob/main/FFMPEG_SETUP.md".to_string()),
+                    guide_url: Some(SETUP_GUIDE.to_string()),
                 },
                 Ok(None) => FfmpegInstallResult {
                     status: "failed".to_string(),
                     message: "winget timed out after 10 minutes. Install FFmpeg manually from the setup guide."
                         .to_string(),
                     hint_command: Some("winget install Gyan.FFmpeg".to_string()),
-                    guide_url: Some("https://github.com/cyroz1/vidcord/blob/main/FFMPEG_SETUP.md".to_string()),
+                    guide_url: Some(SETUP_GUIDE.to_string()),
                 },
                 Err(err) => FfmpegInstallResult {
                     status: "failed".to_string(),
                     message: format!("Failed to run winget: {err}"),
                     hint_command: Some("winget install Gyan.FFmpeg".to_string()),
-                    guide_url: Some("https://github.com/cyroz1/vidcord/blob/main/FFMPEG_SETUP.md".to_string()),
+                    guide_url: Some(SETUP_GUIDE.to_string()),
                 },
             }
         }
@@ -855,19 +857,19 @@ pub async fn install_ffmpeg_dependency(opts: Option<FfmpegInstallOptions>) -> Ff
                         output.status.code().unwrap_or(-1)
                     ),
                     hint_command: Some("brew install ffmpeg".to_string()),
-                    guide_url: Some("https://github.com/cyroz1/vidcord/blob/main/FFMPEG_SETUP.md".to_string()),
+                    guide_url: Some(SETUP_GUIDE.to_string()),
                 },
                 Ok(None) => FfmpegInstallResult {
                     status: "failed".to_string(),
                     message: "brew install ffmpeg timed out after 10 minutes.".to_string(),
                     hint_command: Some("brew install ffmpeg".to_string()),
-                    guide_url: Some("https://github.com/cyroz1/vidcord/blob/main/FFMPEG_SETUP.md".to_string()),
+                    guide_url: Some(SETUP_GUIDE.to_string()),
                 },
                 Err(err) => FfmpegInstallResult {
                     status: "failed".to_string(),
                     message: format!("Failed to run brew: {err}"),
                     hint_command: Some("brew install ffmpeg".to_string()),
-                    guide_url: Some("https://github.com/cyroz1/vidcord/blob/main/FFMPEG_SETUP.md".to_string()),
+                    guide_url: Some(SETUP_GUIDE.to_string()),
                 },
             }
         }
@@ -896,7 +898,7 @@ pub async fn install_ffmpeg_dependency(opts: Option<FfmpegInstallOptions>) -> Ff
                     message: "Unsupported Linux package manager. Install ffmpeg manually."
                         .to_string(),
                     hint_command: None,
-                    guide_url: Some("https://github.com/cyroz1/vidcord/blob/main/FFMPEG_SETUP.md".to_string()),
+                    guide_url: Some(SETUP_GUIDE.to_string()),
                 };
             };
 
@@ -907,7 +909,7 @@ pub async fn install_ffmpeg_dependency(opts: Option<FfmpegInstallOptions>) -> Ff
                         "Linux install needs elevated privileges. Confirm to run the install command."
                             .to_string(),
                     hint_command: Some(format!("sudo {install_cmd}")),
-                    guide_url: Some("https://github.com/cyroz1/vidcord/blob/main/FFMPEG_SETUP.md".to_string()),
+                    guide_url: Some(SETUP_GUIDE.to_string()),
                 };
             }
 
@@ -945,7 +947,7 @@ pub async fn install_ffmpeg_dependency(opts: Option<FfmpegInstallOptions>) -> Ff
                                 "The install command finished, but FFmpeg is still not detected. If a terminal opened for your sudo password, complete the install there, or run the command manually."
                                     .to_string(),
                             hint_command: Some(format!("sudo {install_cmd}")),
-                            guide_url: Some("https://github.com/cyroz1/vidcord/blob/main/FFMPEG_SETUP.md".to_string()),
+                            guide_url: Some(SETUP_GUIDE.to_string()),
                         }
                     }
                 }
@@ -965,20 +967,20 @@ pub async fn install_ffmpeg_dependency(opts: Option<FfmpegInstallOptions>) -> Ff
                         status: "failed".to_string(),
                         message,
                         hint_command: failure_hint.clone(),
-                        guide_url: Some("https://github.com/cyroz1/vidcord/blob/main/FFMPEG_SETUP.md".to_string()),
+                        guide_url: Some(SETUP_GUIDE.to_string()),
                     }
                 }
                 Ok(None) => FfmpegInstallResult {
                     status: "failed".to_string(),
                     message: "Linux install command timed out after 10 minutes. If a terminal opened for your sudo password, finish it there and retry.".to_string(),
                     hint_command: failure_hint.clone(),
-                    guide_url: Some("https://github.com/cyroz1/vidcord/blob/main/FFMPEG_SETUP.md".to_string()),
+                    guide_url: Some(SETUP_GUIDE.to_string()),
                 },
                 Err(err) => FfmpegInstallResult {
                     status: "failed".to_string(),
                     message: format!("Could not elevate privileges: {err}. Install FFmpeg manually."),
                     hint_command: Some(format!("sudo {install_cmd}")),
-                    guide_url: Some("https://github.com/cyroz1/vidcord/blob/main/FFMPEG_SETUP.md".to_string()),
+                    guide_url: Some(SETUP_GUIDE.to_string()),
                 },
             }
         }

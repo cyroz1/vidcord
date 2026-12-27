@@ -25,28 +25,25 @@ filename, and artifact digest. See [release signing](RELEASE_SIGNING.md).
 
 The `.deb`, `.rpm`, and AppImage are built by the platform matrix. The Arch
 `vidcord-bin` package is made by repacking the matching `.deb` and declaring
-Arch-native dependencies; the Arch job runs for tagged releases. The workflow
-publishes public release files for `v*` tags. The platform build matrix also
-runs for app and packaging changes on the main/version branches and pull
-requests to provide CI artifacts; Arch package building and release/repository
-publication are tag-only.
+Arch-native dependencies. Branch CI builds all formats for both architectures
+and tests replacement of the published 7.9 packages. Only a release tag starts
+publication to GitHub Releases and the package repositories.
 
 ## Package dependencies and runtime
 
 | Format | Package metadata and runtime behavior |
 | --- | --- |
-| `.deb` | FFmpeg, XKB, XCB, Wayland and desktop utilities |
-| `.rpm` | FFmpeg, XKB, XCB, Wayland and desktop utilities. Enable a repository that provides FFmpeg first. |
-| `vidcord-bin` | FFmpeg, XKB, XCB, Wayland and desktop integration dependencies |
-| AppImage | System FFmpeg and FFprobe, plus FUSE on systems that require it |
+| `.deb` | FFmpeg, ALSA, XKB, XCB, Wayland and desktop utilities |
+| `.rpm` | FFmpeg, ALSA, XKB, XCB, Wayland and desktop utilities. Enable a repository that provides FFmpeg first. |
+| `vidcord-bin` | FFmpeg, ALSA, XKB, XCB, Wayland and desktop integration dependencies |
+| AppImage | Host FFmpeg, FFprobe, ALSA, XKB, X11 or Wayland and desktop utilities. Some hosts need FUSE. |
 
 Preview audio uses the default ALSA output. See the [FFmpeg setup guide](FFMPEG_SETUP.md).
 
 ## Open videos and folders from a Linux file manager
 
 Installed packages offer vidcord in file managers' Open With menu for supported
-video formats and folders. AppImages register the same options for the current
-user when first launched. To use it, right-click a supported video or folder and
+video formats and folders. For an AppImage, click the version in the footer and select **Add this executable to Open With for my account**. Existing vidcord-managed shortcuts refresh on launch. To use it, right-click a supported video or folder and
 choose **Open With → vidcord**. Supported video extensions are MP4, AVI, MOV,
 MKV, FLV, WMV, and WebM. Registration does not change the default application.
 
@@ -77,8 +74,11 @@ Use `arm64` for the Debian package, `aarch64` for the RPM package, and
 `aarch64` for the Arch package on ARM systems. These commands install the local
 package and resolve its dependencies without configuring the vidcord update
 repository. To upgrade a one-off installation, download and install the newer
-package manually. Without the repository, vidcord also checks GitHub and may
-offer its AppImage; that AppImage does not upgrade an installed native package.
+package in the same format. If 7.9 offers an AppImage, skip it and download
+the package directly. Starting with 8.0, the app looks for the matching signed
+package when installed at `/usr/bin/vidcord`. Install the downloaded file using
+the same command above with the exact filename. Never pass multiple versions
+to a wildcard install command.
 
 The repository setup commands below use `curl` to download the signing key. Minimal
 installations may not include it; install it from your distribution's normal
@@ -215,8 +215,7 @@ the app does not start a second copy automatically.
 
 APT, DNF, and pacman installations use their package manager when both the
 `vidcord` package and the official vidcord repository are configured. Without
-that repository, the in-app GitHub update flow remains enabled and downloads an
-AppImage; it does not upgrade a `.deb`, `.rpm`, or pacman package. Remove native
+that repository, 8.0 can download a verified standalone package for local installation. Remove native
 packages with the manager that installed them.
 
 Flatpak environments manage updates through Flatpak. This repository does not

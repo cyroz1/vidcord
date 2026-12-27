@@ -10,13 +10,11 @@ The browser runtime also uses `@ffmpeg/ffmpeg`, an MIT-licensed package from
 that repository. Its notices and source are available
 through the package distribution and repository.
 
-## Linux AppImage media runtime
+## Native desktop
 
-Linux AppImages bundle GStreamer 1.0 runtime components and the `base`, `good`,
-`bad`, and `libav` plugin packages so WebKitGTK can play local HTML video. GStreamer
-and its official plugin modules are licensed under LGPL 2.1; plugins that use
-external codec libraries retain those libraries' separate licenses. See the
-[GStreamer licensing FAQ](https://gstreamer.freedesktop.org/documentation/frequently-asked-questions/licensing.html)
-and the copyright files for the Ubuntu packages used to build each AppImage.
-This media runtime does not include the `ffmpeg` or `ffprobe` command-line
-programs required by the desktop app for probing and compression.
+The Rust editor uses [egui](https://github.com/emilk/egui), [winit](https://github.com/rust-windowing/winit)
+and [CPAL](https://github.com/RustAudio/cpal). See the [Cargo manifest](../native/Cargo.toml)
+and [lockfile](../native/Cargo.lock) for the dependency set. The desktop editor
+runs the host FFmpeg and FFprobe programs. Linux AppImages contain the native
+executable, desktop integration files, icons and AppImage runtime. The browser
+WebAssembly distribution described above is separate.

@@ -78,8 +78,10 @@ the corresponding 32-byte raw public key encoded as hex. Each detached update
 signature is 64 raw bytes, named `<installer filename>.sig`.
 
 Windows opens the verified NSIS installer; macOS opens the universal DMG.
-Linux downloads the architecture-specific AppImage, makes it executable, and
-reveals it for the user to replace and relaunch manually. The transfer allows
+Linux reveals the verified download in the file manager. AppImages are marked
+executable for manual replacement. Standalone 8.0 package installs without a
+configured repository select a signed package of the same format and CPU
+architecture for installation by the user’s package manager. The transfer allows
 60 seconds for response headers and each subsequent chunk, with a 512 MiB
 installer limit; progress can continue beyond a single minute overall. Release
 metadata reads also have bounded header and body waits. The installer is first

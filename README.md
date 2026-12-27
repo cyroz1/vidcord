@@ -61,6 +61,26 @@ desktop app uses Rust and egui. The browser editor uses React and FFmpeg WebAsse
   <img alt="License"      src="https://img.shields.io/badge/license-MIT-blue">
 </p>
 
+## Upgrading from 7.9
+
+8.0 replaces the desktop editor with a native Rust application. Finish exports
+and quit vidcord before replacing it. Keep your existing FFmpeg installation.
+You can use the same videos, output folders and saved presets.
+
+| Current installation | How to upgrade in place |
+| --- | --- |
+| Windows | Open the matching x64 or ARM64 setup from the updater or download page. Click **Install** using the same Windows account. |
+| macOS | Open the universal DMG, drag vidcord into the same Applications folder and choose **Replace**. Eject the disk image. |
+| Linux repository | Run your usual APT, DNF or pacman upgrade after the repository offers 8.0. |
+| Standalone DEB, RPM or Arch package | Download the same format and architecture and install it with the [original package manager](docs/LINUX_INSTALL.md#one-off-package-installation). The 7.9 updater can offer an AppImage, which would leave the installed package in place. |
+| AppImage | Make the new file executable, replace the old file at the same path and launch it. Keep the old filename if a shortcut uses it. |
+
+On the first launch without an existing native profile, vidcord imports
+compatible preferences and named presets. It leaves your original settings
+file intact. Check the version in the footer, open a familiar preset and try
+a short export. If the app still shows 7.9, check the path of your pinned
+shortcut or application launcher. See [upgrade troubleshooting](docs/UPGRADING.md).
+
 ![vidcord native desktop Compress mode with video preview, trim timeline, and Discord target controls](site/marketing-assets/window.png)
 
 > **At a glance** — Native desktop app at [vidcord.app](https://vidcord.app/) ·
@@ -153,8 +173,7 @@ and retry oversized results with safer bitrates and CPU fallback.
 - **Desktop folder imports** — drop a folder, choose one or more folders with **Add Folder**, or
   choose **Import folder in vidcord** from a Windows folder menu, **Open With → vidcord** in Finder,
   or **Open With → vidcord** in a Linux file manager. Linux packages register
-  video and folder associations at install; AppImages register the same per-user
-  Open With entry on first launch. vidcord scans subfolders up to a safety limit, shows scan progress,
+  video and folder associations at install; AppImage users can enable Open With in setup. vidcord scans subfolders up to a safety limit, shows scan progress,
   queues supported videos, reports skipped or unreadable items, and warns if results may be
   incomplete.
 - **Five Discord target profiles** covering current Discord tiers:
@@ -193,7 +212,7 @@ and retry oversized results with safer bitrates and CPU fallback.
   mix can therefore peak below 0 dB. Browser Advanced shows
   track choices when its media APIs expose them and otherwise keeps the first stream.
   Preview plays only the first selected track.
-- **Frame snapshots** — save the current frame as a full-resolution PNG with the preview overlay.
+- **Frame snapshots** — right-click the preview to copy a frame or save a full-resolution PNG.
   Desktop snapshots preserve the pixel dimensions of the selected frame or crop for PNGs up to
   128 MiB, and follow the configured output destination, completion action, and separate close-app
   setting; browser snapshots download through the browser.
@@ -232,8 +251,7 @@ and retry oversized results with safer bitrates and CPU fallback.
   window, use **Browse File** or **Add Folder**, choose vidcord from the folder
   context menu, pass command-line file arguments, or launch a second instance.
   macOS uses Finder's **Open With** menu; Linux packages register video and
-  folder associations at install, and AppImages add a per-user entry on first
-  launch. Selecting one video preserves the normal workflow;
+  folder associations at install, and AppImages refresh existing vidcord entries on launch. Selecting one video preserves the normal workflow;
   multiple videos activate Batch mode.
 - **Source details at import** — the desktop app shows resolution, frame rate,
   codec, average bitrate, and duration from FFprobe. The browser shows the
@@ -278,7 +296,7 @@ and retry oversized results with safer bitrates and CPU fallback.
   vidcord streams the matching installer to Downloads, validates its size and
   completeness, compares the bytes with GitHub's SHA-256 digest, verifies the
   independent Ed25519 release signature, and chooses an unused filename. Windows/macOS
-  open the installer; Linux reveals the executable AppImage for manual replacement.
+  open the installer; Linux reveals the matching package or executable AppImage.
   Installed Linux packages use APT, DNF, or pacman when the vidcord repository is configured.
 - **Desktop automated FFmpeg setup assistance** — Windows installers offer `winget`,
   and first launch prompts to install through the platform package manager.
@@ -363,8 +381,7 @@ encoder discovery, native output folders, Open With routing, saved settings
 presets, native completion actions, OS notifications, taskbar/Dock progress, or
 in-app installer updates. Linux packages use package-manager updates when both the package and vidcord repository
 are configured. One-off package installs without the repository keep GitHub update checks.
-On Linux, the verified download is an AppImage revealed for manual replacement; it does
-not upgrade an installed `.deb`, `.rpm`, or pacman package.
+On Linux, standalone 8.0 installs offer the same package format for manual installation. Portable installs offer an AppImage.
 Browser exports always use the browser download flow;
 the browser controls its download location and any download prompts. For large,
 long, unsupported, or memory-intensive sources—or when you need those desktop
@@ -415,8 +432,7 @@ desktop-only controls listed in the capability matrix removed.
 | ![Compressed video saved to the Downloads folder as name-vidcord.mp4](site/marketing-assets/file.png) | ![Windows File Explorer right-click menu with Open with vidcord entry on a video file](site/marketing-assets/context.png) | ![macOS Finder right-click menu with Open with vidcord entry on a video file](site/marketing-assets/finder.png) |
 
 On Linux, right-click a supported video and choose **Open With → vidcord**.
-Native packages register video and folder associations at install; AppImages
-add a per-user entry on first launch.
+Native packages register video and folder associations at install; AppImage users can register from **Updates and setup**.
 
 ![Dolphin file manager Open With submenu with vidcord selected for a video file](site/marketing-assets/linux-open-with.png)
 
@@ -549,7 +565,7 @@ preserve the full selection.
    Finder or a Linux file manager, or click **Browse File** or **Add Folder**.
    Use **Paste Video** for a copied clip or **Latest Recording** to find a capture.
    Linux packages register video and folder associations at install; AppImages
-   add a per-user Open With entry on first launch. Folder imports scan
+   refresh existing vidcord Open With entries on launch. Folder imports scan
    subfolders up to a safety limit, show progress, and report skipped files,
    linked folders, or unreadable items. If a large scan reaches the limit,
    vidcord warns that its results may be incomplete.
@@ -640,9 +656,10 @@ encoders, and prefers the first available H.264 hardware encoder on a new
 installation. A saved encoder choice, including CPU, remains unchanged.
 Advanced mode can accept any FFmpeg video encoder string; the **Encoders**
 dialog shows what your installed FFmpeg exposes. Hardware jobs use
-hardware-assisted decoding only where the platform policy makes it worthwhile;
-Windows and macOS keep the decode path in software to avoid extra GPU transfer
-overhead. Failed hardware encoder paths retain the CPU fallback.
+compatible hardware decode and scaling paths for supported inputs and devices.
+Cropping, frame-rate conversion or tone mapping can require software filters.
+The editor can retry with software decoding or CPU encoding.
+See [GPU export](native/README.md#gpu-export) for eligibility and hardware coverage.
 
 | Vendor / Platform | Encoder                                  | Notes                                                      |
 | ----------------- | ---------------------------------------- | ---------------------------------------------------------- |
@@ -665,7 +682,7 @@ right VAAPI device, and sets `LIBVA_DRIVER_NAME=radeonsi` for AMD systems.
 | [Rust](https://rustup.rs)                  | stable (2021 edition) | `rustup default stable`                                                                                    |
 | [Node.js](https://nodejs.org)              | `^20.19` or `>=22.13` | see `package.json` engines                                                                                 |
 | [FFmpeg](https://ffmpeg.org/download.html) | any recent            | required on `PATH` for the native desktop runtime; not needed for the browser build                        |
-| **Linux extras** | — | See the dependencies in the [native workflow](.github/workflows/native.yml) |
+| **Linux extras** | — | See [native dependencies](.github/workflows/native.yml). Packaging also uses rpm, dpkg-deb, desktop-file-utils, zsync and curl. |
 | **Windows extras** | — | MSVC C++ build tools and Windows SDK |
 
 ### Run the dev build
@@ -691,7 +708,7 @@ npm run native:package -- x86_64-pc-windows-msvc
 The example builds the Windows x64 installer on Windows. Use the matching
 target from the [build matrix](.github/workflows/build.yml) on other hosts.
 Installers land in `native/target/installer/<target>/release/bundle/`.
-The locked Tauri CLI supplies package templates. The executable runs without a WebView.
+The locked Tauri CLI supplies Windows and Mac installer templates only. Linux uses dpkg-deb, rpmbuild and appimagetool directly. The executable runs without a WebView.
 
 ### Quality gates
 
@@ -699,9 +716,9 @@ The locked Tauri CLI supplies package templates. The executable runs without a W
 npm run lint                                            # eslint src
 npm run typecheck                                       # tsc --noEmit
 npm test                                                # vitest
-npm run build                                           # desktop frontend; skips the browser encoder build
-npm run bundle:check                                    # desktop bundle budgets
-npm run version:check                                   # package, locks, Tauri, site versions
+npm run build                                           # Vite browser editor
+npm run bundle:check                                    # browser bundle budgets
+npm run version:check                                   # package, locks, installer and site versions
 npm run assets:check                                    # canonical assets + video extension parity
 npm ci --prefix tools/tauri-cli --prefer-offline --no-audit --fund=false
 npm run build-tools:check                               # minimal Tauri CLI lock integrity
@@ -721,22 +738,15 @@ asset, lint, typecheck, test, build-tool integrity, artifact provenance, and
 build checks. Site Checks validates root HTML formatting, JSON-LD, sitemap,
 asset layout, versions, and Cloudflare size limits. Site Browser Build separately
 rebuilds the browser bundle and verifies committed output (decompressed bytes
-for WASM). Both site workflows run on matching changes to `main` or PRs targeting
-`main`; app and E2E checks also cover version branches. Marketing-only changes
-under `site/` also run the browser build. Keep new Rust
-code warning-clean. The End-to-End UI Tests workflow exercises the browser demo
-and the native app on Linux, macOS, and Windows. See
-[`scripts/e2e/README.md`](scripts/e2e/README.md) for local setup and commands.
+for WASM). The site workflows also run on native-rust and version branches.
+Run the [browser scenarios](scripts/e2e/README.md) with `npm run e2e:web`.
+The native workflow exercises desktop media and window behavior.
 
 ### Build profiles
 
-- `release` — LTO, `codegen-units = 1`, `strip`, `panic = abort`. Used for
-  tagged `v*` releases.
-- `ci` — inherits `release` with `lto = false`, `codegen-units = 4`,
-  `opt-level = 1`. Used by non-tag CI builds for speed.
-- `dev.package."*"` — third-party deps built at `opt-level = 1` so FFmpeg
-  stderr parsing and regex stay responsive in `tauri dev` while our own
-  crate stays unoptimised for fast incremental compiles.
+Branch and tagged installers both use Cargo’s locked release build with
+optimization level 2 and stripped symbols. Development builds optimize
+dependencies at level 1. See [native/Cargo.toml](native/Cargo.toml).
 
 ### CI / releases
 
@@ -760,10 +770,9 @@ the matching `CHANGELOG.md` section. See
 ## Troubleshooting
 
 **Desktop app says "FFmpeg not found" after installing it.**
-Use **Retry** in vidcord. On Windows, the app checks the standard WinGet
-aliases and `Gyan.FFmpeg` package directory directly. On ARM64, it also checks
-`C:\ffmpeg` for a native build. For other install methods, quit vidcord fully
-and relaunch it so the new `PATH` is loaded; if a newly opened terminal cannot
+Click the version in the footer, open **FFmpeg setup** and choose **Check again**.
+On Windows, vidcord checks WinGet installations. Use **Choose trusted FFmpeg folder…**
+for manual installations. If you changed PATH, restart vidcord. If a new terminal cannot
 run both `ffmpeg -version` and `ffprobe -version`, repair the install or its
 PATH entry using the [setup guide](docs/FFMPEG_SETUP.md).
 
@@ -785,13 +794,14 @@ Shouldn't happen — every FFmpeg invocation sets `CREATE_NO_WINDOW`
 
 **Where do settings live?**
 
-| OS      | Path                                                  |
-| ------- | ----------------------------------------------------- |
-| Windows | `%LOCALAPPDATA%\vidcord\settings.json`                |
-| macOS   | `~/Library/Application Support/vidcord/settings.json` |
-| Linux   | `~/.local/share/vidcord/settings.json`                |
+| OS | Native settings | 7.9 settings and current log directory |
+| --- | --- | --- |
+| Windows | `%APPDATA%\vidcord-native\settings.json` | `%LOCALAPPDATA%\vidcord` |
+| macOS | `~/Library/Application Support/vidcord-native/settings.json` | `~/Library/Application Support/vidcord` |
+| Linux | `~/.config/vidcord-native/settings.json` | `~/.local/share/vidcord` |
 
-Logs live alongside `settings.json` as `vidcord.log` (rotated at 5 MB).
+Linux respects XDG configuration and data directory overrides.
+The log file is `vidcord.log` and rotates at 5 MB.
 The browser editor stores only its lightweight current settings in browser
 storage and has no named settings-preset records.
 
@@ -868,8 +878,7 @@ is built by this repository.
 
 Linux packages update through APT, DNF, or pacman when both the package and
 vidcord repository are configured. One-off package installs without that
-repository keep GitHub checks; their Linux download is an AppImage, which does
-not upgrade the installed native package. For Windows, macOS, and AppImage installs, when an
+repository offer the corresponding signed DEB, RPM or Arch file for local installation. For Windows, macOS, and AppImage installs, when an
 update is available the desktop app offers the matching installer and keeps the
 GitHub release page as a fallback. After you approve the download, it fetches
 that exact release tag even if a newer release appears before installation
@@ -877,7 +886,7 @@ begins, and refuses a release that is not newer than the installed version.
 It streams the installer to Downloads, enforces size and completeness limits,
 compares the bytes with the SHA-256 digest published in GitHub release
 metadata, verifies the pinned independent Ed25519 release signature, and only
-then gives the installer an unused filename and opens it on Windows/macOS. Linux reveals the executable AppImage for manual replacement. This independent
+then gives the installer an unused filename and opens it on Windows/macOS. Linux reveals the matching package or executable AppImage. This independent
 release signature does not replace platform code signing.
 
 ### What are Discord's video upload size limits?
@@ -960,8 +969,7 @@ export, and incompatible stream-copy inputs fall back to normal compression.
 ### Does vidcord work on Linux and Wayland?
 
 Yes. vidcord ships APT, RPM, and pacman packages for x86_64 and aarch64, and an
-`.AppImage` for both Linux architectures. It is
-tested on GNOME, KDE Plasma, LXQt, Sway, and Hyprland on both X11 and Wayland.
+`.AppImage` for both Linux architectures. The native window supports X11 and Wayland.
 Hardware-accelerated encoding uses VAAPI via
 `/dev/dri/renderD*`. Preview uses host FFmpeg.
 
@@ -984,11 +992,9 @@ while offline.
 - Browser edition: a modern browser with WebAssembly, local file access, and
   support for the selected video's container and codec; each selected input is
   limited to 512 MB.
-- Windows 10 or 11 (x86_64 or aarch64) with the WebView2 Runtime
-  (pre-installed on Windows 11).
+- Windows 10 or 11 (x86_64 or aarch64).
 - macOS 11 (Big Sur) or newer, Intel or Apple Silicon.
-- Linux with `glibc` and WebKit2GTK 4.1 (almost every modern desktop
-  distribution).
+- Linux with glibc, ALSA, X11 or Wayland and [native dependencies](docs/LINUX_INSTALL.md#package-dependencies-and-runtime).
 - Disk space for the desktop app and FFmpeg; exact sizes vary substantially by
   platform and package source. The browser edition also needs enough browser
   memory for the selected video and the WebAssembly encoder.
@@ -1013,10 +1019,8 @@ Issues and PRs are welcome. Before opening a PR:
    declaration must stay aligned. A `vX.Y` tag push triggers the public release
    pipeline; changing version fields alone does not publish a release.
 
-Read [AGENTS.md](AGENTS.md) for the architectural invariants you're
-expected not to break (Tauri command registration, blocking work and
-`spawn_blocking`, the three file-open delivery paths, Linux env shims for
-KDE / LXQt / Sway / Hyprland, cache invalidation rules).
+Read [AGENTS.md](AGENTS.md) and [the architecture guide](docs/ARCHITECTURE.md)
+for editor state, background jobs, file handling and verification.
 
 ## License
 
@@ -1030,8 +1034,8 @@ distribution for the corresponding notices.
 ## Acknowledgements
 
 - [FFmpeg](https://ffmpeg.org/) — the actual video compression.
-- [Tauri](https://tauri.app/) — cross-platform desktop shell.
-- [React](https://react.dev/) + [Vite](https://vitejs.dev/) — frontend.
+- [egui](https://github.com/emilk/egui) and [winit](https://github.com/rust-windowing/winit) power the native desktop UI.
+- [React](https://react.dev/) + [Vite](https://vitejs.dev/) — browser editor.
 - [YABDP4Nitro](https://github.com/riolubruh/YABDP4Nitro) — documented the
   Discord Clips size-limit quirk that the 100 MB preset targets.
 

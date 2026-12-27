@@ -3,8 +3,8 @@
 The native Rust editor uses egui and system FFmpeg. The browser editor lives in `src/web`. Settings live separately in
 `vidcord-native/settings.json` under the OS configuration directory.
 
-**The native app is substantially lighter at idle.** The 24-second sample finished
-in about one second on both frontends. Tauri still seeks faster to distant positions. See [the measurements and reproduction steps](BENCHMARKS.md).
+See the [upgrade guide](../docs/UPGRADING.md) for 7.9 settings and the
+[benchmark notes](BENCHMARKS.md) for measurements by build and hardware.
 
 ## Run
 
@@ -126,9 +126,9 @@ import scan.
 Release preserves a matching in-flight seek or requests the final position.
 Full-resolution PNG capture and exports always read the source video.
 
-## Side-by-side Windows screenshots
+## Historical Windows layout references
 
-The reference is the 8.0 WebView client. The native column shows the running
+The layout regression test uses the earlier WebView prototype as a reference. The native column shows the running
 Rust window. Both use Windows dark mode at 125% scaling with a generated FFmpeg
 test clip. Captures exclude OS decorations. Open an image to compare at full
 size. The Compress clients are both 578 × 869 physical pixels. The native
@@ -147,7 +147,7 @@ The software layout tests cover 100%, 125%, 150% and 200% scale factors.
 | ![Batch in Tauri](screenshots/tauri-batch.png)               | ![Batch in Rust](screenshots/native-batch.png)               |
 | ![Empty in Tauri](screenshots/tauri-empty.png)               | ![Empty in Rust](screenshots/native-empty.png)               |
 
-## Remaining differences
+## Runtime behavior and hardware checks
 
 - The flat controls retain native styling. The software window uses AccessKit
   for assistive technology. Short monitors shrink the preview before reducing

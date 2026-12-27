@@ -14,8 +14,12 @@ up to 12 files, and the browser controls the download location. See the
 [README browser capability matrix](../README.md#browser-and-desktop-capability-matrix)
 for the complete browser/desktop boundary.
 
-The desktop app requires FFmpeg to be installed and available on your system
-`PATH`. Follow the steps for your platform below.
+If you are [upgrading from 7.9](UPGRADING.md), keep your working FFmpeg installation.
+The native editor uses FFmpeg and FFprobe for media information, preview and export.
+Click the version in the footer, choose **FFmpeg setup** and select **Check again**.
+Install both tools on PATH or choose a trusted installation folder on Windows.
+On Linux, the DEB, RPM and Arch packages declare FFmpeg as a dependency.
+The portable AppImage uses the host tools.
 
 If FFmpeg is missing, the desktop app can help install it without bundling
 FFmpeg binaries:
@@ -39,11 +43,11 @@ and run:
 winget install Gyan.FFmpeg
 ```
 
-When the command finishes, return to vidcord and use **Retry**. vidcord also
+When the command finishes, return to vidcord and use **Check again**. vidcord also
 checks WinGet's FFmpeg installation directory directly, so a Windows restart
 should not be necessary. Manual installs outside WinGet are handled as
 described under ARM64 below: vidcord does not search drive-root folders on
-its own, so point it at the folder with **Choose folder…** or add the folder
+its own, so point it at the folder with **Choose trusted FFmpeg folder…** or add the folder
 to PATH.
 
 > `winget` is built into Windows 10 (1809+) and Windows 11. If it's not available, [download winget here](https://aka.ms/getwinget).
@@ -62,12 +66,12 @@ download the community build manually:
    - Click **New** and enter `C:\ffmpeg`
    - Click **OK** on all dialogs, then restart your PC
 
-If you completed step 4, returning to vidcord and choosing **Retry** is
+If you completed step 4, returning to vidcord and choosing **Check again** is
 all you need. To skip the PATH edit and the restart, instead tell vidcord
-where the binaries live: in the app's FFmpeg-missing banner, choose
-**Choose folder…** and select the folder (for example `C:\ffmpeg`, or the
+where the binaries live: open **FFmpeg setup**, then choose
+**Choose trusted FFmpeg folder…** and select the folder (for example `C:\ffmpeg`, or the
 extracted folder that contains the `bin` folder). vidcord remembers the
-folder and checks it directly on **Retry** and on later launches. vidcord
+folder and checks it directly on **Check again** and on later launches. vidcord
 deliberately does not search `C:\ffmpeg` or other drive-root folders by
 itself: those locations can be written by any local account, and checking
 them means running whatever binaries are found there.

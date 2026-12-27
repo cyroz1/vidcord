@@ -1000,6 +1000,9 @@ impl Editor {
         });
         if !self.busy && !ui.ctx().egui_wants_keyboard_input() && self.panel.is_empty() {
             let key = |k| ui.input(|i| i.key_pressed(k));
+            if key(Key::S) && ui.input(|i| i.modifiers.command && i.modifiers.shift) {
+                self.snapshot(false);
+            }
             if key(Key::Space) {
                 self.toggle()
             }
@@ -1186,10 +1189,11 @@ impl Editor {
             }
             ui.collapsing("Keyboard shortcuts", |ui| {
                 ui.label("Space   Play / pause     I / O   In / out");
-                ui.label(", / .   Step 1/30 s     J / K   Go to In / Out");
+                ui.label(", / .   Step one frame     J / K   Go to In / Out");
                 ui.label("[ / ]   Expand trim     R / U   Reset trim");
                 ui.label("Shift + arrow   Nudge active handle");
                 ui.label("Ctrl/Cmd + Z   Undo     Add Shift to redo");
+                ui.label("Ctrl/Cmd + Shift + S   Save frame as PNG");
             });
         });
         if let Some(c) = self.clips.get_mut(self.index) {
@@ -1935,7 +1939,7 @@ impl Editor {
                             self.check_tools(Some(folder))
                         }
                     }
-                    if ui.button("Setup guide").clicked(){let _=open::that_detached("https://github.com/cyroz1/vidcord/blob/8.0/docs/FFMPEG_SETUP.md");}
+                    if ui.button("Setup guide").clicked(){let _=open::that_detached(crate::encoders::SETUP_GUIDE);}
                 }
                 "Feedback"=>{
                     ui.label("Describe what happened. Sending a report includes recent vidcord log lines, which may contain file paths, plus your OS and app version.");

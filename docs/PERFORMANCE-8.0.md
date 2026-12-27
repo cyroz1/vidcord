@@ -1,5 +1,8 @@
 # 8.0 performance audit
 
+> Historical WebView measurements. For the shipping Rust editor see
+> [native benchmarks](../native/BENCHMARKS.md) and [architecture](ARCHITECTURE.md).
+
 The baseline is [fb15845](https://github.com/cyroz1/vidcord/commit/fb158450959e36edcdf5428e66fc6404c9095a2d).
 Measurements used Windows, Node 26.5.0, and a machine reporting 16 logical processors.
 The Windows measurements below cover startup, CPU, memory, playback,
@@ -19,40 +22,40 @@ Run `npm ci`, `npm run build`, and `npm run bundle:check` at each revision.
 These totals include the Vite update. The previous installer already excluded
 the browser assets. The 62.4 MiB saving is intermediate build output.
 
-- [Build entry](../scripts/build-desktop.mjs) excludes the web editor before Vite
+- [Build entry](https://github.com/cyroz1/vidcord/blob/9eb0f6b6bf33b86697f6b8bf7141071d941217f7/scripts/build-desktop.mjs) excludes the web editor before Vite
   traverses imports. The hosted build retains its dynamic encoder import. Keep the
   post-build guard and check both bundles when changing chunk boundaries.
-- [Window fitting](../src/hooks/useDesktopWindowSizing.ts) reads three native
+- [Window fitting](https://github.com/cyroz1/vidcord/blob/9eb0f6b6bf33b86697f6b8bf7141071d941217f7/src/hooks/useDesktopWindowSizing.ts) reads three native
   values per normal pass, down from four. Inner size is a fallback. Twenty move
   events spaced 16 ms apart produce one fit after the last event in the hook test.
   Scale, content, and viewport changes still schedule immediately. A fit still
   clones the control tree for intrinsic width and height, with additional passes
   on short screens. Profile those passes with the queue and dialogs open before
   caching dimensions across layout changes.
-- [Preview](../src/components/PreviewPane.tsx) uses native media events, queued
+- [Preview](https://github.com/cyroz1/vidcord/blob/9eb0f6b6bf33b86697f6b8bf7141071d941217f7/src/components/PreviewPane.tsx) uses native media events, queued
   seeks and a separate full-resolution snapshot path. Desktop playhead motion is
   already coalesced by animation frame. A zero-width track now skips the seek.
-  [Loopback preview](../src-tauri/src/preview_source.rs) bounds active requests
+  [Loopback preview](https://github.com/cyroz1/vidcord/blob/9eb0f6b6bf33b86697f6b8bf7141071d941217f7/src-tauri/src/preview_source.rs) bounds active requests
   at eight and source registrations at sixteen.
 
 ## Native processing and services
 
 | Path                                                                                                                                             | Findings and remaining measurements                                                                                                                                                                                                                                                                                  |
 | ------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Import and output](../src-tauri/src/commands/files.rs)                                                                                          | Folder traversal stops at 100,000 entries. Cross-volume publication can require a full copy. Measure that separately from encoding, retaining atomic publication and cancellation cleanup.                                                                                                                           |
-| [FFprobe](../src-tauri/src/ffmpeg.rs) and [encoder discovery](../src-tauri/src/ffmpeg/encoders.rs)                                               | Concurrent probes share work. The metadata cache holds 32 entries. Four lossless entries share a 100,000-keyframe budget. Compare cold and warm opens separately.                                                                                                                                                    |
-| [FFmpeg jobs](../src-tauri/src/commands/compression.rs)                                                                                          | Concurrent software jobs already split the CPU thread budget. Diagnostics retain at most 200 lines and 256 KiB. Normal progress events are spaced by 250 ms with a completion exception. Measure decoding, normalization, sample passes and size retries separately before changing encoding quality or concurrency. |
-| [React progress](../src/hooks/useCompression.ts) and [settings](../src/hooks/useSettings.ts)                                                     | Progress uses frame batching with a hidden-window timeout. Saves are debounced. Preserve cancellation ownership and the final settings flush on exit.                                                                                                                                                                |
-| [Updates](../src-tauri/src/commands/updates.rs), [reports](../src-tauri/src/commands/feedback.rs) and [Worker](../workers/feedback/src/index.js) | Installer downloads have a 512 MiB limit. Report retention is capped at three and the Worker limits bodies to 256 KiB. No changes to signing, notifications, publication or report delivery.                                                                                                                         |
+| [Import and output](https://github.com/cyroz1/vidcord/blob/9eb0f6b6bf33b86697f6b8bf7141071d941217f7/src-tauri/src/commands/files.rs)                                                                                          | Folder traversal stops at 100,000 entries. Cross-volume publication can require a full copy. Measure that separately from encoding, retaining atomic publication and cancellation cleanup.                                                                                                                           |
+| [FFprobe](https://github.com/cyroz1/vidcord/blob/9eb0f6b6bf33b86697f6b8bf7141071d941217f7/src-tauri/src/ffmpeg.rs) and [encoder discovery](https://github.com/cyroz1/vidcord/blob/9eb0f6b6bf33b86697f6b8bf7141071d941217f7/src-tauri/src/ffmpeg/encoders.rs)                                               | Concurrent probes share work. The metadata cache holds 32 entries. Four lossless entries share a 100,000-keyframe budget. Compare cold and warm opens separately.                                                                                                                                                    |
+| [FFmpeg jobs](https://github.com/cyroz1/vidcord/blob/9eb0f6b6bf33b86697f6b8bf7141071d941217f7/src-tauri/src/commands/compression.rs)                                                                                          | Concurrent software jobs already split the CPU thread budget. Diagnostics retain at most 200 lines and 256 KiB. Normal progress events are spaced by 250 ms with a completion exception. Measure decoding, normalization, sample passes and size retries separately before changing encoding quality or concurrency. |
+| [React progress](https://github.com/cyroz1/vidcord/blob/9eb0f6b6bf33b86697f6b8bf7141071d941217f7/src/hooks/useCompression.ts) and [settings](https://github.com/cyroz1/vidcord/blob/9eb0f6b6bf33b86697f6b8bf7141071d941217f7/src/hooks/useSettings.ts)                                                     | Progress uses frame batching with a hidden-window timeout. Saves are debounced. Preserve cancellation ownership and the final settings flush on exit.                                                                                                                                                                |
+| [Updates](https://github.com/cyroz1/vidcord/blob/9eb0f6b6bf33b86697f6b8bf7141071d941217f7/src-tauri/src/commands/updates.rs), [reports](https://github.com/cyroz1/vidcord/blob/9eb0f6b6bf33b86697f6b8bf7141071d941217f7/src-tauri/src/commands/feedback.rs) and [Worker](https://github.com/cyroz1/vidcord/blob/9eb0f6b6bf33b86697f6b8bf7141071d941217f7/workers/feedback/src/index.js) | Installer downloads have a 512 MiB limit. Report retention is capped at three and the Worker limits bodies to 256 KiB. No changes to signing, notifications, publication or report delivery.                                                                                                                         |
 
 ## Browser playback and export
 
-- [Timeline](../src/web/WebTrimTimeline.tsx) reads layout and seeks once per
+- [Timeline](https://github.com/cyroz1/vidcord/blob/9eb0f6b6bf33b86697f6b8bf7141071d941217f7/src/web/WebTrimTimeline.tsx) reads layout and seeks once per
   animation frame during motion. Release commits its own position immediately.
-  [Paused previews](../src/previewFrame.ts) reuse a canvas up to 960 pixels
+  [Paused previews](https://github.com/cyroz1/vidcord/blob/9eb0f6b6bf33b86697f6b8bf7141071d941217f7/src/previewFrame.ts) reuse a canvas up to 960 pixels
   on the long side, removing synchronous JPEG encoding and image decoding.
 - The first Chromium compression stalled on the six-second fixture. With the
-  [worker changes](../src/web/ffmpegEngine.ts) and updated build dependencies,
+  [worker changes](https://github.com/cyroz1/vidcord/blob/9eb0f6b6bf33b86697f6b8bf7141071d941217f7/src/web/ffmpegEngine.ts) and updated build dependencies,
   the suite completed real MP4, lossless, GIF, WebP, audio and batch exports.
   Isolated pages cap decoder and filter threads at four each and x264 at eight,
   subject to hardware concurrency. These settings bound FFmpeg work within the
@@ -60,7 +63,7 @@ the browser assets. The 62.4 MiB saving is intermediate build output.
 - A test sends 1,000 progress callbacks without scheduling another timeout.
   The existing timer checks the current silence deadline. The first complete
   speed sample bypasses both detail throttles so short trims can show progress.
-- [Export retries](../src/web/webExporter.ts) may retain a successful candidate
+- [Export retries](https://github.com/cyroz1/vidcord/blob/9eb0f6b6bf33b86697f6b8bf7141071d941217f7/src/web/webExporter.ts) may retain a successful candidate
   while encoding a better fit. Budget for the worker heap, candidate, new output
   and download Blob when measuring long clips. A mobile viewport with CPU
   throttling exercises the flow but cannot establish a physical phone's memory limit.
@@ -76,7 +79,7 @@ checks were deferred. The machine and filesystem caches stayed warm.
 
 Build the instrumented executable from the repository root with
 `npm run tauri -- build --no-bundle --config src-tauri/tauri.e2e.conf.json --features e2e`.
-Use the [desktop runner](../scripts/e2e/run-desktop.mjs) for the driver
+Use the [desktop runner](https://github.com/cyroz1/vidcord/blob/9eb0f6b6bf33b86697f6b8bf7141071d941217f7/scripts/e2e/run-desktop.mjs) for the driver
 connection pattern. Set a unique `VIDCORD_E2E_DATA_DIR` and
 `WEBVIEW2_USER_DATA_FOLDER` for each launch. Generate the fixture with
 
