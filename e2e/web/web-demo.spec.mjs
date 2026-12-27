@@ -141,6 +141,9 @@ test("browser demo controls, all export modes, batch, and real output files", as
   await page.getByRole("button", { name: "Zoom timeline in" }).click();
   await page.getByRole("button", { name: "Zoom timeline out" }).click();
   await page.getByRole("button", { name: "Reset timeline zoom to 1x" }).click();
+  await expect(timelineOptions).toBeVisible();
+  await timelineOptions.getByText("Keyboard shortcuts").click();
+  await expect(timelineOptions.getByText("Step a frame")).toBeVisible();
   const optionsButton = page.getByRole("button", { name: "More trim options" });
   await page.keyboard.press("Escape");
   await expect(optionsButton).toHaveAttribute("aria-expanded", "false");
@@ -172,6 +175,7 @@ test("browser demo controls, all export modes, batch, and real output files", as
 
   // GIF target, frame-rate, crop selectors, and actual animated output.
   await page.getByRole("button", { name: "GIF", exact: true }).click();
+  await expect(page.locator(".web-preview-frame video")).toHaveJSProperty("muted", true);
   await page.getByLabel("Target size").selectOption("5");
   await page.getByLabel("FPS").selectOption("15");
   await page.getByLabel("Crop").selectOption({ index: 0 });
@@ -304,7 +308,8 @@ test("merges selected audio tracks into one stream in Advanced mode", async ({ p
   await expect(picker).toBeVisible();
   await expect(page.getByRole("checkbox", { name: "Track 1" })).toBeChecked();
   const secondTrack = page.getByRole("checkbox", { name: "Track 2" });
-  await expect(secondTrack).not.toBeChecked();
+  await expect(secondTrack).toBeChecked();
+  await secondTrack.uncheck();
   await secondTrack.check();
   await page.getByRole("button", { name: "Peak-normalize audio to 0 dB" }).click();
 

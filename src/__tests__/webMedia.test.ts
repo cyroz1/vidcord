@@ -4,6 +4,7 @@ import {
   estimateAverageBitrateKbps,
   estimateVideoBitrateKbps,
   inferBrowserAudioMetadata,
+  normalizeBrowserAudioTrackIndices,
   isBrowserFileSizeSupported,
   isMobileDevice,
   MAX_BROWSER_INPUT_BYTES,
@@ -91,4 +92,19 @@ describe("browser media metadata helpers", () => {
     expect(isMobileDevice()).toBe(false);
     vi.unstubAllGlobals();
   });
+});
+
+it("keeps manual track choices independent of the 20% automatic threshold", () => {
+  const tracks = [100, 119].map((sizeBytes, index) => ({
+    index,
+    sizeBytes,
+    label: "",
+    language: "",
+  }));
+  const meta = { hasAudio: true, audioTracks: tracks };
+  expect(normalizeBrowserAudioTrackIndices(null, meta)).toEqual([0]);
+  tracks[1].sizeBytes = 120;
+  expect(normalizeBrowserAudioTrackIndices(null, meta)).toEqual([1]);
+  expect(normalizeBrowserAudioTrackIndices([0], meta)).toEqual([0]);
+  expect(normalizeBrowserAudioTrackIndices([0], meta, true)).toEqual([]);
 });

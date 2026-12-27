@@ -3493,3 +3493,105 @@
   border-inline-start: 2px solid currentColor;
   padding-inline-start: 10px;
 }
+
+.web-notice {
+  top: 16px;
+  right: 16px;
+  bottom: auto;
+  max-width: min(340px, calc(100vw - 32px));
+  z-index: 200;
+}
+.web-editor-column .web-preview-frame {
+  border-radius: 12px;
+  overflow: hidden;
+  isolation: isolate;
+  clip-path: inset(0 round 12px);
+}
+.web-editor-column select,
+.web-editor-column option,
+.web-trim-options-panel select {
+  font-size: 14px;
+  min-height: 34px;
+}
+.web-trim-toolbar {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.web-trim-mini-btn {
+  min-height: 32px;
+  font-size: 13px;
+}
+.web-trim-mini-btn.web-trim-icon-btn {
+  width: 32px;
+}
+.web-trim-options-panel {
+  width: min(306px, calc(100vw - 48px));
+  max-height: min(480px, 60dvh);
+  overflow: auto;
+  padding: 14px;
+  font-size: 14px;
+  border-radius: 12px;
+  line-height: 1.5;
+}
+.web-trim-options-panel button {
+  font-size: 13px;
+  min-height: 32px;
+}
+.web-keys {
+  border-top: 1px solid var(--web-border);
+  margin-top: 10px;
+  padding-top: 8px;
+}
+.web-keys summary {
+  cursor: pointer;
+  padding: 5px 0;
+  color: var(--web-text);
+  font-weight: 600;
+}
+.web-keys div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 0;
+  font-size: 13px;
+}
+.web-keys kbd {
+  border: 1px solid var(--web-border);
+  border-radius: 6px;
+  padding: 2px 6px;
+  font: inherit;
+  color: var(--web-text);
+}
+.web-editor-column .web-queue-panel {
+  height: 380px;
+  display: flex;
+  flex-direction: column;
+}
+.web-editor-column .web-queue-list {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+}
+.web-queue-list li {
+  flex-shrink: 0;
+}
+.web-editor-column .web-audio-track-picker {
+  padding: 12px;
+  border: 1px solid var(--web-border);
+  border-radius: 12px;
+  background: var(--web-surface);
+}
+.web-audio-track-picker:disabled .web-audio-track-options {
+  opacity: 0.6;
+}
+.web-editor-column .web-audio-track-option {
+  min-height: 34px;
+  padding: 5px 9px;
+  font-size: 14px;
+  gap: 8px;
+}
+.web-audio-track-option input {
+  width: 17px;
+  height: 17px;
+}

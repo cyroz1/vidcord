@@ -77,6 +77,20 @@ enum Seek {
     Drag,
     Release,
 }
+// Prebuffer PCM without starting its playback clock. Release the device
+// even when a seek, pause or clip change discards the pending loop.
+struct LoopAudio {
+    end: f64,
+    track: usize,
+    clock: Option<Arc<audio::Clock>>,
+}
+impl Drop for LoopAudio {
+    fn drop(&mut self) {
+        if let Some(c) = self.clock.take() {
+            c.cancel()
+        }
+    }
+}
 #[derive(Default)]
 pub struct Preview {
     session: Option<Session>,
@@ -102,6 +116,9 @@ pub struct Preview {
     pub rendered: usize,
     pub last_frame: Option<f64>,
     pub sound: bool,
+    pub track: Option<usize>,
+    loop_audio: Option<LoopAudio>,
+    loop_frame: Option<(f64, ColorImage)>,
 }
 impl Preview {
     // Overlap creating the D3D device and opening a single local clip with
@@ -147,7 +164,23 @@ impl Preview {
             frame_key(t, c.fps())
         }
     }
+    pub fn prepare_loop(&mut self, c: &Clip, enabled: bool) {
+        if !enabled || !self.playing || c.end - self.at > 0.35 || !self.sound {
+            self.loop_audio = None;
+            return;
+        }
+        if let Some(track) = self.track {
+            if self.loop_audio.is_none() {
+                self.loop_audio = Some(LoopAudio {
+                    end: c.end,
+                    track,
+                    clock: Some(audio::Clock::new(c, c.start, Some(track))),
+                });
+            }
+        }
+    }
     pub fn stop(&mut self) {
+        self.loop_audio = None;
         self.settle = None;
         self.steps.cancel();
         self.hint = None;
@@ -235,6 +268,9 @@ impl Preview {
             Ok((t, image)) => {
                 s.received = true;
                 self.hardware = s._decoder.is_none();
+                if (t - clip.start).abs() < 0.5 / clip.fps() {
+                    self.loop_frame = Some((clip.start, image.clone()));
+                }
                 self.remember(t, &image);
                 if !self.playing || self.rendered.is_multiple_of(12) {
                     let key = self.key(clip, t);
@@ -246,6 +282,9 @@ impl Preview {
                 }
                 if !self.playing {
                     self.session = None;
+                }
+                if self.playing && t + 2. / clip.fps() >= clip.end {
+                    ctx.request_repaint();
                 }
                 self.show(ctx, t, image)
             }
@@ -262,7 +301,11 @@ impl Preview {
                     return;
                 }
                 self.error = !s.received;
-                self.stop()
+                let next = self.loop_audio.take();
+                self.stop();
+                if !self.error {
+                    self.loop_audio = next;
+                }
             }
             Err(mpsc::TryRecvError::Empty) => {
                 if let Some((stamp, image)) = self.hint.as_ref().and_then(|rx| rx.try_recv().ok()) {
@@ -322,6 +365,17 @@ impl Preview {
         audible: bool,
         seek: Seek,
     ) {
+        let prepared = self.loop_audio.take().filter(|next| {
+            play && audible
+                && self.sound
+                && Some(next.track) == self.track
+                && next.end == c.end
+                && time == c.start
+                && next
+                    .clock
+                    .as_ref()
+                    .is_some_and(|clock| clock.start == c.start)
+        });
         let forward = self.forward.take();
         let previous = self.at;
         let shown = self.hint_time.or(self.last_frame);
@@ -383,7 +437,24 @@ impl Preview {
         ];
         let fps = c.fps().clamp(1., 60.);
         let duration = (c.end - t).max(1. / fps).min(c.duration);
-        let audio = || play.then(|| audio::Clock::new(c, t, audible && self.sound));
+        if play && time == c.start {
+            if let Some((_, image)) = self
+                .loop_frame
+                .as_ref()
+                .filter(|(stamp, _)| *stamp == c.start)
+            {
+                self.present(ctx, image.clone());
+            }
+        }
+        let audio = || {
+            play.then(|| {
+                prepared
+                    .and_then(|mut next| next.clock.take())
+                    .unwrap_or_else(|| {
+                        audio::Clock::new(c, t, self.track.filter(|_| audible && self.sound))
+                    })
+            })
+        };
         #[cfg(windows)]
         let warm = self.warm.take();
         #[cfg(windows)]

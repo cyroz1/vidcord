@@ -93,7 +93,7 @@ pub struct Editor {
     pub checking: bool,
     pub update_message: String,
     pub scan_progress: String,
-    pub page: usize,
+    pub resume_seek: bool,
     pub active_end: bool,
     pub prefs: Preferences,
     saved: Preferences,
@@ -205,7 +205,7 @@ impl Editor {
             checking: false,
             update_message: String::new(),
             scan_progress: String::new(),
-            page: 0,
+            resume_seek: false,
             active_end: false,
             mode: prefs.current.mode,
             saved: prefs.clone(),
@@ -343,10 +343,17 @@ impl Editor {
         self.importing = true;
         self.scan_progress = "Reading video…".into();
     }
+    pub fn audible_track(&self) -> Option<usize> {
+        if self.prefs.current.mute || !self.preview.sound {
+            return None;
+        }
+        self.clips.get(self.index)?.preview_track(self.mode)
+    }
     pub fn seek(&mut self, t: f64, play: bool) {
+        self.preview.track = self.audible_track();
         if let Some(c) = self.clips.get(self.index) {
             self.preview
-                .request(&self.app.1, c, t, play, !self.prefs.current.mute)
+                .request(&self.app.1, c, t, play, self.preview.track.is_some())
         }
     }
     pub fn toggle(&mut self) {
@@ -366,7 +373,7 @@ impl Editor {
     }
     pub fn switch(&mut self, index: usize) {
         self.index = index;
-        self.page = index / 2;
+        self.resume_seek = false;
         self.zoom = 1.;
         self.timeline_center = None;
         self.preview.reset();
@@ -386,6 +393,7 @@ impl Editor {
         }
         let batch = self.mode == 4 || mode == 4;
         self.panel.clear();
+        self.resume_seek = false;
         self.mode = mode;
         if mode < 4 {
             self.prefs.current.mode = mode;
@@ -916,8 +924,14 @@ impl Editor {
         if let Some(c) = self.clips.get(self.index) {
             let was = self.preview.playing;
             self.preview.poll(&self.app.1, c);
-            if was && !self.preview.playing && self.repeat && !self.preview.error {
-                self.seek(c.start, true)
+            if was && !self.preview.playing && !self.preview.error {
+                if self.repeat {
+                    self.seek(c.start, true)
+                } else {
+                    self.preview.at = c.end;
+                }
+            } else {
+                self.preview.prepare_loop(c, self.repeat);
             }
         }
         if !self.busy && !self.importing && !self.pending_open.is_empty() {

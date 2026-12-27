@@ -66,6 +66,10 @@ describe("browser UI", () => {
       const [range, setRange] = useState({ start: 10, end: 50 });
       return (
         <WebTrimTimeline
+          keysReady
+          frameRate={30}
+          onSnapshot={vi.fn()}
+          onTogglePlayback={vi.fn()}
           duration={60}
           startTime={range.start}
           endTime={range.end}
@@ -212,6 +216,10 @@ describe("browser UI", () => {
     await act(async () => {
       root.render(
         <WebTrimTimeline
+          keysReady
+          frameRate={30}
+          onSnapshot={vi.fn()}
+          onTogglePlayback={vi.fn()}
           duration={60}
           startTime={10}
           endTime={50}
@@ -258,6 +266,10 @@ describe("browser UI", () => {
     await act(async () => {
       root.render(
         <WebTrimTimeline
+          keysReady
+          frameRate={30}
+          onSnapshot={vi.fn()}
+          onTogglePlayback={vi.fn()}
           duration={60}
           startTime={10}
           endTime={50}
@@ -294,6 +306,10 @@ describe("browser UI", () => {
     await act(async () => {
       root.render(
         <WebTrimTimeline
+          keysReady
+          frameRate={30}
+          onSnapshot={vi.fn()}
+          onTogglePlayback={vi.fn()}
           duration={60}
           startTime={0}
           endTime={60}
@@ -343,6 +359,10 @@ describe("browser UI", () => {
     await act(async () => {
       root.render(
         <WebTrimTimeline
+          keysReady
+          frameRate={30}
+          onSnapshot={vi.fn()}
+          onTogglePlayback={vi.fn()}
           duration={60}
           startTime={10}
           endTime={50}

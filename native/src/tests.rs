@@ -23,9 +23,9 @@ fn bitrate_crop_audio_and_fps_match_source_constraints() {
     };
     let o = c.options(&p, 0, "libx264", "out.mp4".into()).unwrap();
     assert_eq!(o.scale_filter.as_deref(), Some("480:480"));
-    assert_eq!(o.video_bitrate_k, 6570);
+    assert_eq!(o.video_bitrate_k, 6698);
     assert_eq!(o.output_fps, None);
-    assert_eq!(o.audio_track_indices, Some(vec![0, 1]));
+    assert_eq!(o.audio_track_indices, Some(vec![0]));
     let p = Profile {
         size: "NaN".into(),
         ..p
@@ -204,7 +204,11 @@ fn native_round_trip() {
             assert!(e.notice.as_ref().unwrap().0.contains("1 unreadable"));
         }
         click(&mut e, x, 134.);
-        assert_eq!(e.mode, mode);
+        assert_eq!(
+            e.mode, mode,
+            "panel={} busy={} notice={:?}",
+            e.panel, e.busy, e.notice
+        );
         wait(&mut e, Editor::ready);
         if mode == 2 {
             e.clips[0].trim(0.1, 1.8, true);
@@ -213,7 +217,7 @@ fn native_round_trip() {
         if ext == "webp" {
             e.prefs.current.format = 1
         }
-        click(&mut e, 272., if mode == 4 { 698. } else { 787. });
+        click(&mut e, 272., 787.);
         if mode == 0 {
             assert_eq!(e.panel, "Keep original quality?");
             e.panel.clear();
@@ -267,8 +271,11 @@ fn lossless_offer_and_history_follow_the_current_clip() {
     let mut p = Profile::default();
     assert_eq!(c.copy_offer(&p, 0), None);
     p.target = 1;
-    assert_eq!(c.copy_offer(&p, 0), Some(50.0));
+    assert_eq!(c.copy_offer(&p, 0), None);
+    p.size = "50".into();
+    assert_eq!(c.copy_offer(&p, 1), Some(50.0));
     c.tracks.pop();
+    assert_eq!(c.copy_offer(&p, 1), None);
     assert_eq!(c.copy_offer(&p, 0), None);
     c.trim(1.3, 4.1, false);
     c.keys = Some(json!({"keyframe_times":[0.,2.,4.,6.]}).into());
@@ -315,6 +322,11 @@ fn windows_reference_layout() {
     e.clips.push(clip());
     e.clips[0].keys = Some(json!({"keyframe_times":[0.,2.,4.,6.]}).into());
     let mut painter = EguiSoftwareRender::new(ColorFieldOrder::Rgba).with_caching(false);
+    e.preview.texture = Some(ctx.load_texture(
+        "corner test",
+        egui::ColorImage::filled([160, 90], egui::Color32::WHITE),
+        Default::default(),
+    ));
     for (mode, name, h) in [
         (0, "compress", 869),
         (1, "advanced", 869),
@@ -339,6 +351,7 @@ fn windows_reference_layout() {
         .unwrap()
         .into_rgb8();
         assert_eq!(native.dimensions(), (578, h as u32));
+        let h = 869;
         let mut moved = 0;
         let mut pixels = vec![[0; 4]; 578 * h];
         let mut buffer = BufferMutRef::new(&mut pixels, 578, h);
@@ -363,13 +376,26 @@ fn windows_reference_layout() {
                 frame.pixels_per_point,
             );
         }
+        if mode != 4 {
+            for x in [20, 557] {
+                for y in [232, 532] {
+                    assert!(
+                        pixels[578 * y + x][0] < 120,
+                        "preview extends past corner at {x},{y}"
+                    );
+                }
+            }
+            assert!(pixels[578 * 245 + 40][0] > 220, "missing bright video");
+        }
         let mut measured = 0;
         let mut different = 0;
         for (x, y, p) in reference.enumerate_pixels() {
-            if y as usize >= h || (mode != 4 && (225..534).contains(&y)) {
+            if y >= native.height() || (mode != 4 && (225..534).contains(&y)) {
                 continue;
             }
-            let pixel = pixels[(578 * y + x) as usize];
+            // Original batch reference used a 100-point shorter, paginated queue.
+            let new_y = if mode == 4 && y >= 503 { y + 100 } else { y };
+            let pixel = pixels[(578 * new_y + x) as usize];
             measured += 1;
             let foreground = |rgb: &[u8]| rgb[..3].iter().any(|v| *v > 120);
             moved += usize::from(foreground(&pixel) != foreground(&p.0));
@@ -755,4 +781,32 @@ fn screen_reader_tree_names_controls_and_timeline() {
             "missing {name}"
         );
     }
+}
+
+#[test]
+fn audio_selection_and_trim_drag_are_mode_specific() {
+    let mut c = clip();
+    std::sync::Arc::make_mut(&mut c.data)["audio_tracks"] =
+        json!([{"size_bytes":100},{"size_bytes":120}]);
+    c.tracks = vec![0];
+    assert_eq!(c.preview_track(0), Some(1));
+    assert_eq!(c.preview_track(3), None);
+    for (mode, track) in [(0, 1), (1, 0), (4, 1)] {
+        let options = c
+            .options(&Profile::default(), mode, "libx264", "test.mp4".into())
+            .unwrap();
+        assert_eq!(options.audio_track_indices, Some(vec![track]));
+    }
+    std::sync::Arc::make_mut(&mut c.data)["audio_tracks"][1]["size_bytes"] = json!(119);
+    assert_eq!(c.standard_track(), Some(0));
+    assert!(c.matches_crop(1));
+    assert_eq!(c.trim_bounds(1.3, 4.1, true), None);
+    c.keys = Some(json!({"keyframe_times":[0.,2.,4.,6.]}).into());
+    assert_eq!(c.trim_bounds(1.3, 4.1, true), Some((0., 6.)));
+    assert!(c.history.is_empty());
+    assert_eq!(
+        crate::ui::encoder_row(" V....D h264_amf   AMD H.264"),
+        Some(("h264_amf", "AMD H.264"))
+    );
+    assert_eq!(crate::ui::encoder_row(" V..... = Video"), None);
 }

@@ -292,6 +292,7 @@ pub fn progress(percent: Option<u64>) {
                 ]);
                 for id in [
                     "application://vidcord.desktop",
+                    "application://com.cyroz1.vidcord.desktop",
                     "application://com.cyroz1.vidcord-native.desktop",
                 ] {
                     let _ = runtime.block_on(bus.emit_signal(

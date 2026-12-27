@@ -13,6 +13,23 @@
       RMDir /r "$LOCALAPPDATA\com.cyroz1.vidcord\EBWebView"
     ${EndIf}
   ${EndIf}
+  ; Retire the side-by-side prototype only at its dedicated per-user path.
+  System::Call 'kernel32::GetFileAttributesW(w "$LOCALAPPDATA\Programs\Vidcord Rust") i.r0'
+  IntOp $0 $0 & 0x400
+  ${If} $0 == 0
+    IfFileExists "$LOCALAPPDATA\Programs\Vidcord Rust\vidcord-native.exe" 0 prototype_done
+    Delete "$SMPROGRAMS\Vidcord Rust.lnk"
+    Delete "$DESKTOP\Vidcord Rust.lnk"
+    Delete "$LOCALAPPDATA\Programs\Vidcord Rust\vidcord-native.exe"
+    RMDir "$LOCALAPPDATA\Programs\Vidcord Rust"
+  ${EndIf}
+prototype_done:
+  DeleteRegKey HKCU "Software\Classes\Directory\shell\vidcord.Native"
+  ReadRegStr $0 HKCU "Software\Classes\vidcord.Native.Video\shell\open\command" ""
+  ${If} $0 != ""
+    WriteRegStr HKCU "Software\Classes\vidcord.Native.Video" "" "vidcord"
+    WriteRegStr HKCU "Software\Classes\vidcord.Native.Video\shell\open\command" "" "$\"$INSTDIR\vidcord.exe$\" $\"%1$\""
+  ${EndIf}
   ClearErrors
 !endif
   IfSilent vidcord_ffmpeg_done 0

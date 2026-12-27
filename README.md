@@ -260,7 +260,7 @@ and retry oversized results with safer bitrates and CPU fallback.
   depend on the browser.
 - **Desktop window fitted to your display** — Compress uses its familiar scrollable layout,
   while other modes size themselves to their controls and can switch to a side-by-side layout
-  on shorter screens. Long Batch queues, audio-track lists, and encoder lists use pages.
+  on shorter screens. Long Batch queues, audio-track lists, and encoder lists scroll in place.
 - **System-matched macOS chrome** — the native title bar follows macOS Light
   and Dark appearances together with the app surface.
 - **Remove audio in re-encoded modes** — strip the audio track to reclaim space.
@@ -366,8 +366,9 @@ The browser encoder uses `libx264` in WebAssembly. The hosted editor uses the
 multithreaded encoder when the page is cross-origin isolated and the single-threaded
 encoder otherwise. Advanced mode can set a custom target size, resolution,
 and FPS, and can select and merge source
-audio tracks when browser media APIs expose them. Otherwise, re-encoded exports
-use the first audio stream exposed by the browser. Lossless Trim copies the source streams at
+audio tracks reported by the browser or a supported MP4 index. Compress and Batch
+choose the largest track if it is at least 20% larger than the first. Otherwise they use
+the first track. Preview track switching depends on browser support. Lossless Trim copies the source streams at
 locally discovered keyframes and can omit audio streams with `-an`. Keyframe
 discovery is limited to 60 seconds and 100,000 keyframes; if it exceeds either
 limit, use Compress or the desktop app for that file. Its trim panel supports
@@ -645,9 +646,8 @@ successful batch.
 | `Cmd/Ctrl` + `Shift` + `Z` | Redo trim                                |
 | `Cmd/Ctrl` + `Shift` + `S` | Save a PNG snapshot of the current frame |
 
-The browser editor uses its visible trim controls and preview buttons. Press
-`?` to open its trim-options panel; the desktop-only global editing and snapshot
-shortcuts above are not part of the browser UI.
+In the browser editor, press `?` to open trim options and expand Keyboard shortcuts.
+Editing shortcuts apply while the timeline has focus.
 
 ## Hardware acceleration
 

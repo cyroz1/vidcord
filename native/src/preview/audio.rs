@@ -16,8 +16,7 @@ pub(super) struct Clock {
 }
 
 impl Clock {
-    pub fn new(c: &Clip, t: f64, audible: bool) -> Arc<Self> {
-        let track = c.tracks.first().copied().filter(|_| audible);
+    pub fn new(c: &Clip, t: f64, track: Option<usize>) -> Arc<Self> {
         let clock = Arc::new(Self {
             start: t,
             origin: OnceLock::new(),

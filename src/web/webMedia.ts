@@ -1,3 +1,4 @@
+import { mp4Tracks } from "./mp4Tracks";
 import { describeInputPlaybackError } from "./inputCompatibility";
 import { getCenteredCropRect } from "../videoMetadata";
 
@@ -22,6 +23,7 @@ export type BrowserAudioTrackMetadata = {
   index: number;
   label: string;
   language: string;
+  sizeBytes?: number;
 };
 
 export function normalizeBrowserAudioTrackIndices(
@@ -34,6 +36,14 @@ export function normalizeBrowserAudioTrackIndices(
     metadata.audioTracks && metadata.audioTracks.length > 0
       ? metadata.audioTracks.map((track) => track.index)
       : Array.from({ length: Math.max(1, metadata.audioTrackCount ?? 1) }, (_, index) => index);
+  const tracks = metadata.audioTracks;
+  if (!selection && tracks?.length) {
+    const first = tracks[0];
+    const best = tracks.reduce((a, b) => ((b.sizeBytes ?? 0) > (a.sizeBytes ?? 0) ? b : a));
+    return [
+      first.sizeBytes && (best.sizeBytes ?? 0) >= first.sizeBytes * 1.2 ? best.index : first.index,
+    ];
+  }
   const requested = new Set(selection ?? [available[0] ?? 0]);
   return available.filter((index) => requested.has(index));
 }
@@ -289,6 +299,26 @@ export async function readVideoMetadata(
       video.load();
     });
 
+    const index = await mp4Tracks(file, signal).catch(() => undefined);
+    signal?.throwIfAborted();
+    if (index) {
+      const fps = index.frames / metadata.duration;
+      if (!metadata.frameRate && fps >= 1 && fps <= 500) metadata.frameRate = fps;
+      if (
+        index.sizes.length &&
+        (!metadata.audioTracks?.length || metadata.audioTracks.length === index.sizes.length)
+      ) {
+        metadata.audioTracks = index.sizes.map((sizeBytes, i) => ({
+          index: i,
+          label: "Track " + (i + 1),
+          language: "",
+          ...metadata.audioTracks?.[i],
+          sizeBytes,
+        }));
+        metadata.audioTrackCount = index.sizes.length;
+        metadata.hasAudio = true;
+      }
+    }
     return {
       name: file.name,
       sizeBytes: file.size,

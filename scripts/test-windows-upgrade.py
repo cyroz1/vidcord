@@ -54,6 +54,13 @@ def run(installer, payload):
     webview = folder.parent / "com.cyroz1.vidcord" / "EBWebView"
     webview.mkdir(parents=True, exist_ok=True)
     (webview / "legacy-cache").write_bytes(b"obsolete")
+    prototype = folder.parent / "Programs" / "Vidcord Rust"
+    prototype.mkdir(parents=True, exist_ok=True)
+    (prototype / "vidcord-native.exe").write_bytes(b"prototype")
+    (prototype / "keep.txt").write_bytes(b"personal")
+    programs = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs"
+    shortcut = programs / "Vidcord Rust.lnk"
+    shortcut.write_bytes(b"legacy")
     before = digest(prefs)
     process = subprocess.Popen([installer])
     for _ in range(200):
@@ -69,6 +76,10 @@ def run(installer, payload):
     assert digest(exe) == digest(payload)
     assert digest(prefs) == before
     assert not webview.exists()
+    assert not shortcut.exists()
+    assert (programs / "vidcord.lnk").is_file()
+    assert not (prototype / "vidcord-native.exe").exists()
+    assert (prototype / "keep.txt").read_bytes() == b"personal"
     key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\vidcord"
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as installed:
         assert winreg.QueryValueEx(installed, "DisplayVersion")[0] == json.loads(Path("package.json").read_text())["version"]

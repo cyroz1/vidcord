@@ -213,16 +213,49 @@ impl Clip {
         let dim = |k: &str| self.data[k].as_f64().unwrap_or(1.).max(1.);
         (dim("display_width"), dim("display_height"))
     }
-    pub fn trim(&mut self, a: f64, b: f64, lossless: bool) {
+    pub fn matches_crop(&self, index: usize) -> bool {
+        let Some((a, b)) = CROPS.get(index).and_then(|s| s.split_once(':')) else {
+            return false;
+        };
+        let (w, h) = self.dimensions();
+        (w / h - a.parse::<f64>().unwrap() / b.parse::<f64>().unwrap()).abs() < 0.0001
+    }
+    pub fn standard_track(&self) -> Option<usize> {
+        let tracks = self.data["audio_tracks"].as_array()?;
+        let score = |t: &Value| {
+            let size = t["size_bytes"].as_f64().unwrap_or_default();
+            if size > 0. {
+                return size;
+            }
+            let bytes = t["bitrate_kbps"].as_f64().unwrap_or_default() * self.duration * 125.;
+            if bytes > 0. {
+                bytes
+            } else {
+                t["channels"].as_f64().unwrap_or(1.) * 1000.
+            }
+        };
+        let first = score(tracks.first()?);
+        let mut best = (0, first);
+        for (i, t) in tracks.iter().enumerate().skip(1) {
+            let size = score(t);
+            if size > best.1 {
+                best = (i, size);
+            }
+        }
+        Some(if best.1 >= first * 1.2 { best.0 } else { 0 })
+    }
+    pub fn preview_track(&self, mode: usize) -> Option<usize> {
+        match mode {
+            1 => self.tracks.first().copied(),
+            2 => self.data["audio_tracks"].as_array()?.first().map(|_| 0),
+            3 | 4 => None,
+            _ => self.standard_track(),
+        }
+    }
+    pub fn trim_bounds(&self, a: f64, b: f64, lossless: bool) -> Option<(f64, f64)> {
         let (mut a, mut b) = (a.max(0.), b.min(self.duration));
         if lossless {
-            let Some(keys) = self
-                .keys
-                .as_ref()
-                .and_then(|x| x["keyframe_times"].as_array())
-            else {
-                return;
-            };
+            let keys = self.keys.as_ref()?.get("keyframe_times")?.as_array()?;
             let left = keys.partition_point(|v| v.as_f64().unwrap_or(0.) <= a + 0.00001);
             let right = keys.partition_point(|v| v.as_f64().unwrap_or(0.) < b - 0.00001);
             a = left
@@ -235,7 +268,13 @@ impl Clip {
                 .unwrap_or(self.duration)
                 .min(self.duration);
         }
-        if a < b && (a, b) != (self.start, self.end) {
+        (a < b).then_some((a, b))
+    }
+    pub fn trim(&mut self, a: f64, b: f64, lossless: bool) {
+        let Some((a, b)) = self.trim_bounds(a, b, lossless) else {
+            return;
+        };
+        if (a, b) != (self.start, self.end) {
             self.history.push((self.start, self.end));
             if self.history.len() > 100 {
                 self.history.remove(0);
@@ -260,7 +299,12 @@ impl Clip {
         };
         let bitrate = self.data["bitrate"].as_f64()?;
         let all = self.data["audio_tracks"].as_array().map_or(0, Vec::len);
-        (self.tracks.len() == all
+        ((p.mute
+            || if mode == 1 {
+                self.tracks.len() == all
+            } else {
+                all <= 1
+            })
             && bitrate > 0.
             && mb.is_finite()
             && mb > 0.
@@ -308,7 +352,7 @@ impl Clip {
             _ => (
                 Some([20., 50., 100., 500., 1024.][p.target]),
                 [480., 720., 1080., 0., 0.][p.target],
-                [None, Some(24.), Some(30.), Some(60.)][p.fps].filter(|v| *v <= self.fps()),
+                [None, Some(24.), Some(30.), Some(60.)][p.fps].filter(|v| *v < self.fps() - 0.01),
                 if p.encoder.is_empty() {
                     automatic
                 } else {
@@ -317,7 +361,8 @@ impl Clip {
             ),
         };
         let (mut w, mut h) = self.dimensions();
-        let crop = (!lossless && p.crop != 0).then(|| CROPS[p.crop].to_owned());
+        let crop = (!lossless && p.crop != 0 && !self.matches_crop(p.crop))
+            .then(|| CROPS[p.crop].to_owned());
         if let Some((a, b)) = crop.as_ref().and_then(|s| s.split_once(':')) {
             let ratio = a.parse::<f64>().unwrap() / b.parse::<f64>().unwrap();
             w = w.min(h * ratio);
@@ -330,13 +375,20 @@ impl Clip {
             .as_u64()
             .filter(|v| *v > 0)
             .map(|v| v as u32);
-        let silent = gif || p.mute || self.tracks.is_empty();
+        let tracks = if mode == 1 {
+            self.tracks.clone()
+        } else {
+            self.preview_track(if mode == 4 { 0 } else { mode })
+                .into_iter()
+                .collect()
+        };
+        let silent = gif || p.mute || tracks.is_empty();
         let audio = if silent {
             0
         } else if p.merge {
             128
         } else {
-            128 * self.tracks.len()
+            128 * tracks.len()
         };
         let budget = target
             .map(|mb| (mb * 8192. / (self.end - self.start) - audio as f64).max(100.) as u32)
@@ -368,9 +420,9 @@ impl Clip {
             start_time: self.start,
             end_time: self.end,
             remove_audio: silent,
-            audio_track_indices: (!silent && !lossless).then(|| self.tracks.clone()),
+            audio_track_indices: (!silent && !lossless).then_some(tracks),
             audio_normalize: Some(!silent && !lossless && p.normalize),
-            audio_merge_tracks: Some(p.merge),
+            audio_merge_tracks: Some(mode == 1 && p.merge),
             crop_aspect_ratio: crop,
             output_fps: fps,
             source_fps: Some(self.fps()),

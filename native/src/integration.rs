@@ -22,7 +22,7 @@ pub fn register() -> std::io::Result<()> {
         Ok(())
     };
     let cmd = format!(r#""{}" "%1""#, exe.display());
-    add(r"vidcord.Native.Video", None, "vidcord native")?;
+    add(r"vidcord.Native.Video", None, "vidcord")?;
     add(r"vidcord.Native.Video\shell\open\command", None, &cmd)?;
     for ext in crate::media::VIDEO {
         add(
@@ -31,12 +31,8 @@ pub fn register() -> std::io::Result<()> {
             "",
         )?;
     }
-    add(
-        r"Directory\shell\vidcord.Native",
-        None,
-        "Open with vidcord native",
-    )?;
-    add(r"Directory\shell\vidcord.Native\command", None, &cmd)?;
+    add(r"Directory\shell\vidcord", None, "Import folder in vidcord")?;
+    add(r"Directory\shell\vidcord\command", None, &cmd)?;
     // Refresh Explorer's Open With cache without changing default associations.
     use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
     // SAFETY: association changes take no item pointers.
@@ -53,7 +49,7 @@ pub fn register() -> std::io::Result<()> {
         .ok_or(io::ErrorKind::NotFound)?
         .join("applications");
     std::fs::create_dir_all(&folder)?;
-    let path = folder.join("com.cyroz1.vidcord-native.desktop");
+    let path = folder.join("com.cyroz1.vidcord.desktop");
     let exe = std::env::var_os("APPIMAGE")
         .map(std::path::PathBuf::from)
         .filter(|p| p.is_absolute() && p.is_file())
@@ -63,17 +59,19 @@ pub fn register() -> std::io::Result<()> {
         .filter(|s| !s.chars().any(char::is_control))
         .ok_or(io::ErrorKind::InvalidInput)?;
     // Reuse a 7.9 AppImage registration instead of adding a second menu item.
-    if std::env::var_os("APPIMAGE").is_some() && refresh_launcher(&folder, exe)? {
+    if refresh_launcher(&folder, exe)? {
+        return Ok(());
+    }
+    // System packages already install the launcher and file associations.
+    if exe == "/usr/bin/vidcord"
+        && std::path::Path::new("/usr/share/applications/vidcord.desktop").is_file()
+    {
         return Ok(());
     }
     let escaped = escape_path(exe);
     let mut file = tempfile::NamedTempFile::new_in(&folder)?;
     writeln!(file,"[Desktop Entry]\nType=Application\nName=vidcord\nExec=\"{escaped}\" %F\nIcon=video-x-generic\nTerminal=false\nCategories=AudioVideo;Video;\nMimeType=inode/directory;video/mp4;video/x-msvideo;video/quicktime;video/x-matroska;video/x-flv;video/x-ms-wmv;video/webm;\nX-Vidcord-Native=true")?;
-    if std::fs::read_to_string(&path).is_ok_and(|s| s.contains("X-Vidcord-Native=true")) {
-        file.persist(path)?;
-    } else {
-        file.persist_noclobber(path)?;
-    }
+    file.persist_noclobber(path)?;
     let _ = std::process::Command::new("update-desktop-database")
         .arg(folder)
         .output();
@@ -157,18 +155,36 @@ fn refresh_launcher(folder: &std::path::Path, exe: &str) -> std::io::Result<bool
             continue;
         }
         let text = std::fs::read_to_string(&path)?;
-        if !text.lines().any(|s| s == marker) {
+        if !text
+            .lines()
+            .any(|s| s == marker || s == "X-Vidcord-Native=true")
+        {
             continue;
         }
         let Some(old) = text.lines().find(|s| s.starts_with("Exec=")) else {
             continue;
         };
+        if owned {
+            // Both the 7.9 registration and a prototype shortcut exist.
+            std::fs::remove_file(path)?;
+            continue;
+        }
         owned = true;
         let command = format!("Exec=\"{}\" %F", escape_path(exe));
-        if old != command {
+        if old != command || !text.lines().any(|s| s == "Name=vidcord") {
             let mut file = tempfile::NamedTempFile::new_in(folder)?;
             for line in text.lines() {
-                writeln!(file, "{}", if line == old { &command } else { line })?;
+                writeln!(
+                    file,
+                    "{}",
+                    if line == old {
+                        &command
+                    } else if line.starts_with("Name=") {
+                        "Name=vidcord"
+                    } else {
+                        line
+                    }
+                )?;
             }
             file.persist(path)?;
         }
@@ -201,4 +217,13 @@ fn appimage_upgrade_preserves_desktop_id_and_unowned_entries() {
             assert!(result.contains("new clip 100%%.AppImage\" %F"))
         }
     }
+    let duplicate = root.path().join("com.cyroz1.vidcord-native.desktop");
+    std::fs::write(
+        &duplicate,
+        "[Desktop Entry]\nName=Vidcord Rust\nExec=old\nX-Vidcord-Native=true\n",
+    )
+    .unwrap();
+    assert!(refresh_launcher(root.path(), exe).unwrap());
+    assert!(path.exists());
+    assert!(!duplicate.exists());
 }

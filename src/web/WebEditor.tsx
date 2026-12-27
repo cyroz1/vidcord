@@ -381,15 +381,19 @@ export default function WebEditor({
     () =>
       metadata
         ? normalizeBrowserAudioTrackIndices(
-            activeMode === "advanced" ? audioTrackSelection : null,
+            activeMode === "advanced"
+              ? (audioTrackSelection ?? metadata.audioTracks?.map((t) => t.index) ?? null)
+              : activeMode === "lossless"
+                ? [0]
+                : null,
             metadata
           )
         : [],
     [activeMode, audioTrackSelection, metadata]
   );
   const previewAudioTrackIndices = useMemo(
-    () => (settings.removeAudio ? [] : selectedAudioTrackIndices),
-    [selectedAudioTrackIndices, settings.removeAudio]
+    () => (activeMode === "gif" || settings.removeAudio ? [] : selectedAudioTrackIndices),
+    [activeMode, selectedAudioTrackIndices, settings.removeAudio]
   );
   const duration = metadata?.duration ?? 0;
   const browserAudioTracks = metadata?.audioTracks ?? [];
@@ -659,7 +663,6 @@ export default function WebEditor({
     (removeAudio: boolean) => {
       patchSettings({
         removeAudio,
-        audioNormalize: removeAudio ? false : settingsRef.current.audioNormalize,
       });
     },
     [patchSettings]
@@ -1124,7 +1127,6 @@ export default function WebEditor({
   }, [duration, endTime, metadata, previewUrl, startTime]);
 
   const handleVideoEnded = useCallback(() => {
-    capturePausedPreviewFrame();
     const video = videoRef.current;
     if (!video) {
       setPreviewPlaying(false);
@@ -1135,6 +1137,7 @@ export default function WebEditor({
       void video.play().catch(() => setPreviewPlaying(false));
       return;
     }
+    capturePausedPreviewFrame();
     setPreviewPlaying(false);
   }, [capturePausedPreviewFrame, endTime, loopPlayback, metadata, startTime]);
 
@@ -1467,6 +1470,34 @@ export default function WebEditor({
     engineRef.current?.cancel();
   }, [isExporting]);
 
+  const checkSelectionEnd = useCallback(
+    (video: HTMLVideoElement) => {
+      const stop = endTime || duration;
+      if (video.paused || video.seeking || stop <= startTime || video.currentTime < stop) return;
+      if (loopPlayback) video.currentTime = startTime;
+      else {
+        video.pause();
+        video.currentTime = stop;
+        setPreviewPlaying(false);
+      }
+    },
+    [duration, endTime, startTime, loopPlayback]
+  );
+
+  // timeupdate alone can arrive a quarter second after a trim boundary.
+  useEffect(() => {
+    if (!previewPlaying || !endTime || endTime >= duration) return;
+    let id = 0;
+    const tick = () => {
+      const video = videoRef.current;
+      if (!video || video.paused) return;
+      checkSelectionEnd(video);
+      id = requestAnimationFrame(tick);
+    };
+    id = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(id);
+  }, [previewPlaying, endTime, duration, checkSelectionEnd]);
+
   const handleVideoTimeUpdate = useCallback(
     (event: SyntheticEvent<HTMLVideoElement>) => {
       const video = event.currentTarget;
@@ -1476,17 +1507,9 @@ export default function WebEditor({
         const currentTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
         playbackTimeText.nodeValue = `${currentTime.toFixed(1)}s / ${duration.toFixed(1)}s`;
       }
-      const selectedEnd = endTime || duration;
-      if (!video.paused && selectedEnd > startTime && video.currentTime >= selectedEnd - 0.05) {
-        if (loopPlayback) {
-          video.currentTime = startTime;
-        } else {
-          video.pause();
-          setPreviewPlaying(false);
-        }
-      }
+      checkSelectionEnd(video);
     },
-    [duration, endTime, loopPlayback, startTime, syncPreviewFrameReady]
+    [duration, checkSelectionEnd, syncPreviewFrameReady]
   );
 
   const standardFps = standardFpsOptions.some((option) => option.value === settings.fps)
@@ -1557,7 +1580,17 @@ export default function WebEditor({
           </details>
         </div>
 
-        <div className="web-editor-column">
+        <div
+          className="web-editor-column"
+          onFocusCapture={(event) => {
+            const field = event.target;
+            if (
+              field instanceof HTMLInputElement &&
+              (field.type === "number" || ["numeric", "decimal"].includes(field.inputMode))
+            )
+              field.select();
+          }}
+        >
           <section
             className={`web-import-bar${dragging ? " dragging" : ""}${activeFile ? " has-file" : ""}`}
             onDragEnter={(event) => {
@@ -1784,8 +1817,11 @@ export default function WebEditor({
               )}
 
               {activeMode === "advanced" && browserAudioTracks.length > 1 && (
-                <fieldset className="web-audio-track-picker" disabled={isExporting}>
-                  <legend>Audio tracks</legend>
+                <fieldset
+                  className="web-audio-track-picker"
+                  disabled={isExporting || settings.removeAudio}
+                >
+                  <legend>Audio mixer</legend>
                   <div className="web-audio-track-options">
                     {browserAudioTracks.map((track) => (
                       <label className="web-audio-track-option" key={track.index}>
@@ -1796,6 +1832,10 @@ export default function WebEditor({
                             const selected = new Set(selectedAudioTrackIndices);
                             if (event.target.checked) selected.add(track.index);
                             else selected.delete(track.index);
+                            if (!selected.size) {
+                              setBrowserRemoveAudio(true);
+                              return;
+                            }
                             setAudioTrackSelection(
                               browserAudioTracks
                                 .map((availableTrack) => availableTrack.index)
@@ -1819,7 +1859,11 @@ export default function WebEditor({
                     />
                     <span>Merge selected tracks into one</span>
                   </label>
-                  <small>Preview plays the first selected track.</small>
+                  <small>
+                    {settings.removeAudio
+                      ? "Audio muted · Turn audio on to edit tracks."
+                      : "Preview plays the first selected track."}
+                  </small>
                 </fieldset>
               )}
 
@@ -2083,6 +2127,7 @@ export default function WebEditor({
                           <video
                             ref={videoRef}
                             src={previewUrl}
+                            loop={loopPlayback && startTime === 0 && endTime >= duration}
                             muted={settings.removeAudio || previewAudioTrackIndices.length === 0}
                             playsInline
                             preload="metadata"
@@ -2243,6 +2288,10 @@ export default function WebEditor({
                   onLoopPlaybackChange={setLoopPlayback}
                   onRangeChange={applyTrimRange}
                   onSeek={seekTo}
+                  keysReady={losslessKeyframes.length > 0}
+                  frameRate={metadata?.frameRate ?? 30}
+                  onSnapshot={handleSnapshot}
+                  onTogglePlayback={togglePreviewPlayback}
                 />
               )}
 

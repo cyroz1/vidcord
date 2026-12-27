@@ -7,6 +7,15 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ## v8.0
 
+- Keep playback going through seeks, restart at the selection start, mute GIF
+  previews and snap lossless handles while leaving the playhead free.
+- Added a frame capture button, a scrolling Batch queue, larger menus, trim reset,
+  shortcut help and top-right notices. Crop guides follow the rounded preview.
+- Compress picks one audio track independently of the Advanced mixer. Both modes
+  share mute. The browser reads track sizes from supported MP4 files locally.
+- Windows setup retires the Vidcord Rust prototype shortcuts. Linux updates
+  existing AppImage launcher entries and removes duplicate managed entries.
+
 ### Browser editor
 
 - Matched the native editor’s flat controls, timeline and spacing. The editor
