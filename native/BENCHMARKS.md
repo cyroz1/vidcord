@@ -85,7 +85,7 @@ covers these two implementations only.
 | egui software + softbuffer |   43 ms |         31.5 MiB |            122.3 MiB |        1.18% |       1.35 ms |
 | eframe + OpenGL            |  164 ms |        143.7 MiB |            254.4 MiB |        1.41% |       0.77 ms |
 
-The uninstrumented Windows native executable is 7,753,728 bytes. The earlier
+The uninstrumented Windows native executable is about 7.4 MiB. The earlier
 Tauri 8.0 executable was 5,948,928 bytes and uses a separately installed
 WebView2 runtime. Neither binary includes FFmpeg.
 

@@ -87,6 +87,26 @@ pub fn setup(ctx: &Context) {
     }
     ctx.set_fonts(fonts);
 }
+// The base design is 578 points wide. The zoom transform scales the whole
+// client, so hit testing, video and controls all share the same coordinates.
+const GUTTER: f32 = 18.;
+const CONTENT: f32 = 578. - 2. * GUTTER;
+const GAP: f32 = 8.;
+const FIELD_HEIGHT: f32 = 40.;
+const INSET: f32 = 10.;
+fn full_row(y: f32, h: f32) -> Rect {
+    r(GUTTER, y, CONTENT, h)
+}
+fn fields<const N: usize>(y: f32, widths: [f32; N]) -> [Rect; N] {
+    let mut x = GUTTER;
+    let rects = widths.map(|width| {
+        let cell = r(x, y, width, FIELD_HEIGHT);
+        x += width + GAP;
+        cell
+    });
+    debug_assert_eq!(x - GAP, GUTTER + CONTENT);
+    rects
+}
 fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::from_min_size(pos2(x, y), vec2(w, h))
 }
@@ -146,7 +166,9 @@ fn label(ui: &Ui, rect: Rect, text: &str, size: f32, color: C, center: bool, bol
     } else {
         FontId::proportional(size)
     };
-    let g = ui.painter().layout_no_wrap(text.into(), font, color);
+    let mut job = text::LayoutJob::simple_singleline(text.into(), font, color);
+    job.wrap = text::TextWrapping::truncate_at_width(rect.width());
+    let g = ui.painter().layout_job(job);
     let x = if center {
         rect.center().x - g.size().x / 2.
     } else {
@@ -338,7 +360,8 @@ fn combo(ui: &mut Ui, rect: Rect, title: &str, choices: &[&str], value: &mut usi
             false,
         )
     }
-    let b = hit(ui, rect);
+    let choice = choices.get(*value).copied().unwrap_or("");
+    let b = hit(ui, rect).on_hover_text(choice);
     panel(
         ui,
         rect,
@@ -348,8 +371,8 @@ fn combo(ui: &mut Ui, rect: Rect, title: &str, choices: &[&str], value: &mut usi
     );
     label(
         ui,
-        rect.shrink2(vec2(8., 0.)).shrink2(vec2(0., 1.)),
-        choices.get(*value).unwrap_or(&""),
+        Rect::from_min_max(rect.min + vec2(INSET, 0.), rect.max - vec2(23., 0.)),
+        choice,
         14.,
         fg(ui),
         false,
@@ -384,9 +407,11 @@ fn input(ui: &mut Ui, rect: Rect, title: &str, value: &mut String, hint: &str) {
     );
     panel(ui, rect, 8, surface(ui), stroke(ui));
     ui.put(
-        rect.shrink2(vec2(6., 8.)),
+        rect.shrink2(vec2(INSET - 3., 4.)),
         TextEdit::singleline(value)
             .frame(Frame::NONE)
+            .vertical_align(Align::Center)
+            .text_color(fg(ui))
             .font(FontId::proportional(14.))
             .hint_text(hint),
     );
@@ -429,13 +454,7 @@ impl Editor {
             }
         }
         let batch = self.mode == 4;
-        let height = if batch {
-            775.
-        } else if self.mode == 2 {
-            867.
-        } else {
-            869.
-        };
+        let height = if batch { 769. } else { 869. };
         let monitor = ctx.input(|i| i.viewport().monitor_size.unwrap_or(vec2(1920., 1080.)));
         let scale = 0.8_f32
             .min((monitor.y * ctx.zoom_factor() - 65.) / height)
@@ -454,6 +473,15 @@ impl Editor {
             }));
         }
         ui.painter().rect_filled(bounds, 0, bg(ui));
+        // Native drag fields use the same border and radius as the menus.
+        let fill = surface(ui);
+        let edge = stroke(ui);
+        let widgets = &mut ui.visuals_mut().widgets;
+        widgets.inactive.weak_bg_fill = fill;
+        widgets.inactive.bg_stroke = Stroke::new(1.0_f32, edge);
+        widgets.inactive.corner_radius = 8.into();
+        widgets.hovered.corner_radius = 8.into();
+        widgets.active.corner_radius = 8.into();
         let offset = height - 869.;
         ui.scope(|ui| {
             if self.busy || !self.panel.is_empty() {
@@ -464,8 +492,8 @@ impl Editor {
             if batch {
                 self.queue(ui)
             } else {
-                self.player(ui, if self.mode == 2 { -2. } else { 0. });
-                self.timeline(ui, offset)
+                self.player(ui);
+                self.timeline(ui)
             }
             self.output(ui, offset);
         });
@@ -482,9 +510,9 @@ impl Editor {
         }
     }
     fn header(&mut self, ui: &mut Ui) {
-        let area = r(18., 9., 438., 99.);
+        let area = r(GUTTER, 9., CONTENT - GAP - 96., 96.);
         card(ui, area);
-        let folder = r(466., 9., 95., 99.);
+        let folder = r(464., 9., 96., 96.);
         card(ui, folder);
         let p = ui.painter();
         p.rect_stroke(
@@ -579,9 +607,10 @@ impl Editor {
                 self.load(files, false)
             }
         }
-        panel(ui, r(18., 113., 543., 42.), 10, surface(ui), stroke(ui));
+        panel(ui, full_row(113., 42.), 10, surface(ui), stroke(ui));
         for (i, name) in MODES.iter().enumerate() {
-            let rect = r(21. + i as f32 * 107.5, 116., 105., 35.);
+            let tab_width = (CONTENT - 8.) / 5.;
+            let rect = r(GUTTER + 4. + i as f32 * tab_width, 117., tab_width, 34.);
             let active = i == self.mode;
             let disabled = if self.clips.len() > 1 { i != 4 } else { i == 4 };
             if disabled {
@@ -605,34 +634,30 @@ impl Editor {
     }
     fn controls(&mut self, ui: &mut Ui) {
         let p = &mut self.prefs.current;
-        let field = |x, w| r(x, 183., w, 40.);
+        let top = 183.;
         match self.mode {
             1 => {
-                input(ui, field(18., 80.), "Size (MB)", &mut p.size, "Source");
-                combo(ui, field(105., 110.), "Resolution", &RES, &mut p.resolution);
-                combo(ui, field(223., 85.), "Crop", &CROPS, &mut p.crop);
-                input(ui, field(315., 68.), "FPS", &mut p.advanced_fps, "Off");
-                input(
-                    ui,
-                    field(390., 86.),
-                    "Encoder",
-                    &mut p.advanced_encoder,
-                    "libx264",
-                );
-                if button(ui, field(481., 40.), "☷", false)
+                let [size, resolution, crop, fps, encoder, audio, info] =
+                    fields(top, [80., 101., 68., 63., 102., 40., 40.]);
+                input(ui, size, "Size (MB)", &mut p.size, "Source");
+                combo(ui, resolution, "Resolution", &RES, &mut p.resolution);
+                combo(ui, crop, "Crop", &CROPS, &mut p.crop);
+                input(ui, fps, "FPS", &mut p.advanced_fps, "Off");
+                input(ui, encoder, "Encoder", &mut p.advanced_encoder, "libx264");
+                if button(ui, audio, "☷", false)
                     .on_hover_text("Audio and encoder options")
                     .clicked()
                 {
                     self.panel = "Audio & encoder".into()
                 }
-                if button(ui, r(526., 190., 35., 26.), "ℹ", false).clicked() {
+                if button(ui, info, "ℹ", false).clicked() {
                     self.encoder_info()
                 }
             }
             2 => {
                 label(
                     ui,
-                    r(20., 169., 410., 42.),
+                    r(GUTTER, 169., 408., FIELD_HEIGHT),
                     "Copies the original video at keyframes; no re-encoding.",
                     15.,
                     dim(ui),
@@ -641,7 +666,7 @@ impl Editor {
                 );
                 if button(
                     ui,
-                    r(435., 170., 123., 40.),
+                    r(434., 169., 126., FIELD_HEIGHT),
                     if p.mute {
                         "Remove audio"
                     } else {
@@ -655,45 +680,30 @@ impl Editor {
                 }
             }
             3 => {
+                let [format, target, fps, crop] = fields(top, [(CONTENT - 3. * GAP) / 4.; 4]);
                 combo(
                     ui,
-                    field(18., 128.),
+                    format,
                     "Output format",
                     &["GIF (.gif)", "WebP (.webp)"],
                     &mut p.format,
                 );
                 combo(
                     ui,
-                    field(156., 128.),
+                    target,
                     "Target size",
                     &["5 MB", "10 MB", "20 MB"],
                     &mut p.gif_size,
                 );
-                combo(
-                    ui,
-                    field(294., 128.),
-                    "FPS",
-                    &["15", "30", "50"],
-                    &mut p.gif_fps,
-                );
-                combo(ui, field(432., 129.), "Crop", &CROPS, &mut p.crop);
+                combo(ui, fps, "FPS", &["15", "30", "50"], &mut p.gif_fps);
+                combo(ui, crop, "Crop", &CROPS, &mut p.crop);
             }
             _ => {
-                combo(
-                    ui,
-                    field(18., 107.),
-                    "Discord target",
-                    &TARGETS,
-                    &mut p.target,
-                );
-                combo(ui, field(128., 57.), "Crop", &CROPS, &mut p.crop);
-                combo(
-                    ui,
-                    field(188., 75.),
-                    "FPS",
-                    &["Source", "24", "30", "60"],
-                    &mut p.fps,
-                );
+                let [target, crop, fps, encoder_box, mute, normalize] =
+                    fields(top, [120., 64., 82., 156., 40., 40.]);
+                combo(ui, target, "Discord target", &TARGETS, &mut p.target);
+                combo(ui, crop, "Crop", &CROPS, &mut p.crop);
+                combo(ui, fps, "FPS", &["Source", "24", "30", "60"], &mut p.fps);
                 let encoder = if p.encoder.is_empty() {
                     &self.auto
                 } else {
@@ -710,25 +720,20 @@ impl Editor {
                     .map(|v| v.1.as_str())
                     .collect::<Vec<_>>();
                 choices.push("Automatic");
-                if combo(ui, field(265., 236.), "Encoder", &choices, &mut selected) {
+                if combo(ui, encoder_box, "Encoder", &choices, &mut selected) {
                     p.encoder = self
                         .encoders
                         .get(selected)
                         .map(|x| x.0.clone())
                         .unwrap_or_default()
                 }
-                if button(
-                    ui,
-                    r(506., 191., 25., 25.),
-                    if p.mute { "×" } else { "◁" },
-                    p.mute,
-                )
-                .on_hover_text("Remove audio")
-                .clicked()
+                if button(ui, mute, if p.mute { "×" } else { "◁" }, p.mute)
+                    .on_hover_text("Remove audio")
+                    .clicked()
                 {
                     p.mute = !p.mute
                 }
-                if button(ui, r(536., 191., 25., 25.), "≋", p.normalize)
+                if button(ui, normalize, "≋", p.normalize)
                     .on_hover_text("Normalize audio")
                     .clicked()
                 {
@@ -737,8 +742,8 @@ impl Editor {
             }
         }
     }
-    fn player(&mut self, ui: &mut Ui, y: f32) {
-        let area = r(19., 228. + y, 540., 304.);
+    fn player(&mut self, ui: &mut Ui) {
+        let area = full_row(231., 304.);
         let Some(c) = self.clips.get(self.index) else {
             card(ui, area);
             center(ui, r(19., 345., 540., 38.), "▷", 29., dim(ui));
@@ -795,7 +800,7 @@ impl Editor {
                 C::WHITE,
             )
         }
-        let stamp = r(464., 499. + y, 85., 25.);
+        let stamp = r(464., 502., 85., 25.);
         ui.painter().rect_filled(stamp, 7, C::from_black_alpha(104));
         center(
             ui,
@@ -879,8 +884,9 @@ impl Editor {
             self.seek(t, false)
         }
     }
-    fn timeline(&mut self, ui: &mut Ui, y: f32) {
-        card(ui, r(18., 538. + y, 543., 129.));
+    fn timeline(&mut self, ui: &mut Ui) {
+        let y = 543.;
+        card(ui, full_row(y, 128.));
         let (a, b, d) = self
             .clips
             .get(self.index)
@@ -890,7 +896,7 @@ impl Editor {
         let lossless = self.mode == 2;
         label(
             ui,
-            r(31., 545. + y, 95., 26.),
+            r(31., y + 7., 95., 26.),
             "TRIM VIDEO",
             14.,
             dim(ui),
@@ -899,7 +905,7 @@ impl Editor {
         );
         label(
             ui,
-            r(127., 545. + y, 123., 26.),
+            r(127., y + 7., 123., 26.),
             &format!("{:.1} sec · {:.1}%", b - a, 100. * (b - a) / d.max(0.001)),
             15.,
             fg(ui),
@@ -909,7 +915,7 @@ impl Editor {
         if lossless {
             label(
                 ui,
-                r(251., 545. + y, 250., 26.),
+                r(251., y + 7., 250., 26.),
                 if self.loading_keys {
                     "Finding keyframes…"
                 } else if self.clips.get(self.index).is_some_and(|c| c.keys.is_some()) {
@@ -923,18 +929,18 @@ impl Editor {
                 false,
             )
         }
-        let row = |x, w| r(x, 574. + y, w, 30.);
-        let set_in = button(ui, row(31., 45.), "│‹ In", false).clicked();
-        let set_out = button(ui, row(79., 53.), "›│Out", false).clicked();
+        let row = |x, w| r(x, y + 36., w, 32.);
+        let set_in = button(ui, row(30., 56.), "│‹ In", false).clicked();
+        let set_out = button(ui, row(94., 56.), "›│Out", false).clicked();
         let shortcuts =
             !self.busy && self.panel.is_empty() && !ui.ctx().egui_wants_keyboard_input();
-        let undo = button(ui, row(415., 30.), "↶", false)
+        let undo = button(ui, row(396., 32.), "↶", false)
             .on_hover_text("Undo")
             .clicked()
             || (shortcuts
                 && ui
                     .input(|i| i.modifiers.command && !i.modifiers.shift && i.key_pressed(Key::Z)));
-        let redo = button(ui, row(447., 30.), "↷", false)
+        let redo = button(ui, row(436., 32.), "↷", false)
             .on_hover_text("Redo")
             .clicked()
             || (shortcuts
@@ -942,13 +948,13 @@ impl Editor {
                     i.modifiers.command
                         && (i.key_pressed(Key::Y) || i.modifiers.shift && i.key_pressed(Key::Z))
                 }));
-        if button(ui, row(482., 30.), "⇄", self.repeat)
+        if button(ui, row(476., 32.), "⇄", self.repeat)
             .on_hover_text("Loop playback")
             .clicked()
         {
             self.repeat = !self.repeat
         }
-        let opts = button(ui, row(517., 30.), "···", false);
+        let opts = button(ui, row(516., 32.), "···", false);
         Popup::menu(&opts).show(|ui| {
             ui.label("Snap");
             ui.horizontal(|ui| {
@@ -996,18 +1002,13 @@ impl Editor {
                 }
             }
         }
-        let x = if advanced { 118. } else { 95. };
-        let w = 576. - 2. * x;
+        let x = if advanced { 122. } else { 96. };
+        let w = 578. - 2. * x;
         for (left, t, is_in) in [
-            (31., a, true),
-            (if advanced { 468. } else { 513. }, b, false),
+            (30., a, true),
+            (if advanced { 468. } else { 504. }, b, false),
         ] {
-            let rect = r(
-                left,
-                619. + y,
-                if !is_in && !advanced { 47. } else { x - 38. },
-                28.,
-            );
+            let rect = r(left, y + 79., if advanced { 80. } else { 58. }, 32.);
             if advanced && d > 0. {
                 let mut val = t;
                 if ui
@@ -1029,10 +1030,21 @@ impl Editor {
                     }
                 }
             } else {
-                label(ui, rect, &format!("{t:.1}s"), 15., dim(ui), false, false)
+                let text = format!("{t:.1}s");
+                if is_in {
+                    label(ui, rect, &text, 15., dim(ui), false, false)
+                } else {
+                    ui.painter().text(
+                        pos2(548., rect.center().y),
+                        Align2::RIGHT_CENTER,
+                        text,
+                        FontId::proportional(15.),
+                        dim(ui),
+                    );
+                }
             }
         }
-        let bar = r(x, 630. + y, w, 6.);
+        let bar = r(x, y + 92., w, 6.);
         let at = self.hover_time.unwrap_or(self.preview.at);
         let span = d.max(0.001) / self.zoom;
         let first = if self.drag_origin.is_some() {
@@ -1055,7 +1067,7 @@ impl Editor {
         );
         for handle_x in [px(a), if d <= 0. { x + w } else { px(b) }] {
             p.rect(
-                r(handle_x - 3.5, 618. + y, 7., 31.),
+                r(handle_x - 3.5, y + 80., 7., 31.),
                 3,
                 rgb(0x008aff),
                 Stroke::new(1.0_f32, rgb(0x64b5ff)),
@@ -1065,12 +1077,12 @@ impl Editor {
         if d <= 0. {
             return;
         }
-        p.vline(px(at), 613. + y..=653. + y, Stroke::new(2.0_f32, fg(ui)));
+        p.vline(px(at), y + 75.0..=y + 115., Stroke::new(2.0_f32, fg(ui)));
         p.add(Shape::convex_polygon(
             vec![
-                pos2(px(at) - 4., 613. + y),
-                pos2(px(at) + 4., 613. + y),
-                pos2(px(at), 619. + y),
+                pos2(px(at) - 4., y + 75.),
+                pos2(px(at) + 4., y + 75.),
+                pos2(px(at), y + 81.),
             ],
             fg(ui),
             Stroke::NONE,
@@ -1129,7 +1141,7 @@ impl Editor {
         }
     }
     fn queue(&mut self, ui: &mut Ui) {
-        card(ui, r(18., 229., 543., 275.));
+        card(ui, full_row(231., 272.));
         label(
             ui,
             r(33., 247., 200., 23.),
@@ -1286,11 +1298,11 @@ impl Editor {
             let mut end = c.duration - c.end;
             for (x, name, val) in [
                 (18., "Trim from start (s)", &mut c.start),
-                (294., "Trim from end (s)", &mut end),
+                (293., "Trim from end (s)", &mut end),
             ] {
-                label(ui, r(x, 510., 265., 22.), name, 15., dim(ui), false, false);
+                label(ui, r(x, 507., 267., 22.), name, 15., dim(ui), false, false);
                 ui.put(
-                    r(x, 534., 265., 39.),
+                    r(x, 531., 267., FIELD_HEIGHT),
                     DragValue::new(val).speed(0.1).range(0.0..=c.duration),
                 );
             }
@@ -1301,9 +1313,13 @@ impl Editor {
     fn output(&mut self, ui: &mut Ui, y: f32) {
         let p = &mut self.prefs.current;
         let was = p.destination;
+        let [mut destination, action, close] = fields(699. + y, [240., 194., 92.]);
+        if was == 3 {
+            destination.max.x -= 80.;
+        }
         let changed = combo(
             ui,
-            r(18., 695. + y, if was == 3 { 175. } else { 247. }, 40.),
+            destination,
             "Save to",
             &["Downloads", "Clip folder", "Ask when done", "Custom folder"],
             &mut p.destination,
@@ -1312,7 +1328,7 @@ impl Editor {
             && (changed
                 || button(
                     ui,
-                    r(200., 695. + y, 65., 40.),
+                    r(186., 699. + y, 72., FIELD_HEIGHT),
                     &p.folder.file_name().unwrap_or_default().to_string_lossy(),
                     false,
                 )
@@ -1327,13 +1343,19 @@ impl Editor {
         }
         combo(
             ui,
-            r(275., 695. + y, 198., 40.),
+            action,
             "After export",
             &["Copy file", "Show in folder", "Do nothing"],
             &mut p.action,
         );
+        let edge = dim(ui);
+        let widgets = &mut ui.visuals_mut().widgets;
+        widgets.inactive.corner_radius = 3.into();
+        widgets.hovered.corner_radius = 3.into();
+        widgets.active.corner_radius = 3.into();
+        widgets.inactive.bg_stroke = Stroke::new(1.0_f32, edge);
         ui.put(
-            r(480., 695. + y, 87., 40.),
+            close,
             Checkbox::new(&mut p.close, RichText::new("Close app").size(14.)),
         );
         let crop = if p.crop == 0 {
@@ -1380,17 +1402,17 @@ impl Editor {
         };
         label(
             ui,
-            r(18., 738. + y, 543., 29.),
+            full_row(739. + y, 32.),
             if self.busy { &self.status } else { &summary },
             14.,
             dim(ui),
             true,
             false,
         );
-        let row = |x, w| r(x, 823. + y, w, 35.);
+        let row = |x, w| r(x, 823. + y, w, 36.);
         label(
             ui,
-            row(17., 48.),
+            row(GUTTER, 48.),
             concat!("v", env!("CARGO_PKG_VERSION")),
             14.,
             dim(ui).gamma_multiply(0.6),
@@ -1406,7 +1428,7 @@ impl Editor {
         .iter()
         .enumerate()
         {
-            let rect = row(62. + i as f32 * 32., 31.);
+            let rect = row(66. + i as f32 * 36., 36.);
             let b = hit(ui, rect).on_hover_text(*link);
             center(
                 ui,
@@ -1419,7 +1441,7 @@ impl Editor {
                 let _ = open::that_detached(link);
             }
         }
-        center(ui, row(370., 30.), "☷", 19., dim(ui));
+        center(ui, row(356., 36.), "☷", 19., dim(ui));
         let mut names = vec!["Autosave"];
         names.extend(self.prefs.presets.keys().map(String::as_str));
         names.push("Save current settings…");
@@ -1430,7 +1452,7 @@ impl Editor {
             .values()
             .position(|v| v == p)
             .map_or(0, |n| n + 1);
-        if combo(ui, row(401., 160.), "", &names, &mut i) {
+        if combo(ui, row(400., 160.), "", &names, &mut i) {
             if i == names.len() - 2 || i == names.len() - 1 {
                 self.panel = "Settings presets".into()
             } else if i != 0 {
@@ -1458,7 +1480,7 @@ impl Editor {
                 _ => format!("Compress to {} MB", [20, 50, 100, 500, 1024][p.target]),
             }
         };
-        let rect = r(18., 768. + y, 543., 45.);
+        let rect = full_row(771. + y, 44.);
         let enabled = self.ready() || self.busy;
         if enabled {
             for n in 1..=8 {
@@ -1484,9 +1506,9 @@ impl Editor {
             ui.painter().rect_filled(
                 r(
                     18.,
-                    768. + y,
-                    543. * self.progress.clamp(0., 100.) / 100.,
-                    45.,
+                    771. + y,
+                    CONTENT * self.progress.clamp(0., 100.) / 100.,
+                    44.,
                 ),
                 15,
                 rgb(0x0068d1),

@@ -110,9 +110,9 @@ fn reference_layout_routes_mode_and_audio_clicks() {
         click(&mut e, x, 134.);
         assert_eq!(e.mode, i);
     }
-    click(&mut e, 518., 203.);
+    click(&mut e, 492., 203.);
     assert!(e.prefs.current.mute);
-    click(&mut e, 548., 203.);
+    click(&mut e, 540., 203.);
     assert!(e.prefs.current.normalize);
 }
 fn wait(e: &mut Editor, condition: impl Fn(&Editor) -> bool) {
@@ -293,9 +293,9 @@ fn windows_reference_layout() {
     for (mode, name, h) in [
         (0, "compress", 869),
         (1, "advanced", 869),
-        (2, "losslesstrim", 867),
+        (2, "losslesstrim", 869),
         (3, "gif", 869),
-        (4, "batch", 775),
+        (4, "batch", 769),
     ] {
         e.mode = mode;
         if mode == 4 {
@@ -348,6 +348,67 @@ fn windows_reference_layout() {
         assert!(
             pixels[578 * (h - 78) + 80][2] > 200,
             "missing blue export button in {name}"
+        );
+    }
+}
+
+#[test]
+fn control_gaps_and_hit_targets_scale_with_the_window() {
+    use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
+    let ctx = Context::default();
+    let mut e = Editor::new(ctx.clone());
+    ctx.set_theme(egui::Theme::Dark);
+    e.clips.push(clip());
+    let mut painter = EguiSoftwareRender::new(ColorFieldOrder::Rgba).with_caching(false);
+    for dpi in [1.0_f32, 1.25, 1.5, 2.0] {
+        let scale = dpi * 0.8;
+        let w = (578. * scale).round() as usize;
+        let h = (869. * scale).round() as usize;
+        let mut pixels = vec![[0; 4]; w * h];
+        let mut buffer = BufferMutRef::new(&mut pixels, w, h);
+        for _ in 0..3 {
+            let mut raw = RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    pos2(0., 0.),
+                    egui::vec2(w as f32 / scale, h as f32 / scale),
+                )),
+                ..Default::default()
+            };
+            raw.viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(dpi);
+            let out = ctx.run_ui(raw, |ui| e.draw(ui));
+            let shapes = ctx.tessellate(out.shapes, out.pixels_per_point);
+            painter.render(
+                &mut buffer,
+                &shapes,
+                &out.textures_delta,
+                out.pixels_per_point,
+            );
+        }
+        let at = |x: f32, y: f32| {
+            pixels[(y * scale).round() as usize * w + (x * scale).round() as usize]
+        };
+        for gap in [142., 214., 304., 468., 516.] {
+            assert_eq!(
+                at(gap, 204.),
+                at(4., 204.),
+                "field gap at {gap}, scale {dpi}"
+            );
+            assert_ne!(
+                at(gap + 9., 188.),
+                at(4., 188.),
+                "field at {gap}, scale {dpi}"
+            );
+        }
+        for x in [40., 540.] {
+            assert!(at(x, 793.)[2] > 200, "button clipped at scale {dpi}");
+        }
+        assert_ne!(
+            at(410., 830.),
+            at(4., 830.),
+            "footer clipped at scale {dpi}"
         );
     }
 }

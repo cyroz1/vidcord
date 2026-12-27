@@ -55,8 +55,12 @@ continue to use Tauri.
 The reference is the 8.0 WebView client. The native column shows the running
 Rust window. Both use Windows dark mode at 125% scaling with a generated FFmpeg
 test clip. Captures exclude OS decorations. Open an image to compare at full
-size. The Compress clients are both 578 × 869 physical pixels. The empty,
-lossless and batch clients differ by one or two pixels in these captures.
+size. The Compress clients are both 578 × 869 physical pixels. The native
+single-file modes share a fixed height so switching tabs keeps the preview
+and timeline still. The native batch client is five pixels shorter than the
+reference. The empty window differs by one pixel. Fields have a common height
+and horizontal inset, with eight design units between adjacent controls.
+The software layout tests cover 100%, 125%, 150% and 200% scale factors.
 
 | Tauri 8.0                                                    | Rust                                                         |
 | ------------------------------------------------------------ | ------------------------------------------------------------ |
