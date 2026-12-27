@@ -27,6 +27,12 @@ impl Preferences {
         Some(dirs::config_dir()?.join("vidcord-native/settings.json"))
     }
     fn load() -> Self {
+        if Self::path().is_some_and(|p| !p.exists()) {
+            let v = crate::settings::SettingsManager::load();
+            if v.get("quality_index").is_some() {
+                return Self::migrate(&v);
+            }
+        }
         Self::path()
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|b| serde_json::from_slice::<Self>(&b).ok())
@@ -49,7 +55,20 @@ impl Preferences {
 pub struct Editor {
     pub app: AppHandle,
     rx: Receiver<Event>,
-    runtime: tokio::runtime::Runtime,
+    pub(crate) runtime: tokio::runtime::Runtime,
+    notifications: Option<mpsc::Sender<String>>,
+    pending_open: Vec<PathBuf>,
+    task_progress: Option<u64>,
+    pub installing: bool,
+    pub privileged: bool,
+    pub install_message: String,
+    pub description: String,
+    pub sending: bool,
+    pub update: Option<String>,
+    pub update_message: String,
+    pub scan_progress: String,
+    pub page: usize,
+    pub active_end: bool,
     pub prefs: Preferences,
     saved: Preferences,
     pub clips: Vec<Clip>,
@@ -78,7 +97,7 @@ pub struct Editor {
     pub hover_time: Option<f64>,
     pub drag_origin: Option<(f64, f64)>,
     pub drag_start: f64,
-    pub last_seek: Option<Instant>,
+
     pub dialog_info: String,
     pub clipboard: Option<arboard::Clipboard>,
     pub staging: Option<tempfile::TempDir>,
@@ -106,21 +125,37 @@ impl Editor {
                 .unwrap_or("libx264".into());
             handle.send(Event::Encoders(result.encoders, auto));
             if result.ffmpeg_missing {
-                handle.send(Event::Message(
-                    "Install FFmpeg and FFprobe, then restart vidcord".into(),
-                ))
+                handle.send(Event::Setup)
             }
         });
+        if let Some(instance) = crate::INSTANCE.lock().unwrap().take() {
+            instance.listen(app.clone());
+        }
         let prefs = Preferences::load();
         let mut editor = Self {
             app,
             rx,
             runtime,
+            notifications: (!cfg!(any(test, feature = "e2e")))
+                .then(|| crate::desktop::notifications(ctx.clone())),
+            pending_open: vec![],
+            task_progress: None,
+            installing: false,
+            privileged: false,
+            install_message: String::new(),
+            description: String::new(),
+            sending: false,
+            update: None,
+            update_message: String::new(),
+            scan_progress: String::new(),
+            page: 0,
+            active_end: false,
+            mode: prefs.current.mode,
             saved: prefs.clone(),
             prefs,
             clips: vec![],
             index: 0,
-            mode: 0,
+
             preview: Preview::default(),
             encoders: vec![("libx264".into(), "CPU (libx264)".into())],
             auto: "libx264".into(),
@@ -144,7 +179,7 @@ impl Editor {
             hover_time: None,
             drag_origin: None,
             drag_start: 0.,
-            last_seek: None,
+
             dialog_info: String::new(),
             clipboard: None,
             staging: None,
@@ -172,7 +207,15 @@ impl Editor {
         });
     }
     pub fn message(&mut self, text: impl Into<String>) {
-        self.notice = Some((text.into(), Instant::now()));
+        let text = text.into();
+        if let Some(sender) = &self.notifications {
+            if !self.app.1.input(|i| i.focused)
+                && !(text.starts_with("Saved ") && self.prefs.current.action == 2)
+            {
+                let _ = sender.send(text.clone());
+            }
+        }
+        self.notice = Some((text, Instant::now()));
         let ctx = self.app.1.clone();
         self.runtime.spawn(async move {
             tokio::time::sleep(Duration::from_secs(4)).await;
@@ -189,6 +232,7 @@ impl Editor {
         self.panel.clear();
         self.generation = media::import(self.app.clone(), paths, latest);
         self.importing = true;
+        self.scan_progress = "Reading video…".into();
     }
     pub fn seek(&mut self, t: f64, play: bool) {
         if let Some(c) = self.clips.get(self.index) {
@@ -213,6 +257,7 @@ impl Editor {
     }
     pub fn switch(&mut self, index: usize) {
         self.index = index;
+        self.page = index / 2;
         self.zoom = 1.;
         self.preview.reset();
         self.drag = 0;
@@ -232,6 +277,9 @@ impl Editor {
         let batch = self.mode == 4 || mode == 4;
         self.panel.clear();
         self.mode = mode;
+        if mode < 4 {
+            self.prefs.current.mode = mode;
+        }
         if let Some(c) = self.clips.get_mut(self.index) {
             c.fallback_mb = None
         }
@@ -395,9 +443,7 @@ impl Editor {
         }
         let action = self.prefs.current.action;
         if action == 1 || (action == 0 && self.copy_files(&paths).is_err()) {
-            if let Some(dir) = paths[0].parent() {
-                let _ = open::that_detached(dir);
-            }
+            crate::desktop::reveal(&paths[0]);
         }
         self.message(format!(
             "Saved {}",
@@ -468,12 +514,81 @@ impl Editor {
                     Ok("Copied frame".into())
                 }
             };
-            app.send(Event::Message(capture().unwrap_or_else(|e| e)))
+            app.send(Event::Snapshot(capture()))
         });
     }
     pub fn tick(&mut self) {
         while let Ok(event) = self.rx.try_recv() {
             match event {
+                Event::Installed(result) => {
+                    self.installing = false;
+                    self.privileged = result.status == "requires_privileged";
+                    self.install_message = result.message;
+                    if let Some(hint) = result.hint_command {
+                        self.install_message.push_str(&format!("\n{hint}"))
+                    }
+                    if matches!(result.status.as_str(), "installed" | "already_available") {
+                        let app = self.app.clone();
+                        self.runtime.spawn_blocking(move || {
+                            let result = ffmpeg::get_available_encoders();
+                            let auto = result
+                                .encoders
+                                .iter()
+                                .find(|(k, _)| {
+                                    k.starts_with("h264_") && result.auto_selectable.contains(k)
+                                })
+                                .map(|x| x.0.clone())
+                                .unwrap_or("libx264".into());
+                            app.send(Event::Encoders(result.encoders, auto))
+                        });
+                    }
+                }
+                Event::Sent(result) => {
+                    self.sending = false;
+                    match result {
+                        Ok(()) => {
+                            self.description.clear();
+                            if self.panel == "Feedback" {
+                                self.panel.clear()
+                            }
+                            self.message("Report sent")
+                        }
+                        Err(e) => self.message(e),
+                    }
+                }
+                Event::Update(result) => {
+                    self.update_message = match result {
+                        Ok(v) if v["update_available"] == true => {
+                            if v["installer_available"] == true {
+                                self.update = v["latest_version"].as_str().map(str::to_owned)
+                            }
+                            format!(
+                                "Official desktop release {} is available.",
+                                v["latest_version"].as_str().unwrap_or_default()
+                            )
+                        }
+                        Ok(v) if v["updates_managed_by_package_manager"] == true => {
+                            "Use your package manager to update vidcord.".into()
+                        }
+                        Ok(_) => "No newer official release is available.".into(),
+                        Err(e) => e,
+                    }
+                }
+                Event::Setup => self.panel = "FFmpeg setup".into(),
+                Event::Open(paths) => {
+                    crate::desktop::focus(&self.app.1);
+                    self.pending_open.extend(paths)
+                }
+                Event::Scan(id, text) if id == self.generation => self.scan_progress = text,
+                Event::Snapshot(result) => {
+                    if self.prefs.current.close
+                        && result.as_deref() == Ok("Saved frame")
+                        && !self.busy
+                    {
+                        self.app.1.send_viewport_cmd(ViewportCommand::Close)
+                    }
+                    self.message(result.unwrap_or_else(|e| e))
+                }
                 Event::Encoders(items, auto) => {
                     self.encoders = items;
                     self.auto = auto
@@ -538,6 +653,15 @@ impl Editor {
             if was && !self.preview.playing && self.repeat && !self.preview.error {
                 self.seek(c.start, true)
             }
+        }
+        if !self.busy && !self.importing && !self.pending_open.is_empty() {
+            let paths = std::mem::take(&mut self.pending_open);
+            self.load(paths, false)
+        }
+        let progress = self.busy.then_some(self.progress as u64);
+        if self.task_progress != progress {
+            crate::desktop::progress(progress);
+            self.task_progress = progress;
         }
         #[cfg(feature = "e2e")]
         if let Some(mut bench) = self.bench.take() {

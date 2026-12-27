@@ -5,6 +5,13 @@ use std::{
 };
 
 pub enum Event {
+    Open(Vec<PathBuf>),
+    Setup,
+    Installed(crate::encoders::FfmpegInstallResult),
+    Sent(Result<(), String>),
+    Update(Result<Value, String>),
+    Scan(u64, String),
+    Snapshot(Result<String, String>),
     Encoders(Vec<(String, String)>, String),
     Imported(u64, Vec<(PathBuf, Arc<Value>)>, String),
     Keys(u64, Result<Arc<Value>, String>),

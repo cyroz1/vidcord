@@ -805,11 +805,11 @@ async fn fetch_latest_release() -> Result<GitHubRelease, String> {
     // Deterministic mock for E2E runs: the live GitHub feed is flaky from CI.
     #[cfg(feature = "e2e")]
     {
-        return Ok(GitHubRelease {
+        Ok(GitHubRelease {
             tag_name: Some("v99.99.99".to_string()),
             html_url: Some("https://github.com/cyroz1/vidcord/releases/tag/v99.99.99".to_string()),
             assets: vec![],
-        });
+        })
     }
     #[cfg(not(feature = "e2e"))]
     fetch_release("https://api.github.com/repos/cyroz1/vidcord/releases/latest").await
@@ -1425,7 +1425,7 @@ fn open_installer(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(not(native_ui), tauri::command)]
 pub async fn check_for_updates(current_version: String) -> Result<serde_json::Value, String> {
     // Flatpak installs are upgraded by the platform, never by the app.
     if running_in_flatpak() {
@@ -1521,7 +1521,7 @@ impl Drop for UpdateInstallGuard {
     }
 }
 
-#[tauri::command]
+#[cfg_attr(not(native_ui), tauri::command)]
 pub async fn download_and_open_update_installer(
     approved_release_tag: String,
 ) -> Result<serde_json::Value, String> {

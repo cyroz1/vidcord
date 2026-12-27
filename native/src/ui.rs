@@ -1,6 +1,6 @@
 use crate::{app::Editor, media::*};
 use egui::{Color32 as C, *};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub fn run() {
     let mut viewport = ViewportBuilder::default()
@@ -532,7 +532,7 @@ impl Editor {
             }
         }
         let browse = if self.importing {
-            center(ui, area, "Reading video…", 16., fg(ui));
+            center(ui, area, &self.scan_progress, 16., fg(ui));
             false
         } else if let Some(c) = self.clips.get(self.index) {
             let many = self.mode == 4;
@@ -757,7 +757,7 @@ impl Editor {
             return;
         };
         let duration = c.duration;
-        let fps = c.fps();
+
         let start = c.start;
         let end = c.end;
         ui.painter().rect_filled(area, 15, C::BLACK);
@@ -850,37 +850,57 @@ impl Editor {
             if key(Key::Space) {
                 self.toggle()
             }
+
             if key(Key::K) {
-                self.preview.stop()
+                self.seek(end, false)
+            }
+            if key(Key::J) {
+                self.seek(start, false)
             }
             if key(Key::L) {
                 self.seek(self.preview.at, true)
             }
-            if key(Key::J) {
-                self.seek(self.preview.at - 1., false)
+            let shift = ui.input(|i| i.modifiers.shift);
+            if key(Key::Comma) || (!shift && key(Key::ArrowLeft)) {
+                self.seek(self.preview.at - 1. / 30., false)
             }
-            if key(Key::Comma) || key(Key::ArrowLeft) {
-                self.seek(self.preview.at - 1. / fps, false)
+            if key(Key::Period) || (!shift && key(Key::ArrowRight)) {
+                self.seek(self.preview.at + 1. / 30., false)
             }
-            if key(Key::Period) || key(Key::ArrowRight) {
-                self.seek(self.preview.at + 1. / fps, false)
-            }
-            if key(Key::I) {
-                self.clips[self.index].trim(self.preview.at, end, self.mode == 2)
-            }
-            if key(Key::O) {
-                self.clips[self.index].trim(start, self.preview.at, self.mode == 2)
+            let change = if key(Key::R) || key(Key::U) {
+                Some((0., duration, false))
+            } else if key(Key::I) {
+                Some((self.preview.at, end, false))
+            } else if key(Key::O) {
+                Some((start, self.preview.at, true))
+            } else if key(Key::OpenBracket) {
+                Some((start - 0.1, end, false))
+            } else if key(Key::CloseBracket) {
+                Some((start, end + 0.1, true))
+            } else if shift && (key(Key::ArrowLeft) || key(Key::ArrowRight)) {
+                let step = if key(Key::ArrowLeft) { -0.02 } else { 0.02 };
+                Some(if self.active_end {
+                    (start, end + step, true)
+                } else {
+                    (start + step, end, false)
+                })
+            } else {
+                None
+            };
+            if let Some((a, b, right)) = change {
+                self.active_end = right;
+                let c = &mut self.clips[self.index];
+                c.trim(a, b, self.mode == 2);
+                let time = if right { c.end } else { c.start };
+                self.seek(time, false)
             }
         }
     }
     fn scrub(&mut self, t: f64, done: bool) {
         self.hover_time = (!done).then_some(t);
-        if done
-            || self
-                .last_seek
-                .is_none_or(|x| x.elapsed() >= Duration::from_millis(100))
-        {
-            self.last_seek = Some(Instant::now());
+        // Let one decode finish while the pointer is moving. Intermediate
+        // positions coalesce to the latest one. Always honor the release.
+        if done || !self.preview.pending() && self.preview.last_frame != Some(t) {
             self.seek(t, false)
         }
     }
@@ -1105,6 +1125,9 @@ impl Editor {
                 } else {
                     0
                 };
+                if self.drag != 0 {
+                    self.active_end = self.drag == 2;
+                }
                 self.drag_start = first;
                 self.drag_origin = Some((a, b))
             }
@@ -1187,86 +1210,98 @@ impl Editor {
             self.switch(0);
             return;
         }
+
+        let pages = self.clips.len().div_ceil(2);
+        self.page = self.page.min(pages.saturating_sub(1));
+        if pages > 1 {
+            if button(ui, r(293., 268., 32., 28.), "‹", false).clicked() {
+                self.page = self.page.saturating_sub(1)
+            }
+            center(
+                ui,
+                r(326., 268., 86., 28.),
+                &format!("{} / {pages}", self.page + 1),
+                14.,
+                fg(ui),
+            );
+            if button(ui, r(413., 268., 32., 28.), "›", false).clicked() {
+                self.page = (self.page + 1).min(pages - 1)
+            }
+        }
         let mut action = None;
         let mut reorder = None;
         ui.scope_builder(UiBuilder::new().max_rect(r(34., 343., 511., 146.)), |ui| {
-            ScrollArea::vertical().show_rows(ui, 70., self.clips.len(), |ui, rows| {
-                for i in rows {
-                    let c = &self.clips[i];
-                    let (rect, b) =
-                        ui.allocate_exact_size(vec2(508., 70.), Sense::click_and_drag());
-                    if b.drag_started() {
-                        b.dnd_set_drag_payload(i)
-                    }
-                    if let Some(source) = b.dnd_release_payload::<usize>() {
-                        reorder = Some((*source, i));
-                    }
-                    if b.dnd_hover_payload::<usize>().is_some() {
-                        ui.painter().hline(
-                            rect.x_range(),
-                            rect.top(),
-                            Stroke::new(2.0_f32, blue(ui)),
-                        );
-                    }
-                    let y = rect.top();
-                    panel(
-                        ui,
-                        rect,
-                        7,
-                        raised(ui),
-                        if i == self.index {
-                            blue(ui)
-                        } else {
-                            stroke(ui)
-                        },
-                    );
-                    if b.clicked() {
-                        action = Some((i, 0))
-                    }
-                    center(ui, r(40., y, 45., 40.), &format!("{}", i + 1), 13., dim(ui));
-                    label(
-                        ui,
-                        r(103., y + 6., 310., 22.),
-                        c.name(),
-                        14.,
-                        fg(ui),
-                        false,
-                        true,
-                    );
-                    label(
-                        ui,
-                        r(103., y + 25., 310., 18.),
-                        &metadata(c),
-                        13.,
-                        dim(ui),
-                        false,
-                        false,
-                    );
-                    label(
-                        ui,
-                        r(103., y + 43., 310., 18.),
-                        &format!("{}  ·  {:.1}s – {:.1}s", c.phase, c.start, c.end),
-                        13.,
-                        dim(ui),
-                        false,
-                        false,
-                    );
-                    center(
-                        ui,
-                        r(397., y + 7., 45., 28.),
-                        &format!("{}%", c.progress),
-                        12.,
-                        blue(ui),
-                    );
-                    for (j, txt) in ["↑", "↓", "×"].iter().enumerate() {
-                        if button(ui, r(444. + j as f32 * 31., y + 7., 28., 30.), txt, false)
-                            .clicked()
-                        {
-                            action = Some((i, j + 1))
-                        }
+            ui.spacing_mut().item_spacing.y = 5.;
+            for i in self.page * 2..((self.page + 1) * 2).min(self.clips.len()) {
+                let c = &self.clips[i];
+                let (rect, b) = ui.allocate_exact_size(vec2(508., 70.), Sense::click_and_drag());
+                if b.drag_started() {
+                    b.dnd_set_drag_payload(i)
+                }
+                if let Some(source) = b.dnd_release_payload::<usize>() {
+                    reorder = Some((*source, i));
+                }
+                if b.dnd_hover_payload::<usize>().is_some() {
+                    ui.painter()
+                        .hline(rect.x_range(), rect.top(), Stroke::new(2.0_f32, blue(ui)));
+                }
+                let y = rect.top();
+                panel(
+                    ui,
+                    rect,
+                    7,
+                    raised(ui),
+                    if i == self.index {
+                        blue(ui)
+                    } else {
+                        stroke(ui)
+                    },
+                );
+                if b.clicked() {
+                    action = Some((i, 0))
+                }
+                center(ui, r(40., y, 45., 40.), &format!("{}", i + 1), 13., dim(ui));
+                label(
+                    ui,
+                    r(103., y + 6., 310., 22.),
+                    c.name(),
+                    14.,
+                    fg(ui),
+                    false,
+                    true,
+                );
+                label(
+                    ui,
+                    r(103., y + 25., 310., 18.),
+                    &metadata(c),
+                    13.,
+                    dim(ui),
+                    false,
+                    false,
+                );
+                label(
+                    ui,
+                    r(103., y + 43., 310., 18.),
+                    &format!("{}  ·  {:.1}s – {:.1}s", c.phase, c.start, c.end),
+                    13.,
+                    dim(ui),
+                    false,
+                    false,
+                );
+                center(
+                    ui,
+                    r(397., y + 7., 45., 28.),
+                    &format!("{}%", c.progress),
+                    12.,
+                    blue(ui),
+                );
+                for (j, txt) in ["↑", "↓", "×"].iter().enumerate() {
+                    if button(ui, r(444. + j as f32 * 31., y + 7., 28., 30.), txt, false).clicked()
+                    {
+                        action = Some((i, j + 1))
                     }
                 }
-            });
+            }
         });
         if let Some((from, to)) = reorder.filter(|(from, _)| *from < self.clips.len()) {
             let c = self.clips.remove(from);
@@ -1277,11 +1312,13 @@ impl Editor {
             match act {
                 1 if i > 0 => {
                     self.clips.swap(i, i - 1);
-                    self.index = i - 1
+                    self.index = i - 1;
+                    self.page = self.index / 2
                 }
                 2 if i + 1 < self.clips.len() => {
                     self.clips.swap(i, i + 1);
-                    self.index = i + 1
+                    self.index = i + 1;
+                    self.page = self.index / 2
                 }
                 3 => {
                     self.clips.remove(i);
@@ -1419,6 +1456,12 @@ impl Editor {
             false,
             false,
         );
+        if hit(ui, row(GUTTER, 48.))
+            .on_hover_text("Updates and setup")
+            .clicked()
+        {
+            self.panel = "About vidcord".into()
+        }
         for (i, (icon, link)) in [
             ("✉", "mailto:owner@vidcord.app"),
             ("◎", "https://vidcord.app/"),
@@ -1438,7 +1481,11 @@ impl Editor {
                 if b.hovered() { blue(ui) } else { dim(ui) },
             );
             if b.clicked() {
-                let _ = open::that_detached(link);
+                if i == 0 {
+                    self.panel = "Feedback".into()
+                } else {
+                    let _ = open::that_detached(link);
+                }
             }
         }
         center(ui, row(356., 36.), "☷", 19., dim(ui));
@@ -1456,7 +1503,11 @@ impl Editor {
             if i == names.len() - 2 || i == names.len() - 1 {
                 self.panel = "Settings presets".into()
             } else if i != 0 {
-                *p = self.prefs.presets[names[i]].clone()
+                *p = self.prefs.presets[names[i]].clone();
+                let mode = p.mode;
+                if self.mode != 4 {
+                    self.change_mode(mode)
+                }
             }
         }
     }
@@ -1558,6 +1609,37 @@ impl Editor {
                             self.export();
                         }
                     });
+                }
+
+                "About vidcord"=>{
+                    ui.label(concat!("vidcord native ",env!("CARGO_PKG_VERSION")));
+                    ui.label(if self.preview.hardware{"Preview · Direct3D 11"}else{"Preview · Automatic"});
+                    if ui.button("Check for updates").clicked(){self.check_updates()}
+                    if ui.button("FFmpeg setup").clicked(){self.panel="FFmpeg setup".into()}
+                    if ui.button("Available encoders").clicked(){self.encoder_info()}
+                }
+                "Updates"=>{
+                    ui.label(&self.update_message);
+                    ui.label("Official installers use Tauri. This native preview has a separate executable.");
+                    if self.update.is_some() && ui.button("Download and open verified Tauri installer").clicked(){self.install_release()}
+                    if ui.button("View releases").clicked(){let _=open::that_detached("https://github.com/cyroz1/vidcord/releases");}
+                }
+                "FFmpeg setup"=>{
+                    ui.label("vidcord needs FFmpeg and FFprobe. Preview sound uses FFplay.");
+                    ui.label(&self.install_message);
+                    let title=if self.installing{"Installing…"}else if self.privileged{"Continue with administrator authorization"}else if cfg!(windows){"Install Gyan.FFmpeg with winget and accept package agreements"}else{"Install FFmpeg"};
+                    if ui.add_enabled(!self.installing,Button::new(title)).clicked(){self.install_tools(self.privileged)}
+                    if ui.button("Setup guide").clicked(){let _=open::that_detached("https://github.com/cyroz1/vidcord/blob/8.0/docs/FFMPEG_SETUP.md");}
+                }
+                "Feedback"=>{
+                    ui.label("Describe what happened. Sending a report includes recent vidcord log lines, which may contain file paths, plus your OS and app version.");
+                    ui.add(TextEdit::multiline(&mut self.description).desired_rows(5).char_limit(8192));
+                    if ui.add_enabled(!self.sending && !self.description.trim().is_empty(),Button::new(if self.sending{"Sending…"}else{"Send report"})).clicked(){self.feedback()}
+                    if ui.button("Email description without logs").clicked(){
+                        let mut url=url::Url::parse("mailto:owner@vidcord.app").unwrap();
+                        url.query_pairs_mut().append_pair("subject","vidcord feedback").append_pair("body",&self.description);
+                        let _=open::that_detached(url.as_str());
+                    }
                 }
                 "Settings presets" => {
                     ui.horizontal(|ui| {

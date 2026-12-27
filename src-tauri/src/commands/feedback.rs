@@ -155,7 +155,7 @@ struct FeedbackSubmission<'a> {
 /// public and also used by the browser form; it is an abuse filter, not a
 /// credential. Keeping this request native avoids WebKitGTK's CORS/network
 /// handling for the desktop app.
-#[tauri::command]
+#[cfg_attr(not(native_ui), tauri::command)]
 pub async fn send_bug_report(subject: String, body: String, token: String) -> Result<(), String> {
     if subject.trim().is_empty() || body.trim().is_empty() {
         return Err("subject and body are required".to_string());
@@ -356,7 +356,7 @@ fn delete_bug_report_blocking(report_path: String) -> Result<(), String> {
 /// was sent through the feedback endpoint, so a confirmed send does not
 /// leave a full log copy behind. The mailto fallback path does not call
 /// this: the user may still need the file there.
-#[tauri::command]
+#[cfg_attr(not(native_ui), tauri::command)]
 pub async fn delete_bug_report(report_path: String) -> Result<(), String> {
     tokio::task::spawn_blocking(move || delete_bug_report_blocking(report_path))
         .await
@@ -426,7 +426,7 @@ fn format_report(
     out
 }
 
-#[tauri::command]
+#[cfg_attr(not(native_ui), tauri::command)]
 pub async fn collect_bug_report(description: Option<String>) -> Result<BugReport, String> {
     tokio::task::spawn_blocking(move || collect_bug_report_blocking(description))
         .await

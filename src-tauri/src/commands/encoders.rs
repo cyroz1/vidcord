@@ -651,7 +651,7 @@ fn stderr_tail(stderr: &[u8]) -> String {
     tail
 }
 
-#[tauri::command]
+#[cfg_attr(not(native_ui), tauri::command)]
 pub async fn detect_encoders() -> Vec<serde_json::Value> {
     tokio::task::spawn_blocking(|| {
         let detected = get_available_encoders();
@@ -700,7 +700,7 @@ pub async fn detect_encoders() -> Vec<serde_json::Value> {
     .unwrap_or_else(|_| vec![serde_json::json!({"name": "libx264", "label": "CPU (libx264)", "ffmpeg_missing": true})])
 }
 
-#[tauri::command]
+#[cfg_attr(not(native_ui), tauri::command)]
 pub async fn check_ffmpeg_available() -> bool {
     // Plain availability checks go through the 30 s TTL cache. The fresh
     // probe (`ffmpeg_available_fresh`) is reserved for post-install flows:
@@ -712,7 +712,7 @@ pub async fn check_ffmpeg_available() -> bool {
         .unwrap_or(false)
 }
 
-#[tauri::command]
+#[cfg_attr(not(native_ui), tauri::command)]
 #[allow(unused_variables)]
 pub async fn install_ffmpeg_dependency(opts: Option<FfmpegInstallOptions>) -> FfmpegInstallResult {
     tokio::task::spawn_blocking(move || {
@@ -982,7 +982,7 @@ pub async fn install_ffmpeg_dependency(opts: Option<FfmpegInstallOptions>) -> Ff
     })
 }
 
-#[tauri::command]
+#[cfg_attr(not(native_ui), tauri::command)]
 pub async fn list_ffmpeg_video_encoders() -> Result<String, String> {
     tokio::task::spawn_blocking(|| -> Result<String, String> {
         let stdout = get_or_discover_encoder_listing()?;
@@ -1012,7 +1012,7 @@ pub async fn list_ffmpeg_video_encoders() -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
+#[cfg_attr(not(native_ui), tauri::command)]
 pub async fn get_vaapi_device() -> Option<String> {
     tokio::task::spawn_blocking(crate::ffmpeg::find_vaapi_device)
         .await

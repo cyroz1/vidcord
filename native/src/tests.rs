@@ -185,8 +185,13 @@ fn native_round_trip() {
         if mode == 4 {
             let second = root.join("second.mp4");
             std::fs::copy(&first, &second).unwrap();
-            e.load(vec![first.clone(), second], false);
+            let broken = root.join("broken.mp4");
+            std::fs::write(&broken, b"invalid").unwrap();
+            e.load(vec![first.clone(), broken, second], false);
             wait(&mut e, |e| e.ready() && e.mode == 4);
+            assert_eq!(e.clips.len(), 2);
+            assert_eq!(e.clips[0].path, first);
+            assert!(e.notice.as_ref().unwrap().0.contains("1 unreadable"));
         }
         click(&mut e, x, 134.);
         assert_eq!(e.mode, mode);
@@ -409,6 +414,29 @@ fn control_gaps_and_hit_targets_scale_with_the_window() {
             at(410., 830.),
             at(4., 830.),
             "footer clipped at scale {dpi}"
+        );
+    }
+}
+
+#[test]
+fn settings_migration_preserves_target_indices_and_preset_mode() {
+    for (i, target) in [0, 0, 1, 2, 3, 4].iter().enumerate() {
+        let p = crate::app::Preferences::migrate(
+            &json!({"quality_index":i,"lossless_mode":false,"fps_option":"60","output_destination":"source","completion_action":"reveal","presets":[{"name":"web","settings":{"gif_mode":true,"gif_output_format":"webp","gif_target_mb":20}}]}),
+        );
+        assert_eq!(p.current.target, *target);
+        assert_eq!(p.current.mode, 0);
+        assert_eq!(p.current.fps, 3);
+        let web = &p.presets["web"];
+        assert_eq!(
+            (
+                web.mode,
+                web.format,
+                web.gif_size,
+                web.destination,
+                web.action
+            ),
+            (3, 1, 2, 1, 1)
         );
     }
 }

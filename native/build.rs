@@ -1,4 +1,13 @@
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(native_ui)");
     println!("cargo:rustc-cfg=native_ui");
+    // Reuse the public anti-spam header from the web and desktop clients.
+    println!("cargo:rerun-if-changed=../src/feedback.ts");
+    let header = include_str!("../src/feedback.ts")
+        .lines()
+        .find_map(|line| line.strip_prefix("const FEEDBACK_TOKEN = \""))
+        .and_then(|s| s.split('"').next())
+        .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_hexdigit()))
+        .expect("feedback client header");
+    println!("cargo:rustc-env=VIDCORD_FEEDBACK_HEADER={header}");
 }

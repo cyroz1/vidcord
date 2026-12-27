@@ -85,7 +85,7 @@ impl Bench {
                 self.stage = 2;
             }
             2 if e.preview.texture.is_some() => {
-                self.log("preview", 0);
+                self.log("preview", usize::from(e.preview.hardware));
                 self.started = Instant::now();
                 self.stage = 3;
                 self.delay(e, 1050);
@@ -104,6 +104,7 @@ impl Bench {
                 }
                 if self.clock.elapsed().as_secs_f32() >= 8. || !e.preview.playing {
                     self.n = 0;
+                    self.log("hardware_play", usize::from(e.preview.hardware));
                     self.log("pause", e.preview.rendered - self.frames);
                     e.preview.stop();
                     self.seek(e);

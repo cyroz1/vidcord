@@ -1,0 +1,334 @@
+//! All COM objects live on the decoder thread. The UI only exchanges owned frames.
+use super::*;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
+use windows::{
+    core::{Interface, Result, GUID, HSTRING},
+    Win32::{
+        Graphics::{Direct3D::D3D_DRIVER_TYPE_HARDWARE, Direct3D11::*},
+        Media::MediaFoundation::*,
+        System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED},
+    },
+};
+const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+const SECOND: f64 = 10_000_000.;
+struct Runtime;
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        // SAFETY: balanced on the thread that initialized both runtimes.
+        unsafe {
+            let _ = MFShutdown();
+            CoUninitialize();
+        }
+    }
+}
+struct Reader {
+    source: IMFSourceReader,
+    pixels: Vec<u8>,
+    width: usize,
+    stride: usize,
+    offset: Option<i64>,
+    cursor: Option<f64>,
+    height: usize,
+    size: [usize; 2],
+    hd: bool,
+    _runtime: Runtime,
+}
+impl Reader {
+    fn open(path: &std::path::Path, size: [usize; 2]) -> Result<Self> {
+        // SAFETY: all out arguments point to initialized locals, COM references
+        // are retained by the reader. No interface escapes this worker thread.
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+            if let Err(e) = MFStartup(MF_VERSION, MFSTARTUP_FULL) {
+                CoUninitialize();
+                return Err(e);
+            }
+            let runtime = Runtime;
+            let mut dev = None;
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_HARDWARE,
+                Default::default(),
+                D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut dev),
+                None,
+                None,
+            )?;
+            let dev = dev.unwrap();
+            let _ = dev
+                .cast::<ID3D11Multithread>()?
+                .SetMultithreadProtected(true);
+            let mut token = 0;
+            let mut manager = None;
+            MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
+            let manager = manager.unwrap();
+            manager.ResetDevice(&dev, token)?;
+            let mut attrs = None;
+            MFCreateAttributes(&mut attrs, 3)?;
+            let attrs = attrs.unwrap();
+            attrs.SetUnknown(&MF_SOURCE_READER_D3D_MANAGER, &manager)?;
+            attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)?;
+
+            let source = MFCreateSourceReaderFromURL(&HSTRING::from(path), &attrs)?;
+            source.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
+            source.SetStreamSelection(VIDEO, true)?;
+            let media = MFCreateMediaType()?;
+            media.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+            media.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
+            source.SetCurrentMediaType(VIDEO, None, &media)?;
+            let fmt = source.GetCurrentMediaType(VIDEO)?;
+            let wh = fmt.GetUINT64(&MF_MT_FRAME_SIZE)?;
+            let (width, height) = ((wh >> 32) as usize, wh as u32 as usize);
+            if width == 0
+                || height == 0
+                || width > 8192
+                || height > 8192
+                || (width | height) & 1 != 0
+                || fmt.GetUINT32(&MF_MT_VIDEO_ROTATION).unwrap_or(0) != 0
+            {
+                return Err(windows::Win32::Foundation::E_FAIL.into());
+            }
+            let hd = fmt
+                .GetUINT32(&MF_MT_YUV_MATRIX)
+                .map_or(height >= 720, |v| v == 1);
+            Ok(Self {
+                source,
+                pixels: vec![0; width * height * 3 / 2],
+                width,
+                stride: width,
+                offset: None,
+                cursor: None,
+                height,
+                size,
+                hd,
+                _runtime: runtime,
+            })
+        }
+    }
+    fn stream(&mut self, job: &Job, current: &AtomicU64, ctx: &Context) -> Result<()> {
+        let mut origin: Option<(Instant, f64)> = None;
+        // SAFETY: ReadSample writes only to the supplied out variables. The
+        // contiguous copy API checks slice length, including padded DXGI surfaces.
+        unsafe {
+            // Adjacent drag samples and forward frame steps can reuse the
+            // decoded GOP. Backward or distant requests must flush it.
+            if !self
+                .cursor
+                .is_some_and(|pos| job.t > pos + 0.00001 && job.t - pos <= 0.45)
+            {
+                self.cursor = None;
+                self.source
+                    .SetCurrentPosition(&GUID::zeroed(), &((job.t * SECOND) as i64).into())?;
+            }
+            let mut last = -1.;
+            while current.load(Ordering::Acquire) == job.id {
+                let (mut flags, mut stamp, mut sample) = (0, 0, None);
+                self.source.ReadSample(
+                    VIDEO,
+                    0,
+                    None,
+                    Some(&mut flags),
+                    Some(&mut stamp),
+                    Some(&mut sample),
+                )?;
+                if flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0 {
+                    return Err(windows::Win32::Foundation::E_FAIL.into());
+                }
+                if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                    self.cursor = None;
+                    break;
+                }
+                let Some(sample) = sample else { continue };
+                if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 {
+                    let fmt = self.source.GetCurrentMediaType(VIDEO)?;
+                    let wh = fmt.GetUINT64(&MF_MT_FRAME_SIZE)?;
+                    let (stride, rows) = ((wh >> 32) as usize, wh as u32 as usize);
+                    if fmt.GetGUID(&MF_MT_SUBTYPE)? != MFVideoFormat_NV12
+                        || !(self.width..=self.width + 128).contains(&stride)
+                        || !(self.height..=self.height + 128).contains(&rows)
+                        || (stride | rows) & 1 != 0
+                    {
+                        return Err(windows::Win32::Foundation::E_FAIL.into());
+                    }
+                    self.stride = stride;
+                    self.pixels.resize(stride * rows * 3 / 2, 0);
+                }
+                let offset = *self.offset.get_or_insert(
+                    if job.t == 0. && (0..=2_000_000).contains(&stamp) {
+                        stamp
+                    } else {
+                        0
+                    },
+                );
+                let t = stamp.saturating_sub(offset) as f64 / SECOND;
+                self.cursor = Some(t);
+                if t + 0.00001 < job.t || t - last < 1. / 60. - 0.00001 {
+                    continue;
+                }
+                if job.play && t >= job.end {
+                    break;
+                }
+                let buffer = sample.GetBufferByIndex(0)?;
+                // Require a DXGI surface, not just a successful device request.
+                buffer.cast::<IMFDXGIBuffer>()?;
+                let plane = buffer.cast::<IMF2DBuffer>()?;
+                if plane.GetContiguousLength()? as usize != self.pixels.len() {
+                    return Err(windows::Win32::Foundation::E_FAIL.into());
+                }
+                plane.ContiguousCopyTo(&mut self.pixels)?;
+                let img = self.convert();
+                if job.play {
+                    let (start, pts) = *origin.get_or_insert((Instant::now(), t));
+                    let delay = Duration::from_secs_f64((t - pts).clamp(0., 86400.))
+                        .saturating_sub(start.elapsed());
+                    if !delay.is_zero() {
+                        let deadline = Instant::now() + delay;
+                        while current.load(Ordering::Acquire) == job.id && Instant::now() < deadline
+                        {
+                            std::thread::park_timeout(
+                                deadline.saturating_duration_since(Instant::now()),
+                            )
+                        }
+                    }
+                }
+                if current.load(Ordering::Acquire) != job.id
+                    || job
+                        .frames
+                        .send((if job.play { t } else { job.t }, img))
+                        .is_err()
+                {
+                    break;
+                }
+                ctx.request_repaint();
+                if !job.play {
+                    break;
+                }
+                last = t;
+            }
+        }
+        Ok(())
+    }
+    fn convert(&self) -> ColorImage {
+        // Sample directly at display size instead of expanding an entire 4K frame.
+        let [w, h] = self.size;
+        let (rv, gu, gv, bu) = if self.hd {
+            (459, 55, 136, 541)
+        } else {
+            (409, 100, 208, 516)
+        };
+        let (y, uv) = self.pixels.split_at(self.pixels.len() / 3 * 2);
+        let mut out = Vec::with_capacity(w * h);
+        let byte = |v: i32| (v >> 8).clamp(0, 255) as u8;
+        for row in 0..h {
+            let j = (2 * row + 1) * self.height / (2 * h);
+            for col in 0..w {
+                let i = (2 * col + 1) * self.width / (2 * w);
+                let l = 298 * (y[j * self.stride + i] as i32 - 16) + 128;
+                let k = (j / 2) * self.stride + (i & !1);
+                let u = uv[k] as i32 - 128;
+                let v = uv[k + 1] as i32 - 128;
+                out.push(egui::Color32::from_rgb(
+                    byte(l + rv * v),
+                    byte(l - gu * u - gv * v),
+                    byte(l + bu * u),
+                ));
+            }
+        }
+        ColorImage::new(self.size, out)
+    }
+}
+struct Job {
+    id: u64,
+    t: f64,
+    end: f64,
+    play: bool,
+    frames: mpsc::SyncSender<(f64, ColorImage)>,
+}
+pub(super) struct Worker {
+    tx: mpsc::Sender<Job>,
+    current: Arc<AtomicU64>,
+    thread: std::thread::Thread,
+}
+impl Worker {
+    pub fn new(ctx: Context, path: std::path::PathBuf, size: [usize; 2]) -> Self {
+        let (tx, rx) = mpsc::channel::<Job>();
+        let current = Arc::new(AtomicU64::new(0));
+        let id = current.clone();
+        let thread = std::thread::spawn(move || {
+            if let Ok(mut reader) = Reader::open(&path, size) {
+                while let Ok(job) = rx.recv() {
+                    if job.id != id.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    let result = reader.stream(&job, &id, &ctx);
+                    drop(job);
+                    ctx.request_repaint();
+                    if result.is_err() {
+                        break;
+                    }
+                }
+            }
+            drop(rx);
+            ctx.request_repaint();
+        })
+        .thread()
+        .clone();
+        Self {
+            tx,
+            current,
+            thread,
+        }
+    }
+    pub fn cancel(&self) {
+        self.current.fetch_add(1, Ordering::AcqRel);
+        self.thread.unpark();
+    }
+    pub fn request(&self, t: f64, end: f64, play: bool) -> Receiver<(f64, ColorImage)> {
+        let (frames, rx) = mpsc::sync_channel(1);
+        let id = self.current.fetch_add(1, Ordering::AcqRel) + 1;
+        let _ = self.tx.send(Job {
+            id,
+            t,
+            end,
+            play,
+            frames,
+        });
+        rx
+    }
+}
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.cancel()
+    }
+}
+
+#[test]
+#[ignore = "Requires a hardware decoder and VIDCORD_GPU_FIXTURE"]
+fn hardware_fixture() {
+    let Some(path) = std::env::var_os("VIDCORD_GPU_FIXTURE") else {
+        return;
+    };
+    let mut reader = Reader::open(std::path::Path::new(&path), [540, 304]).unwrap();
+    for t in [0., 6.72, 17.28, 0.5] {
+        let (frames, rx) = mpsc::sync_channel(1);
+        reader
+            .stream(
+                &Job {
+                    id: 1,
+                    t,
+                    end: 24.,
+                    play: false,
+                    frames,
+                },
+                &AtomicU64::new(1),
+                &Context::default(),
+            )
+            .unwrap();
+        assert_eq!(rx.try_recv().unwrap().0, t);
+    }
+}

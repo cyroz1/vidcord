@@ -25,6 +25,7 @@ pub const VIDEO: [&str; 7] = ["avi", "flv", "mkv", "mov", "mp4", "webm", "wmv"];
 #[derive(PartialEq, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    pub mode: usize,
     pub target: usize,
     pub crop: usize,
     pub fps: usize,
@@ -47,6 +48,7 @@ pub struct Profile {
 impl Default for Profile {
     fn default() -> Self {
         Self {
+            mode: 0,
             target: 0,
             crop: 0,
             fps: 0,
@@ -70,7 +72,8 @@ impl Default for Profile {
 }
 impl Profile {
     pub fn valid(&self) -> bool {
-        self.target < 5
+        self.mode < 4
+            && self.target < 5
             && self.crop < 8
             && self.fps < 4
             && self.resolution < 6
@@ -340,26 +343,45 @@ pub fn unique(src: &Path, dir: &Path, ext: &str, reserved: &mut HashSet<PathBuf>
     }
     unreachable!()
 }
-pub fn scan(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
+
+fn scan(
+    mut paths: Vec<PathBuf>,
+    mut progress: impl FnMut(usize, usize, usize) -> bool,
+) -> (Vec<PathBuf>, usize, bool) {
+    let mut skipped = 0;
+    let mut folders = 0;
+    let mut limited = false;
     let mut files = vec![];
     let mut seen = HashSet::new();
     let mut remaining = 100_000usize;
     while let Some(path) = paths.pop() {
         if remaining == 0 {
+            limited = true;
             break;
         }
         remaining -= 1;
+        if seen.len().is_multiple_of(128) && !progress(seen.len(), folders, files.len()) {
+            break;
+        }
         if path.is_symlink() || !seen.insert(path.clone()) {
             continue;
         }
         if path.is_dir() {
-            if let Ok(entries) = path.read_dir() {
-                paths.extend(
-                    entries
-                        .flatten()
-                        .take(remaining.saturating_sub(paths.len()))
-                        .map(|e| e.path()),
-                );
+            folders += 1;
+            match path.read_dir() {
+                Ok(entries) => {
+                    for entry in entries {
+                        if paths.len() >= remaining {
+                            limited = true;
+                            break;
+                        }
+                        match entry {
+                            Ok(e) => paths.push(e.path()),
+                            Err(_) => skipped += 1,
+                        }
+                    }
+                }
+                Err(_) => skipped += 1,
             }
         } else if path.is_file()
             && path
@@ -370,13 +392,28 @@ pub fn scan(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
         }
     }
     files.reverse();
-    files
+    (files, skipped, limited)
 }
+static ACTIVE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub fn import(handle: AppHandle, paths: Vec<PathBuf>, latest: bool) -> u64 {
     let generation = ffmpeg::start_probe_generation();
+    use std::sync::atomic::Ordering;
+    ACTIVE.store(generation, Ordering::Release);
     std::thread::spawn(move || {
         ffmpeg::cancel_superseded_probe_jobs(generation);
-        let mut files = scan(paths);
+        let current = || ACTIVE.load(Ordering::Acquire) == generation;
+        let (mut files, mut skipped, limited) = scan(paths, |items, folders, videos| {
+            if items > 0 {
+                handle.send(Event::Scan(
+                    generation,
+                    format!("{items} items · {folders} folders · {videos} videos"),
+                ))
+            }
+            current()
+        });
+        if !current() {
+            return;
+        }
         if latest {
             files = files
                 .into_iter()
@@ -384,21 +421,75 @@ pub fn import(handle: AppHandle, paths: Vec<PathBuf>, latest: bool) -> u64 {
                 .into_iter()
                 .collect();
         }
-        let mut error = String::new();
+
+        let total = files.len();
         let mut clips = vec![];
-        for path in files {
-            match ffmpeg::probe_video(&path.to_string_lossy(), generation) {
-                Ok(data) if data["duration"].as_f64().is_some_and(|d| d > 0.) => {
-                    clips.push((path, data))
+        let mut error = String::new();
+        // Keep at most three probes active and restore selection order even when
+        // a later file probes first. Single imports need no additional thread.
+        let probe = |path: PathBuf| {
+            let result =
+                ffmpeg::probe_video(&path.to_string_lossy(), generation).map_err(|e| e.to_string());
+            (path, result)
+        };
+        let mut accept = |(path, result): (PathBuf, Result<Arc<Value>, String>)| match result {
+            Ok(data) if data["duration"].as_f64().is_some_and(|d| d > 0.) => {
+                clips.push((path, data))
+            }
+            other => {
+                skipped += 1;
+                error = other.err().unwrap_or_else(|| "No playable duration".into());
+            }
+        };
+        if total <= 1 {
+            for path in files {
+                accept(probe(path))
+            }
+        } else {
+            let queue = std::sync::Mutex::new(files.into_iter().enumerate());
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::scope(|scope| {
+                for _ in 0..total.min(3) {
+                    let tx = tx.clone();
+                    let queue = &queue;
+                    scope.spawn(move || {
+                        while current() {
+                            let Some((i, path)) = queue.lock().unwrap().next() else {
+                                break;
+                            };
+                            if tx.send((i, probe(path))).is_err() {
+                                break;
+                            }
+                        }
+                    });
                 }
-                Ok(_) => error = "No playable duration".into(),
-                Err(e) => {
-                    error = e.to_string();
-                    if error.contains("PROBE_CANCELLED") {
-                        return;
+                drop(tx);
+                let mut results = vec![None; total];
+                for (n, (i, result)) in rx.into_iter().enumerate() {
+                    results[i] = Some(result);
+                    if n % 8 == 0 {
+                        handle.send(Event::Scan(
+                            generation,
+                            format!("Reading video {} of {total}", n + 1),
+                        ))
                     }
                 }
-            }
+                for result in results.into_iter().flatten() {
+                    accept(result)
+                }
+            });
+        }
+        if !current() {
+            return;
+        }
+        if !clips.is_empty() {
+            error.clear()
+        }
+        if skipped > 0 {
+            error = format!("{} imported · {skipped} unreadable  {error}", clips.len())
+        }
+        if limited {
+            error.push_str(" Scan incomplete · 100,000 item limit")
         }
         if clips.is_empty() && error.is_empty() {
             error = "No supported videos found".into()

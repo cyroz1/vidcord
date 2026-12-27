@@ -1,5 +1,6 @@
-//! One active decoder and one pending frame. Replacing a seek drops its receiver
-//! and kills only that decoder. Keep the last good frame visible while seeking.
+//! One persistent reader per clip. Each request owns its frame receiver.
+#[cfg(windows)]
+mod mf;
 use crate::{ffmpeg, media::Clip};
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use std::{
@@ -10,6 +11,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+// FFmpeg and the MF reader both return the first frame at or after
+// the target. Rounding down would serve the previous image near boundaries.
+fn frame_key(time: f64, fps: f64) -> i64 {
+    ((time - 0.00001) * fps).ceil() as i64
+}
 fn command(tool: &str) -> Command {
     let mut cmd = Command::new(tool);
     #[cfg(windows)]
@@ -32,7 +38,8 @@ impl Drop for Process {
     }
 }
 struct Session {
-    _decoder: Process,
+    _decoder: Option<Process>,
+    audible: bool,
     _audio: Option<Process>,
     frames: Receiver<(f64, ColorImage)>,
     received: bool,
@@ -40,6 +47,11 @@ struct Session {
 #[derive(Default)]
 pub struct Preview {
     session: Option<Session>,
+    #[cfg(windows)]
+    worker: Option<mf::Worker>,
+    pub hardware: bool,
+    #[cfg(windows)]
+    fallback: bool,
     cache: VecDeque<(i64, ColorImage)>,
     pub texture: Option<TextureHandle>,
     pub at: f64,
@@ -50,8 +62,15 @@ pub struct Preview {
     pub sound: bool,
 }
 impl Preview {
+    pub fn pending(&self) -> bool {
+        self.session.is_some() && !self.playing
+    }
     pub fn stop(&mut self) {
         self.session = None;
+        #[cfg(windows)]
+        if let Some(w) = &self.worker {
+            w.cancel()
+        }
         self.playing = false
     }
     pub fn reset(&mut self) {
@@ -75,17 +94,32 @@ impl Preview {
         match s.frames.try_recv() {
             Ok((t, image)) => {
                 s.received = true;
-                if !self.playing {
-                    self.cache
-                        .push_back(((t * clip.fps()).round() as i64, image.clone()));
-                    if self.cache.len() > 16 {
+                self.hardware = s._decoder.is_none();
+                if !self.playing || self.rendered.is_multiple_of(6) {
+                    let key = frame_key(t, clip.fps());
+                    self.cache.retain(|(k, _)| *k != key);
+                    self.cache.push_back((key, image.clone()));
+                    if self.cache.len() > 24 {
                         self.cache.pop_front();
                     }
+                }
+                if !self.playing {
                     self.session = None;
                 }
                 self.show(ctx, t, image)
             }
             Err(mpsc::TryRecvError::Disconnected) => {
+                if s._decoder.is_none() && !s.received {
+                    let audible = s.audible;
+
+                    #[cfg(windows)]
+                    {
+                        self.fallback = true;
+                        self.worker = None;
+                    }
+                    self.request(ctx, clip, self.at, self.playing, audible);
+                    return;
+                }
                 self.error = !s.received;
                 self.stop()
             }
@@ -98,9 +132,11 @@ impl Preview {
         let t = time.clamp(0., (c.duration - 1. / c.fps()).max(0.));
         self.at = t;
         if !play {
-            let frame = (t * c.fps()).round() as i64;
-            if let Some((_, image)) = self.cache.iter().find(|(key, _)| *key == frame) {
-                self.show(ctx, t, image.clone());
+            let frame = frame_key(t, c.fps());
+            if let Some(i) = self.cache.iter().position(|(key, _)| *key == frame) {
+                let entry = self.cache.remove(i).unwrap();
+                self.show(ctx, t, entry.1.clone());
+                self.cache.push_back(entry);
                 return;
             }
         }
@@ -112,6 +148,47 @@ impl Preview {
         ];
         let fps = c.fps().clamp(1., 60.);
         let duration = (c.end - t).max(1. / fps).min(c.duration);
+        let audio = || {
+            if play && audible && self.sound && !c.tracks.is_empty() {
+                command("ffplay")
+                    .args([
+                        "-autoexit",
+                        "-nodisp",
+                        "-vn",
+                        "-ss",
+                        &t.to_string(),
+                        "-t",
+                        &duration.to_string(),
+                        "-i",
+                    ])
+                    .arg(&c.path)
+                    .spawn()
+                    .ok()
+                    .map(Process)
+            } else {
+                None
+            }
+        };
+        #[cfg(windows)]
+        if !self.fallback
+            && std::env::var_os("VIDCORD_SOFTWARE_PREVIEW").is_none()
+            && c.data["pix_fmt"].as_str() == Some("yuv420p")
+        {
+            let worker = self
+                .worker
+                .get_or_insert_with(|| mf::Worker::new(ctx.clone(), c.path.clone(), size));
+            let frames = worker.request(t, c.end, play);
+            self.session = Some(Session {
+                _decoder: None,
+                _audio: audio(),
+                frames,
+                received: false,
+                audible,
+            });
+            self.playing = play;
+            ctx.request_repaint();
+            return;
+        }
         let mut decoder = command("ffmpeg");
         decoder
             .args([
@@ -149,25 +226,7 @@ impl Preview {
             return;
         };
         let mut pipe = child.stdout.take().unwrap();
-        let audio = if play && audible && self.sound && !c.tracks.is_empty() {
-            command("ffplay")
-                .args([
-                    "-autoexit",
-                    "-nodisp",
-                    "-vn",
-                    "-ss",
-                    &t.to_string(),
-                    "-t",
-                    &duration.to_string(),
-                    "-i",
-                ])
-                .arg(&c.path)
-                .spawn()
-                .ok()
-                .map(Process)
-        } else {
-            None
-        };
+
         let (tx, rx) = mpsc::sync_channel(1);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
@@ -182,7 +241,7 @@ impl Preview {
                     std::thread::sleep(delay)
                 }
                 if tx
-                    .send((t + delta, ColorImage::from_rgba_unmultiplied(size, &bytes)))
+                    .send((t + delta, ColorImage::from_rgba_premultiplied(size, &bytes)))
                     .is_err()
                 {
                     break;
@@ -194,8 +253,9 @@ impl Preview {
             ctx.request_repaint();
         });
         self.session = Some(Session {
-            _decoder: Process(child),
-            _audio: audio,
+            _decoder: Some(Process(child)),
+            audible,
+            _audio: audio(),
             frames: rx,
             received: false,
         });
@@ -224,5 +284,43 @@ pub fn snapshot(c: &Clip, time: f64) -> Result<Vec<u8>, String> {
         Ok(out.stdout)
     } else {
         Err("Cannot capture this frame".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cache_respects_frame_boundaries_and_clip_changes() {
+        let ctx = Context::default();
+        let clip = Clip::new(
+            "unused".into(),
+            serde_json::json!({"duration":10.,"frame_rate":30.}).into(),
+        );
+        let mut p = Preview::default();
+        for n in 0..40 {
+            let (tx, frames) = mpsc::sync_channel(1);
+            tx.send((
+                n as f64 / 30.,
+                ColorImage::filled([1, 1], egui::Color32::RED),
+            ))
+            .unwrap();
+            p.session = Some(Session {
+                _decoder: None,
+                audible: false,
+                _audio: None,
+                frames,
+                received: false,
+            });
+            p.poll(&ctx, &clip);
+        }
+        assert_eq!(p.cache.len(), 24);
+        assert_eq!(p.cache.front().unwrap().0, 16);
+        p.request(&ctx, &clip, 0.667, false, false);
+        assert_eq!(p.cache.back().unwrap().0, 21);
+        assert_eq!(p.rendered, 41);
+        assert!(!p.pending());
+        p.reset();
+        assert!(p.texture.is_none() && p.cache.is_empty());
     }
 }
