@@ -1009,12 +1009,10 @@ impl Editor {
         {
             return;
         }
-        if done {
-            self.seek(t, false)
-        } else if (!self.preview.pending() || self.preview.hint_time.is_some())
-            && (self.preview.hint_time.is_some() || self.preview.last_frame != Some(t))
-        {
-            if let Some(c) = self.clips.get(self.index) {
+        if let Some(c) = self.clips.get(self.index) {
+            if done {
+                self.preview.release(&self.app.1, c, t);
+            } else if self.preview.hint_time.is_some() || self.preview.last_frame != Some(t) {
                 self.preview.drag(&self.app.1, c, t);
             }
         }

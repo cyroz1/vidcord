@@ -69,6 +69,12 @@ struct Forward {
     expires: Instant,
 }
 const KEEP_ALIVE: Duration = Duration::from_millis(750);
+#[derive(PartialEq)]
+enum Seek {
+    Exact,
+    Drag,
+    Release,
+}
 #[derive(Default)]
 pub struct Preview {
     session: Option<Session>,
@@ -272,25 +278,27 @@ impl Preview {
         }
     }
     pub fn request(&mut self, ctx: &Context, c: &Clip, time: f64, play: bool, audible: bool) {
-        self.decode(ctx, c, time, play, audible, false)
+        self.decode(ctx, c, time, play, audible, Seek::Exact)
+    }
+    pub fn release(&mut self, ctx: &Context, c: &Clip, time: f64) {
+        self.decode(ctx, c, time, false, false, Seek::Release)
     }
     pub fn drag(&mut self, ctx: &Context, c: &Clip, time: f64) {
-        // Small pointer movements must not repeatedly rewind a long GOP to
-        // its keyframe. Let the current decode catch up, unless we already
-        // have a nearby thumbnail. Release bypasses this via request().
+        // Coalesce until the decoder has advanced beyond the keyframe, but
+        // never let a pending seek block a locally available drag image.
         if self.pending()
-            && (self.at - time).abs() < 0.75
             && self
                 .hint_time
-                .is_some_and(|stamp| (self.at - stamp).abs() > 0.75)
+                .is_none_or(|stamp| (self.at - time).abs() < 0.75 && (self.at - stamp).abs() > 0.75)
             && !self
                 .thumbnails
                 .iter()
                 .any(|(t, _)| (t - time).abs() <= 0.14)
+            && !self.cache.iter().any(|(key, _)| *key == self.key(c, time))
         {
             return;
         }
-        self.decode(ctx, c, time, false, false, true)
+        self.decode(ctx, c, time, false, false, Seek::Drag)
     }
     fn decode(
         &mut self,
@@ -299,7 +307,7 @@ impl Preview {
         time: f64,
         play: bool,
         audible: bool,
-        _drag: bool,
+        seek: Seek,
     ) {
         let forward = self.forward.take();
         let previous = self.at;
@@ -333,7 +341,7 @@ impl Preview {
         }
         // A drag hint is never an exact cache hit. Keep the decoder idle
         // during rapid movement, and always resolve the final frame on release.
-        if _drag {
+        if seek != Seek::Exact {
             if let Some((stamp, image)) = self
                 .thumbnails
                 .iter()
@@ -348,8 +356,8 @@ impl Preview {
                 self.present(ctx, image);
                 self.hint_time = Some(stamp);
                 ctx.request_repaint();
-                if defer && (stamp - t).abs() <= 0.14 {
-                    self.settle = Some(Instant::now() + Duration::from_millis(24));
+                if seek == Seek::Drag && defer && (stamp - t).abs() <= 0.14 {
+                    self.settle = Some(Instant::now() + Duration::from_millis(55));
                     return;
                 }
             }
@@ -377,7 +385,8 @@ impl Preview {
                     .unwrap_or_else(|| mf::Worker::new(ctx.clone(), c.path.clone()))
             });
             // A nearby thumbnail is already more precise than coarse preroll.
-            let need_hint = _drag && self.hint_time.is_none_or(|stamp| (stamp - t).abs() > 0.14);
+            let need_hint =
+                seek != Seek::Exact && self.hint_time.is_none_or(|stamp| (stamp - t).abs() > 0.14);
             let hint = need_hint.then(|| {
                 let (tx, rx) = mpsc::sync_channel(1);
                 self.hint = Some(rx);
@@ -706,6 +715,31 @@ mod tests {
         assert_eq!(p.last_frame, Some(10.));
         assert!(p.hint_time.is_none());
         assert_eq!(p.cache.len(), 1);
+    }
+    #[test]
+    fn cached_drag_preempts_pending_exact_decode() {
+        let ctx = Context::default();
+        let clip = Clip::new(
+            "unused".into(),
+            serde_json::json!({"duration":20.,"frame_rate":60.}).into(),
+        );
+        let (_tx, frames) = mpsc::sync_channel(1);
+        let mut p = Preview {
+            hardware: true,
+            session: Some(Session {
+                _decoder: None,
+                _audio: None,
+                audible: false,
+                frames,
+                received: false,
+            }),
+            ..Preview::default()
+        };
+        p.remember(8., &ColorImage::filled([6, 6], egui::Color32::RED));
+        p.drag(&ctx, &clip, 8.05);
+        assert_eq!(p.hint_time, Some(8.));
+        assert!(p.settle.is_some());
+        assert!(!p.pending());
     }
     #[test]
     fn drag_thumbnails_are_bounded_and_never_satisfy_an_exact_seek() {
