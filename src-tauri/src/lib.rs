@@ -13,7 +13,7 @@ mod log;
 mod preview_source;
 mod settings;
 
-use commands::app::exit_app;
+use commands::app::{exit_app, window_geometry};
 use commands::compression::{
     cancel_compression, cancel_lossless_trim_probe, compress_batch, compress_video,
     get_lossless_trim_info, probe, probe_batch,
@@ -596,6 +596,7 @@ pub fn run() {
             load_settings,
             save_settings,
             exit_app,
+            window_geometry,
             frontend_ready,
             sync_native_window_theme,
             probe,

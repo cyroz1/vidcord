@@ -11,6 +11,8 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
   finished size before retrying if needed.
 - Fixed GPU detection on Radeon systems where the encoder rejected the tiny test
   frame and vidcord fell back to CPU encoding.
+- Window sizing reads the monitor and window together on the UI thread to avoid
+  concurrent GTK calls on Linux.
 - The desktop window waits until a drag settles before recalculating its layout.
 - Browser scrubbing skips intermediate pointer positions and reuses a canvas for paused frames.
 - Browser exports limit FFmpeg thread counts to prevent stalls on high-core-count devices

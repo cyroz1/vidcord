@@ -1533,12 +1533,7 @@ async function assertMainFits(label) {
               });
             });
           });
-          const nativeWindow = window.__TAURI__.window.getCurrentWindow();
-          const [outer, position, monitor] = await Promise.all([
-            nativeWindow.outerSize().catch(() => null),
-            nativeWindow.outerPosition().catch(() => null),
-            window.__TAURI__.window.currentMonitor().catch(() => null),
-          ]);
+          const { outer, position, monitor } = await window.__TAURI__.core.invoke("window_geometry");
           return {
             viewport: [innerWidth, innerHeight],
             app: [app.scrollWidth, app.scrollHeight],

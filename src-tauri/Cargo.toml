@@ -28,7 +28,7 @@ tauri-plugin-opener = "2"
 tauri-plugin-window-state = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util", "sync"] }
 reqwest = { version = "0.13", features = ["json", "rustls-no-provider"], default-features = false }
 # reqwest's "rustls" feature would wire rustls to aws-lc-rs, shipping a second
 # crypto stack next to the ring copy below. "rustls-no-provider" leaves the

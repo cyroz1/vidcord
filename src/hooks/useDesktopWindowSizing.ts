@@ -1,7 +1,7 @@
 import { useEffect, type RefObject } from "react";
 import { PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
-import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
-import { isTauriRuntime } from "../ipc";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { isTauriRuntime, windowGeometry } from "../ipc";
 import {
   isSettledSize,
   nativeSizeForContent,
@@ -138,11 +138,7 @@ export function useDesktopWindowSizing(appRef: RefObject<HTMLDivElement>): void 
       dirty = false;
       try {
         syncSelectMeasures();
-        const [outer, monitor, position] = await Promise.all([
-          nativeWindow.outerSize().catch(() => null),
-          currentMonitor().catch(() => null),
-          nativeWindow.outerPosition().catch(() => null),
-        ]);
+        const { outer, monitor, position } = await windowGeometry();
         if (disposed || window.innerWidth <= 0) return;
 
         const windowSize = outer ?? (await nativeWindow.innerSize());

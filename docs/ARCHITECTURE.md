@@ -227,6 +227,9 @@ CSP, scoped media, associations, package dependencies, and NSIS FFmpeg offer. Th
 [window sizing hook](../src/hooks/useDesktopWindowSizing.ts) keeps Compress at its traditional
 size when the display permits and fits it to smaller work areas. Other modes measure a hidden
 copy of the controls and adjust their layout and height for scaling and native decorations.
+Each sizing pass reads the window size, position, and monitor in one
+[window_geometry call](../src-tauri/src/commands/app.rs) on the UI thread so that GTK
+work-area queries stay on the owning thread.
 Stable sizing resets when the native work area changes; if native monitor lookup is unavailable,
 the fallback screen dimensions also identify the sizing area. Each sizing pass clamps the outer
 window position to the known work area even when the current size is already settled. If neither

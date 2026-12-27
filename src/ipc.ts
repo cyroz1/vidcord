@@ -1,3 +1,4 @@
+import type { WindowMonitorArea } from "./windowSizing";
 import { invoke } from "@tauri-apps/api/core";
 import { createImportScanId } from "./importScanId";
 import type { LosslessTrimInfo, LosslessVideoExtension } from "./losslessTrim";
@@ -25,6 +26,14 @@ export type ImportScanProgress = {
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export function windowGeometry() {
+  return invoke<{
+    outer: { width: number; height: number } | null;
+    position: { x: number; y: number } | null;
+    monitor: Required<WindowMonitorArea> | null;
+  }>("window_geometry");
 }
 
 export function exitApp(): Promise<void> {
