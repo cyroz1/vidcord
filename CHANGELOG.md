@@ -14,6 +14,10 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ### Native desktop
 
+- Upgrading from 7.9 preserves encoder choices in saved presets when the
+  encoder cache is available. Moving to a new AppImage updates existing
+  vidcord-managed Open With entries on launch.
+
 - On Windows, short hardware-decoded clips can now reuse exact preview frames
   while scrubbing. The cache uses source timestamps and clears on clip change.
 - The Mac editor uses regular and medium system fonts. The macOS CI download

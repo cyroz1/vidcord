@@ -38,6 +38,7 @@ on:
       - "scripts/test-linux-upgrade.sh"
       - "scripts/upgrade_fixture.py"
       - "scripts/release-7.9.json"
+      - "scripts/check-release-assets.py"
       - "scripts/publish-linux-repositories.sh"
       - "scripts/render-arch-package.mjs"
       - "packaging/**"
@@ -71,6 +72,7 @@ on:
       - "scripts/test-linux-upgrade.sh"
       - "scripts/upgrade_fixture.py"
       - "scripts/release-7.9.json"
+      - "scripts/check-release-assets.py"
       - "scripts/publish-linux-repositories.sh"
       - "scripts/render-arch-package.mjs"
       - "packaging/**"
@@ -449,6 +451,20 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  check-release-assets:
+    needs: [build, arch-package-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          skip-decompress: true
+          pattern: vidcord*
+          path: release-artifacts
+          merge-multiple: true
+      - run: python3 scripts/check-release-assets.py release-artifacts
+
   # Keep OIDC and attestation permissions out of jobs that execute PR-controlled
   # source and build scripts. This job only downloads the completed artifacts
   # and attests their digests on trusted tag/manual runs.
@@ -571,7 +587,7 @@ jobs:
           retention-days: 7
 
   sign-release-artifacts:
-    needs: [native-checks, build, arch-package-build, attest-platform-builds, rust-compile-checks]
+    needs: [native-checks, build, arch-package-build, check-release-assets, attest-platform-builds, rust-compile-checks]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     if: startsWith(github.ref, 'refs/tags/')

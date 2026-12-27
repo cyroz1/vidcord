@@ -475,6 +475,26 @@ fn control_gaps_and_hit_targets_scale_with_the_window() {
 }
 
 #[test]
+fn migration_resolves_preset_encoders_from_the_shared_79_cache() {
+    let prefs = crate::app::Preferences::migrate(&json!({
+        "encoder_capabilities": [
+            {"label":"CPU", "name":"libx264"},
+            {"label":"NVIDIA", "name":"h264_nvenc"}
+        ],
+        "encoder_label":"NVIDIA", "encoder_index":0,
+        "presets":[
+            {"name":"Software","settings":{"encoder_label":"CPU","encoder_index":1}},
+            {"name":"Renamed","settings":{"encoder_label":"Old label","encoder_index":9}},
+            {"name":"Auto","settings":{"encoder_label":"","encoder_index":1}}
+        ]
+    }));
+    assert_eq!(prefs.current.encoder, "h264_nvenc");
+    assert_eq!(prefs.presets["Software"].encoder, "libx264");
+    assert_eq!(prefs.presets["Renamed"].encoder, "h264_nvenc");
+    assert!(prefs.presets["Auto"].encoder.is_empty());
+}
+
+#[test]
 fn settings_migration_preserves_target_indices_and_preset_mode() {
     for (i, target) in [0, 0, 1, 2, 3, 4].iter().enumerate() {
         let p = crate::app::Preferences::migrate(

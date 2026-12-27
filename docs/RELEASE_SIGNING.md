@@ -102,3 +102,19 @@ signatures cover `.exe`, `.dmg`, `.AppImage`, `.deb`, `.rpm`, and
 do not have detached Ed25519 signatures. The desktop updater does not install
 `.deb`, `.rpm`, or pacman packages itself. See
 [Linux installation and publishing setup](LINUX_INSTALL.md).
+
+## 8.0 upgrade rehearsal
+
+Branch CI downloads the published 7.9 packages pinned in
+[`release-7.9.json`](../scripts/release-7.9.json). It installs the Windows
+upgrade on x64 runners for both payload architectures, replaces the universal
+Mac app in a temporary Applications directory, and tests DEB, RPM, AppImage
+and pacman replacement on x86-64 and ARM64. Linux package databases are
+isolated, with dependency checks disabled for these replacement tests.
+These checks cover file replacement and package identity. They do not launch
+Windows ARM64 or Intel Mac code or simulate a live signed update.
+
+The asset check requires all 11 versioned package names and matching zsync
+indexes for both AppImages. The release tag for version 8.0.0 must match
+the changelog heading `v8.0`. Pushing that tag starts **public publication**.
+Branch builds keep release signing and publication disabled.

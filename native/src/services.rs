@@ -12,12 +12,17 @@ impl Preferences {
     /// Read the installed editor's settings once. Keep native writes separate
     /// so evaluation builds cannot overwrite the production encoder cache.
     pub fn migrate(data: &Value) -> Self {
-        let current = profile(data, Profile::default());
+        // 7.9 stored one capabilities table shared by autosave and every preset.
+        let encoders = data["encoder_capabilities"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let current = profile(data, Profile::default(), encoders);
         let mut presets = std::collections::BTreeMap::new();
         for entry in data["presets"].as_array().into_iter().flatten() {
             if let (Some(name), Some(settings)) = (entry["name"].as_str(), entry.get("settings")) {
                 if !name.trim().is_empty() && settings.is_object() {
-                    presets.insert(name.into(), profile(settings, current.clone()));
+                    presets.insert(name.into(), profile(settings, current.clone(), encoders));
                 }
             }
         }
@@ -33,7 +38,7 @@ impl Preferences {
         }
     }
 }
-fn profile(v: &Value, mut p: Profile) -> Profile {
+fn profile(v: &Value, mut p: Profile, encoders: &[Value]) -> Profile {
     let string = |key: &str| v[key].as_str().unwrap_or_default();
     let choice = |key: &str, list: &[&str]| {
         list.iter()
@@ -72,14 +77,19 @@ fn profile(v: &Value, mut p: Profile) -> Profile {
         name => name,
     }
     .into();
-    p.encoder = v["encoder_capabilities"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|item| item["label"] == v["encoder_label"])
-        .and_then(|item| item["name"].as_str())
-        .unwrap_or_default()
-        .into();
+    let label = string("encoder_label");
+    p.encoder = if label.is_empty() {
+        String::new()
+    } else {
+        let index = v["encoder_index"].as_u64().unwrap_or_default() as usize;
+        encoders
+            .iter()
+            .find(|item| item["label"] == label)
+            .or_else(|| encoders.get(index.min(encoders.len().saturating_sub(1))))
+            .and_then(|item| item["name"].as_str())
+            .unwrap_or_default()
+            .into()
+    };
     p.mute = flag("remove_audio");
     p.merge = flag("audio_merge_tracks");
     p.normalize = flag("audio_normalize");
