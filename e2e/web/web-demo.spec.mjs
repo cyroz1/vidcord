@@ -128,22 +128,27 @@ test("browser demo controls, all export modes, batch, and real output files", as
   await page.getByRole("button", { name: "More trim options" }).click();
   const timelineOptions = page.getByRole("dialog", { name: "More trim options" });
   await expect(timelineOptions).toBeVisible();
-  const timeFormat = page.getByRole("button", {
-    name: "Show timeline times as hours, minutes, and seconds",
+  const timeFormat = timelineOptions.getByRole("checkbox", {
+    name: "Show hours, minutes and seconds",
   });
-  await expect(timeFormat).toBeVisible();
-  await timeFormat.click();
-  await expect(timeFormat).toHaveAttribute("aria-pressed", "true");
-  await timeFormat.click();
-  await expect(timeFormat).toHaveAttribute("aria-pressed", "false");
-  await page.getByLabel("Timeline snap interval").selectOption("0.5");
+  await timeFormat.check();
+  await expect(timeFormat).toBeChecked();
+  await timeFormat.uncheck();
+  const sound = timelineOptions.getByRole("checkbox", { name: "Play preview audio" });
+  await sound.uncheck();
+  await expect(page.locator(".web-preview-frame video")).toHaveJSProperty("muted", true);
+  await sound.check();
+  await expect(page.locator(".web-preview-frame video")).toHaveJSProperty("muted", false);
+  await timelineOptions.getByRole("button", { name: "0.5 s" }).click();
   await page.getByRole("button", { name: "Zoom timeline in" }).click();
   await page.getByRole("button", { name: "Zoom timeline in" }).click();
   await page.getByRole("button", { name: "Zoom timeline out" }).click();
   await page.getByRole("button", { name: "Reset timeline zoom to 1x" }).click();
   await expect(timelineOptions).toBeVisible();
   await timelineOptions.getByText("Keyboard shortcuts").click();
-  await expect(timelineOptions.getByText("Step a frame")).toBeVisible();
+  await expect(
+    page.getByRole("dialog", { name: "Keyboard shortcuts" }).getByText("Step a frame")
+  ).toBeVisible();
   const optionsButton = page.getByRole("button", { name: "More trim options" });
   await page.keyboard.press("Escape");
   await expect(optionsButton).toHaveAttribute("aria-expanded", "false");
@@ -304,22 +309,40 @@ test("merges selected audio tracks into one stream in Advanced mode", async ({ p
   await input.setInputFiles(sampleMulti);
   await page.getByRole("button", { name: "Advanced", exact: true }).click();
 
-  const picker = page.locator(".web-audio-track-picker");
+  const mixer = page.getByRole("button", { name: "Audio mixer" });
+  await mixer.click();
+  const picker = page.getByRole("dialog", { name: "Audio mixer" });
   await expect(picker).toBeVisible();
   await expect(page.getByRole("checkbox", { name: "Track 1" })).toBeChecked();
   const secondTrack = page.getByRole("checkbox", { name: "Track 2" });
   await expect(secondTrack).toBeChecked();
   await secondTrack.uncheck();
+  // Turning off the last track mutes the mix and remembers that track.
+  await picker.getByRole("checkbox", { name: "Track 1" }).click();
+  const muteSwitch = picker.getByRole("checkbox", { name: "Mute audio" });
+  await expect(muteSwitch).toBeChecked();
+  await expect(secondTrack).toBeDisabled();
+  await page.mouse.click(4, 4);
+  await expect(picker).toBeHidden();
+  await page.getByRole("button", { name: "Compress", exact: true }).click();
+  await page.getByRole("button", { name: "Unmute audio" }).click();
+  await page.getByRole("button", { name: "Advanced", exact: true }).click();
+  await mixer.click();
+  await expect(muteSwitch).not.toBeChecked();
+  await expect(secondTrack).not.toBeChecked();
   await secondTrack.check();
-  await page.getByRole("button", { name: "Peak-normalize audio to 0 dB" }).click();
+  await picker.getByRole("checkbox", { name: "Normalize volume" }).check();
 
-  const merge = page.getByRole("checkbox", { name: "Merge selected tracks into one" });
-  await expect(merge).not.toBeChecked();
+  const merge = page.getByRole("checkbox", { name: "Mix selected tracks into one" });
+  await expect(merge).toBeChecked();
+  await merge.uncheck();
   await merge.check();
   await expect(merge).toBeChecked();
   await picker.scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(artifactsDirectory, "web-merge-audio-tracks.png") });
 
+  await picker.getByRole("button", { name: "Close dialog" }).click();
+  await expect(picker).toBeHidden();
   const mergedPath = path.join(outputDirectory, "browser-merged-audio.mp4");
   await exportAndSave(page, mergedPath, { pageErrors, consoleErrors });
   const merged = assertVideoOutput(mergedPath, { minDuration: 5, maxDuration: 7 });
@@ -331,7 +354,10 @@ test("merges selected audio tracks into one stream in Advanced mode", async ({ p
   expect(Number(merged.audio.sample_rate)).toBe(44_100);
 
   // Turning merge back off keeps the same selection as separate streams.
+  await mixer.click();
   await merge.uncheck();
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
   const separatePath = path.join(outputDirectory, "browser-separate-audio.mp4");
   await exportAndSave(page, separatePath, { pageErrors, consoleErrors });
   const separate = assertVideoOutput(separatePath, { minDuration: 5, maxDuration: 7 });

@@ -342,8 +342,9 @@ setting. Compress and Batch use downloads only.
 The browser editor includes Compress, Advanced, Lossless Trim, GIF, single-file
 trim and preview, crop, audio normalization, audio removal for re-encoded
 exports, lossless audio removal, standard FPS controls, typed Advanced FPS up to 240, snapshots, and same-profile multi-file batches. In
-Advanced mode you can select and merge audio tracks when browser media APIs expose
-them, with preview playback using only the first selected track. Each
+Advanced mode, open the audio mixer to choose tracks, normalize volume or keep
+tracks separate. Preview uses the first selected track when the browser allows
+track switching. Otherwise it plays the browser default. Each
 selected browser input is capped at 512 MB because FFmpeg WebAssembly processes
 the file in browser memory. Browser Batch accepts up to 12 files and applies
 one standard Compress profile to each file at full duration, reports per-file
@@ -646,7 +647,8 @@ successful batch.
 | `Cmd/Ctrl` + `Shift` + `Z` | Redo trim                                |
 | `Cmd/Ctrl` + `Shift` + `S` | Save a PNG snapshot of the current frame |
 
-In the browser editor, press `?` to open trim options and expand Keyboard shortcuts.
+In the browser editor, press `?` to open trim options and select Keyboard shortcuts.
+Play preview audio controls monitoring independently of the exported audio.
 Editing shortcuts apply while the timeline has focus.
 
 ## Hardware acceleration

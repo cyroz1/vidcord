@@ -246,7 +246,9 @@ describe("browser UI", () => {
       moreButton?.click();
     });
 
-    expect(container.querySelector('select[aria-label="Timeline snap interval"]')).not.toBeNull();
+    expect(
+      container.querySelector('[role=group][aria-label="Timeline snap interval"]')
+    ).not.toBeNull();
     const zoomIn = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Zoom timeline in"]'
     );

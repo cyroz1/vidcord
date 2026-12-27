@@ -261,7 +261,7 @@ describe("browser export planning", () => {
       advancedTargetSize: "5",
       audioMergeTracks: true,
     });
-    const separate = normalizeBrowserSettings({ mode: "advanced", advancedTargetSize: "5" });
+    const separate = normalizeBrowserSettings({ ...merging, audioMergeTracks: false });
     const mergedPlan = createExportPlan(multiTrackMetadata, merging, "advanced", 2, 20, [0, 1]);
     const separatePlan = createExportPlan(multiTrackMetadata, separate, "advanced", 2, 20, [0, 1]);
 

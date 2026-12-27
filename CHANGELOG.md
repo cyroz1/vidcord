@@ -18,6 +18,10 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ### Browser editor
 
+- Added an audio-only mixer, snap buttons, preview sound and a shortcut dialog.
+  The mixer remembers track choices while muted and starts with mixing enabled
+  for new profiles. Existing saved preferences are preserved.
+
 - Matched the native editor’s flat controls, timeline and spacing. The editor
   follows the system light or dark appearance.
 

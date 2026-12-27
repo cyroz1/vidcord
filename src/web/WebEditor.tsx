@@ -1,3 +1,4 @@
+import { EditorPopup, EditorSwitch } from "./EditorPopup";
 import PreviewCrop from "../components/PreviewCrop";
 import { drawPausedFrame } from "../previewFrame";
 import {
@@ -327,6 +328,8 @@ export default function WebEditor({
   const [losslessKeyframes, setLosslessKeyframes] = useState<number[]>([]);
   const [losslessKeyframesLoading, setLosslessKeyframesLoading] = useState(false);
   const [losslessKeyframeError, setLosslessKeyframeError] = useState<string | null>(null);
+  const [mixerOpen, setMixerOpen] = useState(false);
+  const [previewSound, setPreviewSound] = useState(true);
   const [previewPlaying, setPreviewPlaying] = useState(false);
   const pausedFrameRef = useRef<HTMLCanvasElement>(null);
   const [loopPlayback, setLoopPlayback] = useState(false);
@@ -392,11 +395,18 @@ export default function WebEditor({
     [activeMode, audioTrackSelection, metadata]
   );
   const previewAudioTrackIndices = useMemo(
-    () => (activeMode === "gif" || settings.removeAudio ? [] : selectedAudioTrackIndices),
-    [activeMode, selectedAudioTrackIndices, settings.removeAudio]
+    () =>
+      !previewSound || activeMode === "gif" || settings.removeAudio
+        ? []
+        : selectedAudioTrackIndices,
+    [activeMode, selectedAudioTrackIndices, settings.removeAudio, previewSound]
   );
   const duration = metadata?.duration ?? 0;
-  const browserAudioTracks = metadata?.audioTracks ?? [];
+  const browserAudioTracks = metadata?.audioTracks?.length
+    ? metadata.audioTracks
+    : metadata?.hasAudio
+      ? [{ index: 0, label: "Track 1", language: "", sizeBytes: undefined }]
+      : [];
   const cropOptions = useMemo(
     () =>
       getAvailableCropOptions(
@@ -1805,66 +1815,101 @@ export default function WebEditor({
                       }
                     />
                   </label>
-                  <WebAudioActions
-                    removeAudio={settings.removeAudio}
-                    audioNormalize={settings.audioNormalize}
-                    audioAvailable={batchMode ? undefined : metadata?.hasAudio}
+                  <button
+                    type="button"
+                    className="web-audio-button mixer-trigger"
+                    title="Audio mixer"
+                    aria-label="Audio mixer"
+                    aria-haspopup="dialog"
                     disabled={isExporting}
-                    onRemoveAudioChange={setBrowserRemoveAudio}
-                    onAudioNormalizeChange={setBrowserAudioNormalize}
-                  />
+                    onClick={() => setMixerOpen(true)}
+                  >
+                    <svg
+                      width="21"
+                      height="21"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M3 6h18M3 12h18M3 18h18" />
+                      <g fill="currentColor">
+                        <circle cx="9" cy="6" r="1.8" />
+                        <circle cx="15" cy="12" r="1.8" />
+                        <circle cx="8" cy="18" r="1.8" />
+                      </g>
+                    </svg>
+                  </button>
                 </div>
               )}
-
-              {activeMode === "advanced" && browserAudioTracks.length > 1 && (
-                <fieldset
-                  className="web-audio-track-picker"
-                  disabled={isExporting || settings.removeAudio}
-                >
-                  <legend>Audio mixer</legend>
-                  <div className="web-audio-track-options">
-                    {browserAudioTracks.map((track) => (
-                      <label className="web-audio-track-option" key={track.index}>
-                        <input
-                          type="checkbox"
+              {activeMode === "advanced" && mixerOpen && (
+                <EditorPopup title="Audio mixer" onClose={() => setMixerOpen(false)}>
+                  <EditorSwitch
+                    label="Mute audio"
+                    checked={settings.removeAudio}
+                    onChange={setBrowserRemoveAudio}
+                  />
+                  {!metadata ? (
+                    <p>Open a video to choose and mix its audio tracks.</p>
+                  ) : !metadata.hasAudio ? (
+                    <p>This video has no audio tracks.</p>
+                  ) : (
+                    <fieldset className="editor-mix" disabled={settings.removeAudio || isExporting}>
+                      <EditorSwitch
+                        label="Normalize volume"
+                        checked={settings.audioNormalize}
+                        onChange={setBrowserAudioNormalize}
+                      />
+                      {browserAudioTracks.length > 1 && (
+                        <EditorSwitch
+                          label="Mix selected tracks into one"
+                          checked={settings.audioMergeTracks}
+                          disabled={selectedAudioTrackIndices.length < 2}
+                          onChange={(audioMergeTracks) => patchSettings({ audioMergeTracks })}
+                        />
+                      )}
+                      <strong>Audio tracks</strong>
+                      <p>
+                        {settings.removeAudio
+                          ? "Muted in Compress and Advanced. Your selection is saved."
+                          : browserAudioTracks.length > 1 &&
+                              typeof HTMLMediaElement !== "undefined" &&
+                              !("audioTracks" in HTMLMediaElement.prototype)
+                            ? "Preview uses the browser’s default track. Export uses your selection."
+                            : "Preview plays the first selected track."}
+                      </p>
+                      {browserAudioTracks.map((track) => (
+                        <EditorSwitch
+                          key={track.index}
+                          label={track.label}
+                          detail={
+                            track.sizeBytes && duration
+                              ? Math.round((track.sizeBytes * 8) / duration / 1000) + " kbps"
+                              : track.language || undefined
+                          }
                           checked={selectedAudioTrackIndices.includes(track.index)}
-                          onChange={(event) => {
-                            const selected = new Set(selectedAudioTrackIndices);
-                            if (event.target.checked) selected.add(track.index);
-                            else selected.delete(track.index);
-                            if (!selected.size) {
+                          onChange={(checked) => {
+                            const selection = browserAudioTracks
+                              .map((t) => t.index)
+                              .filter((index) =>
+                                index === track.index
+                                  ? checked
+                                  : selectedAudioTrackIndices.includes(index)
+                              );
+                            if (!selection.length) {
                               setBrowserRemoveAudio(true);
                               return;
                             }
-                            setAudioTrackSelection(
-                              browserAudioTracks
-                                .map((availableTrack) => availableTrack.index)
-                                .filter((index) => selected.has(index))
-                            );
+                            setAudioTrackSelection(selection);
                             resetExportFeedback();
                           }}
                         />
-                        <span>{track.label}</span>
-                      </label>
-                    ))}
-                  </div>
-                  <label className="web-audio-track-option web-audio-merge-option">
-                    <input
-                      type="checkbox"
-                      checked={settings.audioMergeTracks && !settings.removeAudio}
-                      disabled={settings.removeAudio}
-                      onChange={(event) =>
-                        patchSettings({ audioMergeTracks: event.target.checked })
-                      }
-                    />
-                    <span>Merge selected tracks into one</span>
-                  </label>
-                  <small>
-                    {settings.removeAudio
-                      ? "Audio muted · Turn audio on to edit tracks."
-                      : "Preview plays the first selected track."}
-                  </small>
-                </fieldset>
+                      ))}
+                    </fieldset>
+                  )}
+                </EditorPopup>
               )}
 
               {activeMode === "gif" && (
@@ -2290,6 +2335,8 @@ export default function WebEditor({
                   onSeek={seekTo}
                   keysReady={losslessKeyframes.length > 0}
                   frameRate={metadata?.frameRate ?? 30}
+                  previewSound={activeMode === "gif" ? undefined : previewSound}
+                  onPreviewSoundChange={setPreviewSound}
                   onSnapshot={handleSnapshot}
                   onTogglePlayback={togglePreviewPlayback}
                 />

@@ -1,3 +1,4 @@
+import { EditorPopup, EditorSwitch } from "./EditorPopup";
 import {
   memo,
   useCallback,
@@ -34,6 +35,8 @@ type Props = {
   onRangeChange: (start: number, end: number, playheadTime?: number) => void;
   keysReady: boolean;
   frameRate: number;
+  previewSound?: boolean;
+  onPreviewSoundChange?: (enabled: boolean) => void;
   onSnapshot: () => void;
   onTogglePlayback: () => void;
   onSeek: (value: number) => void;
@@ -238,9 +241,13 @@ function WebTrimTimeline({
   onSeek,
   keysReady,
   frameRate,
+  previewSound,
+  onPreviewSoundChange,
   onSnapshot,
   onTogglePlayback,
 }: Props) {
+  const activeEnd = useRef(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [trimOptionsOpen, setTrimOptionsOpen] = useState(false);
   const [clockTimeFormat, setClockTimeFormat] = useState(false);
   const [snapMode, setSnapMode] = useState<"off" | "0.1" | "0.5" | "1.0">("off");
@@ -331,6 +338,7 @@ function WebTrimTimeline({
   useEffect(() => {
     const { start, end, duration: currentDuration } = boundsRef.current;
     historyRef.current = { past: [], future: [] };
+    activeEnd.current = false;
     setTimelineZoom(1);
     setTimelineCenter(getSelectionCenter(start, end, currentDuration));
     interactionStartRef.current = null;
@@ -343,7 +351,12 @@ function WebTrimTimeline({
 
   useEffect(() => {
     const handleShortcutKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.target instanceof HTMLInputElement) return;
+      if (
+        event.defaultPrevented ||
+        document.querySelector("dialog[open]") ||
+        (event.target instanceof HTMLInputElement && event.key !== "Escape")
+      )
+        return;
       if (event.key === "?") {
         event.preventDefault();
         setTrimOptionsOpen((open) => {
@@ -352,6 +365,7 @@ function WebTrimTimeline({
           return next;
         });
       } else if (event.key === "Escape" && trimOptionsOpen) {
+        optionsButtonRef.current?.focus({ preventScroll: true });
         event.preventDefault();
         setTrimOptionsOpen(false);
       }
@@ -402,9 +416,11 @@ function WebTrimTimeline({
       nextRange: TrimRange,
       playheadTime?: number,
       recordHistory = true,
-      anchor: "start" | "end" = "start"
+      anchor: "start" | "end" = "start",
+      useSnap = true
     ) => {
-      const snapSeconds = losslessTrim || snapMode === "off" ? 0 : Number(snapMode);
+      activeEnd.current = anchor === "end";
+      const snapSeconds = !useSnap || losslessTrim || snapMode === "off" ? 0 : Number(snapMode);
       const snapTime = (value: number) =>
         value !== safeDuration && snapSeconds > 0
           ? Math.round(value / snapSeconds) * snapSeconds
@@ -473,7 +489,7 @@ function WebTrimTimeline({
   const setOutPoint = useCallback(() => {
     if (!canSetOutPoint) return;
     const nextEnd = clamp(currentTimeRef.current, safeStart + MIN_TRIM_GAP, safeDuration);
-    applyRange({ start: safeStart, end: nextEnd }, nextEnd);
+    applyRange({ start: safeStart, end: nextEnd }, nextEnd, true, "end");
   }, [applyRange, canSetOutPoint, safeDuration, safeStart]);
 
   const undoTrim = useCallback(() => {
@@ -622,6 +638,7 @@ function WebTrimTimeline({
       onKeyDown={(event) => {
         if (
           event.defaultPrevented ||
+          helpOpen ||
           !seekReady ||
           (event.target instanceof HTMLElement &&
             event.target.closest("input, textarea, select, [contenteditable=true]"))
@@ -641,13 +658,30 @@ function WebTrimTimeline({
           }
           if (key === "j" || key === "k") {
             event.preventDefault();
+            videoRef.current?.pause();
             onSeek(key === "j" ? safeStart : safeEnd);
             return;
           }
-          if (key === "," || key === ".") {
+          const arrow = key === "arrowleft" || key === "arrowright";
+          if (trimReady && (key === "[" || key === "]" || (arrow && event.shiftKey))) {
             event.preventDefault();
+            const right = arrow ? activeEnd.current : key === "]";
+            const delta = arrow ? (key === "arrowleft" ? -0.02 : 0.02) : right ? 0.1 : -0.1;
+            if (right) {
+              const end = clamp(safeEnd + delta, safeStart + MIN_TRIM_GAP, safeDuration);
+              applyRange({ start: safeStart, end }, end, true, "end", false);
+            } else {
+              const start = clamp(safeStart + delta, 0, Math.max(0, safeEnd - MIN_TRIM_GAP));
+              applyRange({ start, end: safeEnd }, start, true, "start", false);
+            }
+            return;
+          }
+          if (key === "," || key === "." || (arrow && !event.shiftKey)) {
+            event.preventDefault();
+            videoRef.current?.pause();
             onSeek(
-              (videoRef.current?.currentTime ?? 0) + (key === "," ? -1 : 1) / (frameRate || 30)
+              (videoRef.current?.currentTime ?? 0) +
+                (key === "," || key === "arrowleft" ? -1 : 1) / (frameRate || 30)
             );
             return;
           }
@@ -804,37 +838,20 @@ function WebTrimTimeline({
               aria-label="More trim options"
               hidden={!trimOptionsOpen}
             >
-              <div className="web-trim-option-row">
-                <span>Time labels</span>
-                <button
-                  type="button"
-                  className={`web-trim-time-format-toggle${clockTimeFormat ? " active" : ""}`}
-                  aria-label="Show timeline times as hours, minutes, and seconds"
-                  aria-pressed={clockTimeFormat}
-                  onClick={() => setClockTimeFormat((enabled) => !enabled)}
-                >
-                  {clockTimeFormat ? "h:m:s" : "seconds"}
-                </button>
-              </div>
               {!losslessTrim && (
-                <div className="web-trim-option-row">
-                  <span>
-                    <TrimIcon name="snap" />
-                    Snap
-                  </span>
-                  <select
-                    value={snapMode}
-                    aria-label="Timeline snap interval"
-                    disabled={!trimReady}
-                    onChange={(event) =>
-                      setSnapMode(event.target.value as "off" | "0.1" | "0.5" | "1.0")
-                    }
-                  >
-                    <option value="off">Off</option>
-                    <option value="0.1">0.1s</option>
-                    <option value="0.5">0.5s</option>
-                    <option value="1.0">1.0s</option>
-                  </select>
+                <div role="group" aria-label="Timeline snap interval" className="web-snap-group">
+                  <strong>Snap interval</strong>
+                  {(["off", "0.1", "0.5", "1.0"] as const).map((value) => (
+                    <button
+                      type="button"
+                      key={value}
+                      disabled={!trimReady}
+                      aria-pressed={snapMode === value}
+                      onClick={() => setSnapMode(value)}
+                    >
+                      {value === "off" ? "Off" : Number(value) + " s"}
+                    </button>
+                  ))}
                 </div>
               )}
               <div className="web-trim-option-row">
@@ -876,25 +893,33 @@ function WebTrimTimeline({
                   </button>
                 </div>
               </div>
-              <details className="web-keys">
-                <summary>Keyboard shortcuts</summary>
-                {[
-                  ["Play or pause", "Space"],
-                  ["Step a frame", ", / ."],
-                  ["Go to start or end", "J / K"],
-                  ["Set in or out", "I / O"],
-                  ["Reset trim", "R / U"],
-                  ["Undo", "Ctrl / ⌘ Z"],
-                  ["Redo", "Ctrl / ⌘ Shift Z"],
-                  ["Save frame", "Ctrl / ⌘ Shift S"],
-                ].map(([action, key]) => (
-                  <div key={action}>
-                    {action}
-                    <kbd>{key}</kbd>
-                  </div>
-                ))}
-              </details>
-              <p className="web-trim-option-note">Scroll to pan; Ctrl/⌘+scroll to zoom.</p>
+              <p className="web-trim-option-note">Scroll to pan · Ctrl/⌘ + scroll to zoom</p>
+              <div className="web-options-switches">
+                <EditorSwitch
+                  label="Show hours, minutes and seconds"
+                  checked={clockTimeFormat}
+                  onChange={setClockTimeFormat}
+                />
+                {previewSound !== undefined && onPreviewSoundChange && (
+                  <EditorSwitch
+                    label="Play preview audio"
+                    checked={previewSound}
+                    onChange={onPreviewSoundChange}
+                  />
+                )}
+              </div>
+              <button
+                type="button"
+                className="web-open-keys"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setTrimOptionsOpen(false);
+                  optionsButtonRef.current?.focus({ preventScroll: true });
+                  setHelpOpen(true);
+                }}
+              >
+                Keyboard shortcuts
+              </button>
             </div>
           </div>
         </div>
@@ -959,7 +984,10 @@ function WebTrimTimeline({
               value={safeStart}
               disabled={!trimReady}
               aria-label="Trim start"
-              onFocus={beginInteraction}
+              onFocus={() => {
+                activeEnd.current = false;
+                beginInteraction();
+              }}
               onPointerDown={() => {
                 beginInteraction();
                 onSeek(safeStart);
@@ -981,7 +1009,10 @@ function WebTrimTimeline({
               value={safeEnd}
               disabled={!trimReady}
               aria-label="Trim end"
-              onFocus={beginInteraction}
+              onFocus={() => {
+                activeEnd.current = true;
+                beginInteraction();
+              }}
               onPointerDown={() => {
                 beginInteraction();
                 onSeek(safeEnd);
@@ -1013,6 +1044,29 @@ function WebTrimTimeline({
           </span>
         )}
       </div>
+      {helpOpen && (
+        <EditorPopup title="Keyboard shortcuts" onClose={() => setHelpOpen(false)}>
+          <div className="web-keys">
+            {[
+              ["Play or pause", "Space"],
+              ["Step a frame", ", / ."],
+              ["Go to start or end", "J / K"],
+              ["Set in or out", "I / O"],
+              ["Expand selection", "[ / ]"],
+              ["Nudge trim handle", "Shift + ← / →"],
+              ["Reset trim", "R / U"],
+              ["Undo", "Ctrl / ⌘ Z"],
+              ["Redo", "Ctrl / ⌘ Shift Z"],
+              ["Save frame", "Ctrl / ⌘ Shift S"],
+            ].map(([action, key]) => (
+              <div key={action}>
+                {action}
+                <kbd>{key}</kbd>
+              </div>
+            ))}
+          </div>
+        </EditorPopup>
+      )}
     </section>
   );
 }
