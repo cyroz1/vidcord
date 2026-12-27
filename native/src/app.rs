@@ -132,6 +132,10 @@ impl Editor {
                 handle.send(Event::Setup)
             }
         });
+        #[cfg(target_os = "macos")]
+        if !cfg!(test) {
+            crate::macos::attach(app.clone())
+        }
         if let Some(instance) = crate::INSTANCE.lock().unwrap().take() {
             instance.listen(app.clone());
         }
@@ -437,35 +441,75 @@ impl Editor {
         self.busy = false;
         self.cancelling = false;
         let staging = self.staging.take();
-        let mut paths = match result {
+        let paths = match result {
             Ok(v) => v,
             Err(e) => {
                 self.message(e);
                 return;
             }
         };
-        if staging.is_some() {
-            for path in &mut paths {
-                let Some(dest) = rfd::FileDialog::new()
-                    .set_file_name(path.file_name().unwrap_or_default().to_string_lossy())
+        if let Some(staging) = staging.filter(|_| !paths.is_empty()) {
+            let batch = self.mode == 4;
+            let dialog = rfd::FileDialog::new();
+            let dest = if batch {
+                dialog
+                    .set_title("Choose a folder for the batch outputs")
+                    .pick_folder()
+            } else {
+                dialog
+                    .set_file_name(paths[0].file_name().unwrap_or_default().to_string_lossy())
                     .save_file()
-                else {
-                    self.message("Save cancelled");
-                    return;
-                };
-                let publish = || -> std::io::Result<()> {
-                    let mut file = tempfile::NamedTempFile::new_in(dest.parent().unwrap())?;
-                    std::io::copy(&mut std::fs::File::open(&path)?, file.as_file_mut())?;
-                    file.as_file().sync_all()?;
-                    file.persist(&dest)?;
-                    Ok(())
-                };
-                if let Err(e) = publish() {
-                    self.message(format!("Save failed — {e}"));
-                    return;
+            };
+            let Some(dest) = dest else {
+                self.message("Save cancelled");
+                return;
+            };
+            let app = self.app.clone();
+            self.busy = true;
+            self.cancelling = true;
+            self.status = "Saving…".into();
+            self.job = Some(self.runtime.spawn_blocking(move || {
+                let mut saved = vec![];
+                for src in paths {
+                    let Some(name) = src
+                        .file_name()
+                        .filter(|_| src.parent() == Some(staging.path()))
+                    else {
+                        app.send(Event::Published(Err("Unexpected staged file".into())));
+                        return;
+                    };
+                    let mut out = if batch { dest.join(name) } else { dest.clone() };
+                    let mut n = 1;
+                    loop {
+                        match media::publish(&src, &out, !batch) {
+                            Ok(()) => {
+                                saved.push(out);
+                                break;
+                            }
+                            Err(e)
+                                if batch
+                                    && e.kind() == std::io::ErrorKind::AlreadyExists
+                                    && n < 10000 =>
+                            {
+                                out = dest.join(format!(
+                                    "{}-{n}.mp4",
+                                    src.file_stem().unwrap().to_string_lossy()
+                                ));
+                                n += 1
+                            }
+                            Err(e) => {
+                                app.send(Event::Published(Err(format!(
+                                    "{} saved. Save failed — {e}",
+                                    saved.len()
+                                ))));
+                                return;
+                            }
+                        }
+                    }
                 }
-                *path = dest;
-            }
+                app.send(Event::Published(Ok(saved)));
+            }));
+            return;
         }
         if paths.is_empty() {
             self.message("No output produced");
@@ -498,6 +542,10 @@ impl Editor {
         }
     }
     fn copy_files(&mut self, paths: &[PathBuf]) -> Result<(), arboard::Error> {
+        #[cfg(target_os = "linux")]
+        if crate::integration::copy_files(paths).is_ok() {
+            return Ok(());
+        }
         let mut cb = arboard::Clipboard::new()?;
         cb.set().file_list(paths)?;
         self.clipboard = Some(cb);
@@ -709,7 +757,7 @@ impl Editor {
                         )
                     }
                 }
-                Event::Finished(result) => self.finish(result),
+                Event::Published(result) | Event::Finished(result) => self.finish(result),
                 Event::Message(text) => self.message(text),
                 Event::Info(info) => self.dialog_info = info,
                 _ => {}

@@ -26,6 +26,8 @@ pub const VIDEO: [&str; 7] = ["avi", "flv", "mkv", "mov", "mp4", "webm", "wmv"];
 #[serde(default)]
 pub struct Profile {
     pub mode: usize,
+    pub batch_start: f64,
+    pub batch_end: f64,
     pub target: usize,
     pub crop: usize,
     pub fps: usize,
@@ -49,6 +51,8 @@ impl Default for Profile {
     fn default() -> Self {
         Self {
             mode: 0,
+            batch_start: 0.,
+            batch_end: 0.,
             target: 0,
             crop: 0,
             fps: 0,
@@ -72,7 +76,11 @@ impl Default for Profile {
 }
 impl Profile {
     pub fn valid(&self) -> bool {
-        self.mode < 4
+        self.batch_start.is_finite()
+            && self.batch_end.is_finite()
+            && self.batch_start >= 0.
+            && self.batch_end >= 0.
+            && self.mode < 4
             && self.target < 5
             && self.crop < 8
             && self.fps < 4
@@ -82,6 +90,16 @@ impl Profile {
             && self.gif_fps < 3
             && self.destination < 4
             && self.action < 3
+    }
+    pub fn batch_range(&self, duration: f64) -> (f64, f64) {
+        let available = (duration - 1.).max(0.);
+        let total = self.batch_start + self.batch_end;
+        let scale = if total > available {
+            available / total
+        } else {
+            1.
+        };
+        (self.batch_start * scale, duration - self.batch_end * scale)
     }
     pub fn folder_for(&self, source: &Path) -> Option<PathBuf> {
         match self.destination {
@@ -511,10 +529,13 @@ pub async fn export(
     let items = tokio::task::spawn_blocking(move || {
         let mut reserved = HashSet::new();
         clips
-            .iter()
+            .into_iter()
             .enumerate()
             .filter(|(_, c)| mode != 4 || c.phase != "completed")
-            .map(|(id, c)| {
+            .map(|(id, mut c)| {
+                if mode == 4 {
+                    (c.start, c.end) = p.batch_range(c.duration);
+                }
                 let dir = if c.pasted && p.destination == 1 {
                     dirs::download_dir().or_else(dirs::home_dir)
                 } else {
@@ -546,6 +567,9 @@ pub async fn export(
         }
         let payload = serde_json::to_value(compression::compress_batch(app, items).await?)
             .map_err(|e| e.to_string())?;
+        if payload["cancelled"] == true {
+            return Err("Cancelled".into());
+        }
         if payload["success"] != true
             && !payload["results"]
                 .as_array()
@@ -557,6 +581,7 @@ pub async fn export(
             .as_array()
             .into_iter()
             .flatten()
+            .filter(|v| v["success"] == true)
             .filter_map(|v| v["output_path"].as_str().map(PathBuf::from))
             .collect())
     };
@@ -572,5 +597,25 @@ pub async fn export(
             }
             Err("Cancelled".into())
         }
+    }
+}
+
+/// Place the completed file beside the destination before publication. This
+/// avoids copying the entire encode on the common same-filesystem path.
+pub fn publish(source: &Path, dest: &Path, replace: bool) -> std::io::Result<()> {
+    let parent = dest.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let dir = tempfile::Builder::new()
+        .prefix(".vidcord-")
+        .tempdir_in(parent)?;
+    let tmp = dir.path().join("output");
+    if std::fs::hard_link(source, &tmp).is_err() {
+        let mut out = std::fs::File::create_new(&tmp)?;
+        std::io::copy(&mut std::fs::File::open(source)?, &mut out)?;
+        out.sync_all()?;
+    }
+    if replace {
+        crate::settings::replace_file(&tmp, dest)
+    } else {
+        std::fs::hard_link(tmp, dest)
     }
 }

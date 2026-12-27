@@ -7,6 +7,10 @@ mod bench;
 #[path = "../../src-tauri/src/commands/compression.rs"]
 mod compression;
 mod desktop;
+#[cfg(not(target_os = "macos"))]
+mod integration;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(target_os = "linux")]
 use desktop as files;
 mod events;
@@ -45,6 +49,32 @@ mod services;
 mod settings;
 mod ui;
 fn main() {
+    #[cfg(target_os = "macos")]
+    {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let search = std::env::split_paths(&path).chain(
+            [
+                "/opt/homebrew/bin",
+                "/usr/local/bin",
+                "/opt/homebrew/opt/ffmpeg-full/bin",
+                "/usr/local/opt/ffmpeg-full/bin",
+            ]
+            .map(std::path::PathBuf::from),
+        );
+        if let Ok(p) = std::env::join_paths(search) {
+            std::env::set_var("PATH", p)
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--clipboard-owner")
+    {
+        if integration::serve_clipboard().is_err() {
+            std::process::exit(1)
+        }
+        return;
+    }
     if !cfg!(feature = "e2e") {
         match desktop::Instance::acquire() {
             Ok(None) => return,
@@ -53,6 +83,8 @@ fn main() {
         }
     }
     install_default_crypto_provider();
+    #[cfg(target_os = "macos")]
+    let _documents = macos::listen();
     ui::run()
 }
 

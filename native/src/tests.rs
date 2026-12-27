@@ -440,3 +440,29 @@ fn settings_migration_preserves_target_indices_and_preset_mode() {
         );
     }
 }
+
+#[test]
+fn batch_controls_never_trim_a_clip_below_one_second() {
+    let p = Profile {
+        batch_start: 2.,
+        batch_end: 6.,
+        ..Profile::default()
+    };
+    assert_eq!(p.batch_range(24.), (2., 18.));
+    assert_eq!(p.batch_range(5.), (1., 2.));
+    assert_eq!(p.batch_range(0.5), (0., 0.5));
+}
+#[test]
+fn publication_replaces_only_an_explicit_save_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("video.mp4");
+    let dst = dir.path().join("saved.mp4");
+    std::fs::write(&src, b"first").unwrap();
+    media::publish(&src, &dst, false).unwrap();
+    let other = dir.path().join("other.mp4");
+    std::fs::write(&other, b"second").unwrap();
+    assert!(media::publish(&other, &dst, false).is_err());
+    assert_eq!(std::fs::read(&dst).unwrap(), b"first");
+    media::publish(&other, &dst, true).unwrap();
+    assert_eq!(std::fs::read(&dst).unwrap(), b"second");
+}

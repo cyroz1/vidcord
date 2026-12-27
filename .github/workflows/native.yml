@@ -3,7 +3,7 @@ on:
   push:
     branches: [native-rust]
   pull_request:
-    paths: ["native/**", "src-tauri/src/**", "public/icon.png", ".github/workflows/native.yml"]
+    paths: ["native/**", "src/feedback.ts", "src-tauri/src/**", "public/icon.png", ".github/workflows/native.yml"]
   workflow_dispatch:
 
 permissions:
@@ -55,11 +55,15 @@ jobs:
           ffmpeg -v error -f lavfi -i testsrc2=size=1920x1080:rate=30:duration=24 -f lavfi -i sine=frequency=440:duration=24 -c:v libx264 -threads 4 -crf 20 -preset veryfast -g 60 -pix_fmt yuv420p -c:a aac "$RUNNER_TEMP/clip.mp4"
           xvfb-run -a /usr/bin/python3 bench.py target/release/vidcord-native "$RUNNER_TEMP/clip.mp4"
       - run: cargo build --release --locked
+      - if: runner.os == 'macOS'
+        name: Package and verify Finder application
+        run: sh package-macos.sh
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: vidcord-native-${{ matrix.os }}
           path: |
             native/target/release/vidcord-native
             native/target/release/vidcord-native.exe
+            native/target/release/vidcord.app.zip
           if-no-files-found: error
           retention-days: 7

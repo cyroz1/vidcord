@@ -131,6 +131,12 @@ pub fn notifications(ctx: egui::Context) -> std::sync::mpsc::Sender<String> {
                 .replace('&', "&amp;")
                 .replace('<', "&lt;")
                 .replace('>', "&gt;");
+            #[cfg(target_os = "macos")]
+            if notify_rust::check_bundle().is_err()
+                || !matches!(notify_rust::request_auth_blocking(), Ok(true))
+            {
+                continue;
+            }
             let mut n = notify_rust::Notification::new();
             n.appname("vidcord")
                 .summary("vidcord")
@@ -189,7 +195,9 @@ pub fn progress(percent: Option<u64>) {
         }
     });
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub use crate::macos::progress;
+#[cfg(target_os = "linux")]
 pub fn progress(_: Option<u64>) {}
 
 #[cfg(target_os = "linux")]

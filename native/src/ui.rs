@@ -1239,6 +1239,7 @@ impl Editor {
             ui.spacing_mut().item_spacing.y = 5.;
             for i in self.page * 2..((self.page + 1) * 2).min(self.clips.len()) {
                 let c = &self.clips[i];
+                let (start, end) = self.prefs.current.batch_range(c.duration);
                 let (rect, b) = ui.allocate_exact_size(vec2(508., 70.), Sense::click_and_drag());
                 if b.drag_started() {
                     b.dnd_set_drag_payload(i)
@@ -1287,7 +1288,7 @@ impl Editor {
                 label(
                     ui,
                     r(103., y + 43., 310., 18.),
-                    &format!("{}  ·  {:.1}s – {:.1}s", c.phase, c.start, c.end),
+                    &format!("{}  ·  {:.1}s – {:.1}s", c.phase, start, end),
                     13.,
                     dim(ui),
                     false,
@@ -1336,20 +1337,16 @@ impl Editor {
                 _ => self.index = i,
             }
         }
-        if let Some(c) = self.clips.get_mut(self.index) {
-            let mut end = c.duration - c.end;
-            for (x, name, val) in [
-                (18., "Trim from start (s)", &mut c.start),
-                (293., "Trim from end (s)", &mut end),
-            ] {
-                label(ui, r(x, 507., 267., 22.), name, 15., dim(ui), false, false);
-                ui.put(
-                    r(x, 531., 267., FIELD_HEIGHT),
-                    DragValue::new(val).speed(0.1).range(0.0..=c.duration),
-                );
-            }
-            c.start = c.start.min((c.duration - 0.01).max(0.));
-            c.end = (c.duration - end).max(c.start + 0.01).min(c.duration);
+        let profile = &mut self.prefs.current;
+        for (x, name, val) in [
+            (18., "Trim from start (s)", &mut profile.batch_start),
+            (293., "Trim from end (s)", &mut profile.batch_end),
+        ] {
+            label(ui, r(x, 507., 267., 22.), name, 15., dim(ui), false, false);
+            ui.put(
+                r(x, 531., 267., FIELD_HEIGHT),
+                DragValue::new(val).speed(0.1).range(0.0..=f64::MAX),
+            );
         }
     }
     fn output(&mut self, ui: &mut Ui, y: f32) {
@@ -1519,7 +1516,7 @@ impl Editor {
     fn action(&mut self, ui: &mut Ui, y: f32) {
         let p = &self.prefs.current;
         let text = if self.cancelling {
-            "Cancelling…".into()
+            self.status.clone()
         } else if self.busy {
             format!("Cancel · {:.0}%", self.progress)
         } else {
@@ -1622,6 +1619,12 @@ impl Editor {
                     if ui.button("Check for updates").clicked(){self.check_updates()}
                     if ui.button("FFmpeg setup").clicked(){self.panel="FFmpeg setup".into()}
                     if ui.button("Available encoders").clicked(){self.encoder_info()}
+                    #[cfg(not(target_os="macos"))]
+                    if ui.button("Add this executable to Open With for my account").clicked(){
+                        let app=self.app.clone();
+                        self.runtime.spawn_blocking(move||app.send(crate::events::Event::Message(crate::integration::register().map_or_else(|e|e.to_string(),|_|"Open With registered".into()))));
+                        self.panel.clear();
+                    }
                 }
                 "Updates"=>{
                     ui.label(&self.update_message);

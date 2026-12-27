@@ -45,6 +45,14 @@ fn profile(v: &Value, mut p: Profile) -> Profile {
         Some(i @ 2..=5) => i as usize - 1,
         _ => 0,
     };
+    p.batch_start = v["batch_trim_start_seconds"]
+        .as_f64()
+        .unwrap_or_default()
+        .max(0.);
+    p.batch_end = v["batch_trim_end_seconds"]
+        .as_f64()
+        .unwrap_or_default()
+        .max(0.);
     p.size = string("advanced_target_size").into();
     p.resolution = choice("advanced_resolution", &RES);
     p.crop = choice("crop_aspect_ratio", &CROPS);

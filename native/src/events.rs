@@ -18,6 +18,7 @@ pub enum Event {
     Imported(u64, Vec<(PathBuf, Arc<Value>)>, String),
     Keys(u64, Result<Arc<Value>, String>),
     Progress(Value),
+    Published(Result<Vec<PathBuf>, String>),
     Finished(Result<Vec<PathBuf>, String>),
     Message(String),
     Info(String),
