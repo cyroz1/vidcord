@@ -3,7 +3,7 @@ on:
   push:
     branches: [native-rust]
   pull_request:
-    paths: ["native/**", "src/feedback.ts", "src-tauri/src/**", "public/icon.png", ".github/workflows/native.yml"]
+    paths: ["native/**", "src/feedback.ts", "public/icon.png", ".github/workflows/native.yml"]
   workflow_dispatch:
   workflow_call:
 

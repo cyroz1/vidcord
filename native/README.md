@@ -1,11 +1,6 @@
 # vidcord native desktop 8.0
 
-This branch keeps the 8.0 Tauri app and hosted editor intact. The standalone Rust
-editor uses egui, winit and software rendering. It has no WebView, Node or browser
-runtime. Both desktop apps compile the same [probe and encoder discovery](../src-tauri/src/ffmpeg.rs),
-[compression jobs](../src-tauri/src/commands/compression.rs) and GPU detection code. They share FFmpeg setup, private report handling and signed release verification too.
-The native shell replaces Tauri command dispatch, asset scopes and progress events
-with [local calls and a channel](src/events.rs). Settings live separately in
+The native Rust editor uses egui and system FFmpeg. The browser editor lives in `src/web`. Settings live separately in
 `vidcord-native/settings.json` under the OS configuration directory.
 
 **The native app is substantially lighter at idle.** The 24-second sample finished

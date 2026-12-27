@@ -4,7 +4,7 @@ set -eu
 app="$(mktemp -d)/vidcord.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/vidcord-native "$app/Contents/MacOS/"
-cp ../src-tauri/icons/icon.icns "$app/Contents/Resources/"
+cp icons/icon.icns "$app/Contents/Resources/"
 python3 - "$app" <<'PY'
 import plistlib
 import sys

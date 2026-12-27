@@ -1,6 +1,12 @@
-import type { AudioTrack } from "./ipc";
-
-export type { AudioTrack } from "./ipc";
+export type AudioTrack = {
+  index: number;
+  name: string;
+  codec: string;
+  bitrate_kbps: number;
+  duration: number;
+  size_bytes: number;
+  channels: number;
+};
 
 export const AUDIO_TRACK_BITRATE_KBPS = 128;
 const AUTOMATIC_TRACK_SWITCH_RATIO = 1.2;

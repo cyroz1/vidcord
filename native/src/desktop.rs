@@ -117,7 +117,7 @@ pub fn focus(ctx: &egui::Context) {
     ctx.send_viewport_cmd(ViewportCommand::Focus);
 }
 #[cfg(windows)]
-include!("../../src-tauri/src/commands/windows_reveal.rs");
+include!("commands/windows_reveal.rs");
 
 pub fn reveal(paths: &[PathBuf]) {
     #[cfg(windows)]

@@ -24,22 +24,8 @@ const expected = packageJson.version;
 expectMatch("package-lock.json root version", packageLock.version, expected);
 expectMatch("package-lock.json package version", packageLock.packages?.[""]?.version, expected);
 expectMatch(
-  "src-tauri/Cargo.toml version",
-  matchFile("src-tauri/Cargo.toml", /^version = "([^"]+)"/m, "Cargo.toml package version"),
-  expected
-);
-expectMatch(
-  "src-tauri/Cargo.lock vidcord version",
-  matchFile(
-    "src-tauri/Cargo.lock",
-    /\[\[package\]\]\r?\nname = "vidcord"\r?\nversion = "([^"]+)"/,
-    "Cargo.lock vidcord version"
-  ),
-  expected
-);
-expectMatch(
-  "src-tauri/tauri.conf.json version",
-  readJson("src-tauri/tauri.conf.json").version,
+  "native/tauri.conf.json version",
+  readJson("native/tauri.conf.json").version,
   expected
 );
 

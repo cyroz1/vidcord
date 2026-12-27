@@ -17,7 +17,7 @@ refuses to install a tag whose version is not strictly newer than the running
 app's compiled version.
 
 The public key is committed in
-[`src-tauri/update-signing-public-key.hex`](../src-tauri/update-signing-public-key.hex).
+[`native/update-signing-public-key.hex`](../native/update-signing-public-key.hex).
 The private key must remain outside the repository and should be protected by
 the repository's release environment or equivalent secret-management controls.
 The release workflow fails closed when the secret is missing or does not match
@@ -45,7 +45,7 @@ tag=v7.7
 asset=vidcord_7.7.0_amd64.deb
 verify_dir="$(mktemp -d)"
 trap 'rm -rf "$verify_dir"' EXIT
-key_hex="$(git show "$tag:src-tauri/update-signing-public-key.hex" | tr -d '[:space:]')"
+key_hex="$(git show "$tag:native/update-signing-public-key.hex" | tr -d '[:space:]')"
 printf '302a300506032b6570032100%s' "$key_hex" | xxd -r -p > "$verify_dir/public-key.der"
 digest="$(sha256sum -- "$asset" | awk '{print $1}')"
 printf 'vidcord-update-signature-v1\n%s\n%s\n%s\n' \

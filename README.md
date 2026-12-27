@@ -678,7 +678,7 @@ cargo run --manifest-path native/Cargo.toml --locked
 ```
 
 For the browser editor, install dependencies with `npm ci` and run `npm run dev`.
-The earlier Tauri implementation remains available with `npm run tauri dev`.
+Use `npm run web:build` to regenerate the hosted editor.
 
 ### Produce a release binary
 
@@ -710,10 +710,10 @@ npm run site:check                                      # validate generated roo
 node scripts/check-site-generated.mjs                   # rebuilt WASM vs committed HEAD
 node --test workers/feedback/test/index.test.js           # standalone feedback service
 npm run format                                          # modifies src formatting; not a read-only gate
-cargo fmt   --check --manifest-path src-tauri/Cargo.toml
-cargo clippy --manifest-path src-tauri/Cargo.toml --tests -- -D warnings
-cargo test  --manifest-path src-tauri/Cargo.toml
-(cd src-tauri && cargo audit)                           # respects .cargo/audit.toml
+cargo fmt   --check --manifest-path native/Cargo.toml
+cargo clippy --manifest-path native/Cargo.toml --tests -- -D warnings
+cargo test  --manifest-path native/Cargo.toml
+cargo audit --file native/Cargo.lock
 ```
 
 CI treats any clippy warning as an error and also runs npm/Rust audit, version,
@@ -752,45 +752,10 @@ the matching `CHANGELOG.md` section. See
 
 ## Project layout
 
-```
-src/                       React + TypeScript frontend
-  App.tsx                  Root component — trim UI, preset wiring, compress flow
-  web/                     Browser UI, local FFmpeg WebAssembly engine, export helpers
-  ipc.ts                   Typed wrappers around Tauri invoke() commands
-  losslessTrim.ts          Pure fit and keyframe-snap helpers for Lossless Trim
-  settingsPresets.ts       Preset schema, normalization, equality, and parsing helpers
-  components/              Preview, trim, crop, queue, audio, export, presets, dialogs, toasts
-  hooks/                   useCompression, useEncoders, useSettings, useToasts
-  __tests__/               Vitest tests (node env, Tauri APIs mocked)
-
-src-tauri/                 Rust backend
-  src/lib.rs               Tauri builder, plugins, Linux env shims, file-open routing
-  src/ffmpeg.rs            Video probing / VAAPI discovery
-  src/ffmpeg/encoders.rs   FFmpeg encoder detection + encoder cache invalidation
-  src/gpu.rs               Vendor detection (lspci / system_profiler / CIM)
-  src/preview_source.rs    Scoped loopback delivery for Linux and macOS MKV previews
-  src/settings.rs          Typed settings persisted via durable atomic replacement
-  src/commands/            #[tauri::command] handlers (app, compression, encoders, feedback, files, updates)
-  tauri.conf.json          Product config, CSP, file associations, bundle targets
-
-.github/workflows/         App build/release, E2E, site validation, generated-site parity
-e2e/                       Browser Playwright and native Selenium UI scenarios
-workers/feedback/          Separate Cloudflare Worker forwarding explicit reports via Resend
-packaging/arch/            Native x86_64/aarch64 vidcord-bin package templates
-docs/                      Architecture, setup, Linux installs, signing, third-party notices
-scripts/                   Version, asset, and site structured-data checks
-site/                      Generated browser bundle, desktop marketing assets, metadata, and crawler files
-```
-
-A deeper architectural tour — IPC boundary, file-open race conditions,
-cache layout, settings migration — lives in [AGENTS.md](AGENTS.md). The
-[source map and verification guide](docs/ARCHITECTURE.md) links the runtime, service,
-packaging, and workflow implementations.
-
-The deployed site is a Cloudflare Worker static-assets project configured by
-[`wrangler.jsonc`](wrangler.jsonc). Push committed site changes to `main` for
-the GitHub-connected deployment; normal site work does not require running
-Wrangler locally. The desktop-first product home and browser editor both publish at `/`.
+- `native/src` contains the Rust desktop editor, FFmpeg jobs and OS integrations.
+- `native/tauri.conf.json` supplies installer metadata to the packaging CLI.
+- `src/web` contains the React browser editor. The generated site is in `site`.
+- `scripts` contains build, packaging, validation and upgrade tests.
 
 ## Troubleshooting
 

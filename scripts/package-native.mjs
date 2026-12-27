@@ -19,7 +19,11 @@ const staging = join(root, "installer");
 const dir = join(staging, target, "release");
 const exe = join(dir, windows ? "vidcord.exe" : "vidcord");
 const run = (cmd, args, extra = {}) =>
-  execFileSync(cmd, args, { stdio: "inherit", env: { ...process.env, ...extra } });
+  execFileSync(cmd, args, {
+    stdio: "inherit",
+    cwd: extra.CARGO_TARGET_DIR === staging ? resolve("native") : process.cwd(),
+    env: { ...process.env, ...extra },
+  });
 run(process.execPath, ["scripts/check-version.mjs"]);
 mkdirSync(dir, { recursive: true });
 const inputs = (mac ? ["aarch64-apple-darwin", "x86_64-apple-darwin"] : [target]).map((arch) => {
@@ -61,13 +65,13 @@ const config = {
 run(
   process.execPath,
   [
-    "tools/tauri-cli/node_modules/@tauri-apps/cli/tauri.js",
+    resolve("tools/tauri-cli/node_modules/@tauri-apps/cli/tauri.js"),
     "bundle",
     "--ci",
     "--target",
     target,
     "--bundles",
-    windows ? "nsis" : mac ? "dmg" : "appimage,deb,rpm",
+    windows ? "nsis" : mac ? "app,dmg" : "appimage,deb,rpm",
     "--config",
     JSON.stringify(config),
   ],

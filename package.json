@@ -8,10 +8,10 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/build-desktop.mjs",
+    "build": "vite build",
     "web:build": "node scripts/build-web-site.mjs",
     "bundle:check": "node scripts/check-bundle-size.mjs",
-    "duplicates:report": "cargo tree --duplicates --manifest-path src-tauri/Cargo.toml",
+    "duplicates:report": "cargo tree --duplicates --manifest-path native/Cargo.toml",
     "build-tools:check": "node scripts/check-build-tools.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src",
@@ -21,20 +21,14 @@
     "site:check": "prettier --check index.html site/index.html site/marketing.css site/site.webmanifest wrangler.jsonc && prettier --check --parser markdown site/llms.txt site/llms-full.txt && node scripts/check-site-structured-data.mjs && node scripts/check-sitemap.mjs && node scripts/check-assets.mjs && node scripts/check-video-extensions.mjs && node scripts/check-site-size.mjs && node scripts/check-version.mjs",
     "preview": "vite build --outDir site/.browser-build --emptyOutDir && vite preview --outDir site/.browser-build",
     "test": "vitest run",
-    "e2e": "node scripts/e2e/run-all.mjs",
+    "e2e": "npm run e2e:web",
     "e2e:web": "node scripts/e2e/run-web.mjs",
-    "e2e:desktop": "node scripts/e2e/run-desktop.mjs",
-    "tauri": "tauri",
-    "native:package": "node scripts/package-native.mjs",
-    "tauri:ci": "node tools/tauri-cli/node_modules/@tauri-apps/cli/tauri.js"
+    "native:package": "node scripts/package-native.mjs"
   },
   "dependencies": {
     "@ffmpeg/core": "^0.12.10",
     "@ffmpeg/core-mt": "^0.12.10",
     "@ffmpeg/ffmpeg": "^0.12.15",
-    "@tauri-apps/api": "^2",
-    "@tauri-apps/plugin-dialog": "^2",
-    "@tauri-apps/plugin-opener": "^2",
     "react": "^18",
     "react-dom": "^18"
   },
@@ -51,7 +45,6 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "happy-dom": "^21.0.4",
     "prettier": "^3",
-    "selenium-webdriver": "^4.50.0",
     "typescript": "^5",
     "vite": "^8.1.6",
     "vitest": "^4.1.12"

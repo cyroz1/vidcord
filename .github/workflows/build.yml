@@ -17,7 +17,6 @@ on:
       # App and packaging source: platform builds run when these files change.
       # Docs and site-only pushes skip the build.
       - "src/**"
-      - "src-tauri/**"
       - "native/**"
       - ".github/workflows/native.yml"
       - "index.html"
@@ -25,7 +24,6 @@ on:
       - "package.json"
       - "package-lock.json"
       - "vite.config.ts"
-      - "scripts/build-desktop.mjs"
       - "vitest.config.ts"
       - "tsconfig.json"
       - "eslint.config.js"
@@ -34,7 +32,6 @@ on:
       - "scripts/check-bundle-size.mjs"
       - "scripts/check-build-tools.mjs"
       - "scripts/check-video-extensions.mjs"
-      - "scripts/prune-desktop-dist.mjs"
       - "scripts/package-native.mjs"
       - "scripts/one-click.mjs"
       - "scripts/test-windows-upgrade.py"
@@ -50,7 +47,6 @@ on:
       # Same app and packaging source filter as push. Docs and site-only PRs
       # do not need a full platform build.
       - "src/**"
-      - "src-tauri/**"
       - "native/**"
       - ".github/workflows/native.yml"
       - "index.html"
@@ -58,7 +54,6 @@ on:
       - "package.json"
       - "package-lock.json"
       - "vite.config.ts"
-      - "scripts/build-desktop.mjs"
       - "vitest.config.ts"
       - "tsconfig.json"
       - "eslint.config.js"
@@ -67,7 +62,6 @@ on:
       - "scripts/check-bundle-size.mjs"
       - "scripts/check-build-tools.mjs"
       - "scripts/check-video-extensions.mjs"
-      - "scripts/prune-desktop-dist.mjs"
       - "scripts/package-native.mjs"
       - "scripts/one-click.mjs"
       - "scripts/test-windows-upgrade.py"
@@ -132,53 +126,10 @@ jobs:
       - name: Check frontend bundle budget
         run: npm run bundle:check
 
-  # Run every Rust quality gate in one job to avoid another runner startup.
-  # Clippy and tests use the same profile as non-release builds so the Linux
-  # x86_64 build running in parallel can reuse compatible dependency
-  # artifacts.
   rust-compile-checks:
-    # Match the Linux x86_64 bundle runner so both apt and Rust caches are
-    # distro-compatible and reusable by the build job.
-    runs-on: ubuntu-22.04
-    timeout-minutes: 60
-    permissions:
-      contents: read
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          fetch-depth: 1
-
-      - name: Install system dependencies
-        run: |
-          # The x64 GitHub runner uses Azure's mirror, which is unusually slow
-          # for this large dependency set. Use Ubuntu's public archive instead
-          # (same rewrite as the build job below).
-          sudo find /etc/apt -type f \
-            \( -name '*.list' -o -name '*.sources' -o -name 'apt-mirrors.txt' \) \
-            -exec sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' {} +
-          packages=(libwebkit2gtk-4.1-dev libgtk-3-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils)
-          for attempt in 1 2 3; do
-            if sudo apt-get update -o Acquire::Retries=3 &&
-              sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends -o Acquire::Retries=3 "${packages[@]}"; then
-              pkg-config --exists gdk-3.0
-              exit 0
-            fi
-            if [ "$attempt" -eq 3 ]; then
-              exit 1
-            fi
-            echo "APT installation failed; refreshing package lists and retrying ($attempt/3)."
-            sleep 5
-          done
-
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
-        with:
-          toolchain: 1.97.1
-          components: clippy,rustfmt
-
-      - name: Rustfmt check
-        run: cargo fmt --check --manifest-path src-tauri/Cargo.toml
-
       - name: Install cargo-audit
         uses: taiki-e/install-action@b20dedce73af6905cdc30d6611090c9b67557c8d
         with:
@@ -186,33 +137,8 @@ jobs:
           checksum: true
           fallback: none
 
-      - name: Audit Rust dependencies
-        run: cargo audit
-        working-directory: src-tauri
-
       - name: Audit native desktop dependencies
         run: cargo audit --file native/Cargo.lock
-
-      # Report-only (mirrors `npm run duplicates:report`): cargo audit above
-      # is the gate for advisories; this just keeps duplicate crate majors
-      # visible in the job log so new ones are a conscious decision.
-      - name: Report duplicate Rust dependencies
-        run: cargo tree --duplicates --manifest-path src-tauri/Cargo.toml
-        continue-on-error: true
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
-        with:
-          workspaces: src-tauri
-          # rust-cache does not distinguish Ubuntu releases. Keep the shared
-          # lint/build cache isolated from artifacts produced on ubuntu-latest.
-          shared-key: rust-linux-ubuntu-22.04-v1
-
-      - name: Clippy
-        run: cargo clippy --locked --target x86_64-unknown-linux-gnu --profile ci --manifest-path src-tauri/Cargo.toml --tests -- -D warnings
-
-      - name: Rust tests
-        run: cargo test --locked --target x86_64-unknown-linux-gnu --profile ci --manifest-path src-tauri/Cargo.toml
 
   build:
     needs: [frontend]
@@ -358,7 +284,7 @@ jobs:
           find native/target/installer \( -name "*.AppImage" -o -name "*.AppImage.zsync" -o -name "*.dmg" \) -exec cp {} artifacts/ \;
 
           if [[ "${{ matrix.platform }}" == ubuntu-* ]]; then
-            version="$(node -p 'require("./src-tauri/tauri.conf.json").version')"
+            version="$(node -p 'require("./native/tauri.conf.json").version')"
             arch="${{ matrix.arch }}"
             deb_arch="${{ matrix.arch == 'x86_64' && 'amd64' || 'arm64' }}"
             mapfile -t debs < <(find native/target/installer -path '*/bundle/deb/*.deb' -type f)
@@ -513,7 +439,7 @@ jobs:
       - name: Build pacman package
         run: |
           set -euo pipefail
-          version="$(node -p 'require("./src-tauri/tauri.conf.json").version')"
+          version="$(node -p 'require("./native/tauri.conf.json").version')"
           release_tag="${GITHUB_REF_NAME#v}"
           if [[ "$GITHUB_REF_TYPE" != tag ]]; then release_tag="${version%.0}"; fi
           arch_input="$RUNNER_TEMP/vidcord-arch-package-input"
@@ -606,7 +532,7 @@ jobs:
           printf '%s\n' "$RELEASE_SIGNING_KEY" > release-signing-key.pem
           trap 'rm -f release-signing-key.pem' EXIT
 
-          expected_public_key="$(tr -d '[:space:]' < src-tauri/update-signing-public-key.hex)"
+          expected_public_key="$(tr -d '[:space:]' < native/update-signing-public-key.hex)"
           actual_public_key="$(openssl pkey -in release-signing-key.pem -pubout -outform DER | tail -c 32 | od -An -tx1 -v | tr -d ' \n')"
           test "$actual_public_key" = "$expected_public_key"
 

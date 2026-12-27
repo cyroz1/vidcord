@@ -29,7 +29,7 @@ export function oneClick(dir, target) {
   swap(
     "; 1. Welcome Page",
     "; 4. Custom page",
-    '!include "' + resolve("src-tauri/windows/one-click.nsh") + '"'
+    '!include "' + resolve("native/windows/one-click.nsh") + '"'
   );
   swap(
     "  ; Reinstalling the same version",
