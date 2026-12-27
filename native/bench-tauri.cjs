@@ -22,7 +22,7 @@ async function run() {
     })
   );
   const clips = Array.from({ length: 4 }, (_, i) => path.join(dir, "clip-" + i + ".mp4"));
-  clips.forEach((p) => fs.copyFileSync(process.argv[2], p));
+  if (process.argv[3] !== "startup") clips.forEach((p) => fs.copyFileSync(process.argv[2], p));
   const env = {
     ...process.env,
     VIDCORD_E2E_DATA_DIR: dir,
@@ -123,7 +123,9 @@ async function run() {
       seek();
     });
     await until(() => window.times.length === 40 || !!window.failed);
-    console.log("seek", JSON.stringify(await js(() => [window.times, window.failed || null])));
+    const [times, failed] = await js(() => [window.times, window.failed || null]);
+    if (failed || times.length !== 40) throw Error("Seek failed " + JSON.stringify(failed));
+    console.log("seek", JSON.stringify([times, failed]));
     for (let i = 1; i <= 3; i++) {
       await js((file) => {
         window.flow = {};

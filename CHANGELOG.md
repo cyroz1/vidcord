@@ -5,6 +5,12 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ## WIP
 
+### Experimental native desktop
+
+- Added a standalone Rust editor with the five desktop export modes, shared
+  FFmpeg jobs and a software-rendered interface. See the [Windows comparison](native/BENCHMARKS.md)
+  and [screenshots and remaining differences](native/README.md).
+
 ### Performance
 
 - Desktop video exports under 30 seconds go straight to encoding and check the

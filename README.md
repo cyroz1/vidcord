@@ -1,5 +1,11 @@
 # vidcord - Free Discord Video Compressor for Web, Windows, macOS, and Linux
 
+> **Experimental native Rust branch**
+>
+> [Run the standalone editor and compare screenshots](native/README.md) or
+> [review the benchmark results](native/BENCHMARKS.md). This branch also contains
+> the original Tauri 8.0 application and browser editor described below.
+
 <p>
   <img src="site/marketing-assets/icon.png" height="64" alt="vidcord app icon">
 </p>

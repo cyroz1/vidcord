@@ -235,3 +235,119 @@ fn native_round_trip() {
         std::fs::remove_file(file).unwrap();
     }
 }
+
+#[test]
+fn lossless_offer_and_history_follow_the_current_clip() {
+    let mut c = clip();
+    let mut p = Profile::default();
+    assert_eq!(c.copy_offer(&p, 0), None);
+    p.target = 1;
+    assert_eq!(c.copy_offer(&p, 0), Some(50.0));
+    c.tracks.pop();
+    assert_eq!(c.copy_offer(&p, 0), None);
+    c.trim(1.3, 4.1, false);
+    c.keys = Some(json!({"keyframe_times":[0.,2.,4.,6.]}).into());
+    c.align_to_keyframes();
+    assert_eq!((c.start, c.end), (0., 6.));
+    assert!(c.history.is_empty() && c.redo.is_empty());
+}
+
+#[test]
+fn cancellation_before_launch_creates_no_files() {
+    let d = tempfile::tempdir().unwrap();
+    let profile = Profile {
+        destination: 3,
+        folder: d.path().to_owned(),
+        ..Profile::default()
+    };
+    let (tx, _) = std::sync::mpsc::channel();
+    let (cancel, aborted) = tokio::sync::oneshot::channel();
+    cancel.send(()).unwrap();
+    let result = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(media::export(
+            crate::events::AppHandle(tx, Context::default()),
+            vec![clip()],
+            0,
+            profile,
+            "libx264".into(),
+            aborted,
+        ));
+    assert_eq!(result.unwrap_err(), "Cancelled");
+    assert_eq!(d.path().read_dir().unwrap().count(), 0);
+}
+
+// Compare the real software paint against the Tauri client, excluding video
+// pixels. Allow text antialiasing, platform fonts and differences in icons.
+#[test]
+fn windows_reference_layout() {
+    use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
+    let ctx = Context::default();
+    let mut e = Editor::new(ctx.clone());
+    ctx.set_theme(egui::Theme::Dark);
+    e.clips.push(clip());
+    e.clips[0].keys = Some(json!({"keyframe_times":[0.,2.,4.,6.]}).into());
+    let mut painter = EguiSoftwareRender::new(ColorFieldOrder::Rgba).with_caching(false);
+    for (mode, name, h) in [
+        (0, "compress", 869),
+        (1, "advanced", 869),
+        (2, "losslesstrim", 867),
+        (3, "gif", 869),
+        (4, "batch", 775),
+    ] {
+        e.mode = mode;
+        if mode == 4 {
+            e.clips.push(clip())
+        }
+        let reference = image::open(format!(
+            "{}/screenshots/tauri-{name}.png",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+        .into_rgb8();
+        let mut pixels = vec![[0; 4]; 578 * h];
+        let mut buffer = BufferMutRef::new(&mut pixels, 578, h);
+        for _ in 0..3 {
+            let mut raw = RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    pos2(0., 0.),
+                    egui::vec2(578., h as f32),
+                )),
+                ..Default::default()
+            };
+            raw.viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(1.25);
+            let frame = ctx.run_ui(raw, |ui| e.draw(ui));
+            let shapes = ctx.tessellate(frame.shapes, frame.pixels_per_point);
+            painter.render(
+                &mut buffer,
+                &shapes,
+                &frame.textures_delta,
+                frame.pixels_per_point,
+            );
+        }
+        let mut measured = 0;
+        let mut different = 0;
+        for (x, y, p) in reference.enumerate_pixels() {
+            if y as usize >= h || (mode != 4 && (225..534).contains(&y)) {
+                continue;
+            }
+            let pixel = pixels[(578 * y + x) as usize];
+            measured += 1;
+            if (0..3).any(|k| pixel[k].abs_diff(p[k]) > 40) {
+                different += 1;
+            }
+        }
+        let fraction = different as f64 / measured as f64;
+        println!("{name} differing client pixels {:.1}%", 100. * fraction);
+        assert!(fraction < 0.12, "{name} layout changed");
+        assert!(
+            pixels[578 * (h - 78) + 80][2] > 200,
+            "missing blue export button in {name}"
+        );
+    }
+}

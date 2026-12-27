@@ -178,6 +178,13 @@ impl Clip {
             self.end = b;
         }
     }
+    // A previous mode can have arbitrary cut points. Undo in Lossless Trim
+    // must never resurrect a boundary that is between keyframes.
+    pub fn align_to_keyframes(&mut self) {
+        self.trim(self.start, self.end, true);
+        self.history.clear();
+        self.redo.clear();
+    }
     pub fn copy_offer(&self, p: &Profile, mode: usize) -> Option<f64> {
         let mb = match mode {
             0 => [20., 50., 100., 500., 1024.][p.target],
@@ -327,7 +334,7 @@ pub fn unique(src: &Path, dir: &Path, ext: &str, reserved: &mut HashSet<PathBuf>
             format!("-{n}")
         };
         let path = dir.join(format!("{stem}-vidcord{suffix}.{ext}"));
-        if !path.exists() && reserved.insert(path.clone()) {
+        if path.symlink_metadata().is_err() && reserved.insert(path.clone()) {
             return path;
         }
     }

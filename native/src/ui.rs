@@ -456,7 +456,7 @@ impl Editor {
         ui.painter().rect_filled(bounds, 0, bg(ui));
         let offset = height - 869.;
         ui.scope(|ui| {
-            if self.busy {
+            if self.busy || !self.panel.is_empty() {
                 ui.disable()
             }
             self.header(ui);
@@ -513,7 +513,13 @@ impl Editor {
                 10,
                 rgb(if dark(ui) { 0x334354 } else { 0xddebff }),
             );
-            center(ui, r(32., 39., 36., 37.), "▶", 17., blue(ui));
+            ui.painter().rect_stroke(
+                r(40., 49., 19., 17.),
+                3,
+                Stroke::new(1.5_f32, blue(ui)),
+                StrokeKind::Inside,
+            );
+            center(ui, r(32., 39., 36., 37.), "▶", 10., blue(ui));
             let title = if many {
                 format!("{} videos selected", self.clips.len())
             } else {
@@ -920,12 +926,22 @@ impl Editor {
         let row = |x, w| r(x, 574. + y, w, 30.);
         let set_in = button(ui, row(31., 45.), "│‹ In", false).clicked();
         let set_out = button(ui, row(79., 53.), "›│Out", false).clicked();
+        let shortcuts =
+            !self.busy && self.panel.is_empty() && !ui.ctx().egui_wants_keyboard_input();
         let undo = button(ui, row(415., 30.), "↶", false)
             .on_hover_text("Undo")
-            .clicked();
+            .clicked()
+            || (shortcuts
+                && ui
+                    .input(|i| i.modifiers.command && !i.modifiers.shift && i.key_pressed(Key::Z)));
         let redo = button(ui, row(447., 30.), "↷", false)
             .on_hover_text("Redo")
-            .clicked();
+            .clicked()
+            || (shortcuts
+                && ui.input(|i| {
+                    i.modifiers.command
+                        && (i.key_pressed(Key::Y) || i.modifiers.shift && i.key_pressed(Key::Z))
+                }));
         if button(ui, row(482., 30.), "⇄", self.repeat)
             .on_hover_text("Loop playback")
             .clicked()
@@ -1019,18 +1035,27 @@ impl Editor {
         let bar = r(x, 630. + y, w, 6.);
         let at = self.hover_time.unwrap_or(self.preview.at);
         let span = d.max(0.001) / self.zoom;
-        let first = (self.preview.at - span / 2.).clamp(0., (d - span).max(0.));
+        let first = if self.drag_origin.is_some() {
+            self.drag_start
+        } else {
+            (self.preview.at - span / 2.).clamp(0., (d - span).max(0.))
+        };
         let px = |t: f64| x + w * ((t - first) / span).clamp(0., 1.) as f32;
         let p = ui.painter();
         p.rect_filled(bar, 3, raised(ui));
         p.rect_filled(
-            r(px(a), bar.top(), px(b) - px(a), 6.),
+            r(
+                px(a),
+                bar.top(),
+                if d <= 0. { w } else { px(b) - px(a) },
+                6.,
+            ),
             3,
             if d > 0. { rgb(0x008aff) } else { rgb(0x195187) },
         );
-        for t in [a, b] {
+        for handle_x in [px(a), if d <= 0. { x + w } else { px(b) }] {
             p.rect(
-                r(px(t) - 3.5, 618. + y, 7., 31.),
+                r(handle_x - 3.5, 618. + y, 7., 31.),
                 3,
                 rgb(0x008aff),
                 Stroke::new(1.0_f32, rgb(0x64b5ff)),
@@ -1068,6 +1093,7 @@ impl Editor {
                 } else {
                     0
                 };
+                self.drag_start = first;
                 self.drag_origin = Some((a, b))
             }
             if drag.clicked() {
@@ -1125,7 +1151,7 @@ impl Editor {
         label(
             ui,
             r(33., 302., 409., 30.),
-            "Select a video to trim or use arrows to set the export order.",
+            "Drag items or use arrows to set the export order.",
             14.,
             dim(ui),
             false,
@@ -1150,10 +1176,26 @@ impl Editor {
             return;
         }
         let mut action = None;
+        let mut reorder = None;
         ui.scope_builder(UiBuilder::new().max_rect(r(34., 343., 511., 146.)), |ui| {
-            ScrollArea::vertical().show(ui, |ui| {
-                for (i, c) in self.clips.iter().enumerate() {
-                    let (rect, b) = ui.allocate_exact_size(vec2(508., 70.), Sense::click());
+            ScrollArea::vertical().show_rows(ui, 70., self.clips.len(), |ui, rows| {
+                for i in rows {
+                    let c = &self.clips[i];
+                    let (rect, b) =
+                        ui.allocate_exact_size(vec2(508., 70.), Sense::click_and_drag());
+                    if b.drag_started() {
+                        b.dnd_set_drag_payload(i)
+                    }
+                    if let Some(source) = b.dnd_release_payload::<usize>() {
+                        reorder = Some((*source, i));
+                    }
+                    if b.dnd_hover_payload::<usize>().is_some() {
+                        ui.painter().hline(
+                            rect.x_range(),
+                            rect.top(),
+                            Stroke::new(2.0_f32, blue(ui)),
+                        );
+                    }
                     let y = rect.top();
                     panel(
                         ui,
@@ -1214,6 +1256,11 @@ impl Editor {
                 }
             });
         });
+        if let Some((from, to)) = reorder.filter(|(from, _)| *from < self.clips.len()) {
+            let c = self.clips.remove(from);
+            self.clips.insert(to, c);
+            self.index = to;
+        }
         if let Some((i, act)) = action {
             match act {
                 1 if i > 0 => {
@@ -1452,7 +1499,7 @@ impl Editor {
             19.,
             if enabled { C::WHITE } else { dim(ui) },
         );
-        if enabled && hit(ui, rect).clicked() {
+        if self.panel.is_empty() && enabled && hit(ui, rect).clicked() {
             if self.busy {
                 self.cancel()
             } else {

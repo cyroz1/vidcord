@@ -77,6 +77,7 @@ pub struct Editor {
     pub drag: usize,
     pub hover_time: Option<f64>,
     pub drag_origin: Option<(f64, f64)>,
+    pub drag_start: f64,
     pub last_seek: Option<Instant>,
     pub dialog_info: String,
     pub clipboard: Option<arboard::Clipboard>,
@@ -142,6 +143,7 @@ impl Editor {
             drag: 0,
             hover_time: None,
             drag_origin: None,
+            drag_start: 0.,
             last_seek: None,
             dialog_info: String::new(),
             clipboard: None,
@@ -228,6 +230,7 @@ impl Editor {
             return;
         }
         let batch = self.mode == 4 || mode == 4;
+        self.panel.clear();
         self.mode = mode;
         if let Some(c) = self.clips.get_mut(self.index) {
             c.fallback_mb = None
@@ -257,7 +260,7 @@ impl Editor {
             return;
         };
         if c.keys.is_some() {
-            c.trim(c.start, c.end, true);
+            c.align_to_keyframes();
             return;
         }
         self.loading_keys = true;
@@ -298,6 +301,9 @@ impl Editor {
         }
         self.preview.stop();
         self.notice = None;
+        if self.mode == 2 {
+            self.clips[self.index].align_to_keyframes();
+        }
         let mut p = self.prefs.current.clone();
         if p.destination == 2 {
             match tempfile::Builder::new().prefix("vidcord-native-").tempdir() {
@@ -498,7 +504,7 @@ impl Editor {
                         Ok(keys) => {
                             let c = &mut self.clips[self.index];
                             c.keys = Some(keys);
-                            c.trim(c.start, c.end, true)
+                            c.align_to_keyframes()
                         }
                         Err(e) => self.message(e),
                     }
