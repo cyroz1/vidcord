@@ -1098,13 +1098,9 @@ fn valid_scale_filter(filter: Option<&str>) -> bool {
 }
 
 fn valid_vaapi_device(device: Option<&str>) -> bool {
-    if device.is_none() {
-        return true;
-    }
-
     #[cfg(target_os = "linux")]
     {
-        let device = device.expect("device was checked above");
+        let Some(device) = device else { return true };
         let path = std::path::Path::new(device);
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             return false;
@@ -1116,7 +1112,7 @@ fn valid_vaapi_device(device: Option<&str>) -> bool {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        false
+        device.is_none()
     }
 }
 

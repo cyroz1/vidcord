@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+#[cfg(any(not(feature = "e2e"), test))]
 static HTTP_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
 static DOWNLOAD_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
 static TEMP_DOWNLOAD_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -24,6 +25,7 @@ const DOWNLOAD_CHUNK_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::fr
 /// stalls before sending headers would hang the download forever.
 const DOWNLOAD_SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
+#[cfg(any(not(feature = "e2e"), test))]
 fn http_client() -> Result<&'static reqwest::Client, String> {
     HTTP_CLIENT
         .get_or_init(|| {
@@ -746,6 +748,7 @@ fn validate_selected_asset(
     })
 }
 
+#[cfg(not(feature = "e2e"))]
 async fn fetch_release(url: &str) -> Result<GitHubRelease, String> {
     fetch_release_with(url, http_client()?).await
 }
