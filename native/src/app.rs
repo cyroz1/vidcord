@@ -1,7 +1,6 @@
 use crate::{
     compression,
     events::{AppHandle, Event},
-    ffmpeg,
     media::{self, Clip, Profile},
     preview::Preview,
 };
@@ -20,10 +19,16 @@ pub struct Preferences {
     pub update_last_check: u64,
     #[serde(default)]
     pub update_dismissed_version: Option<String>,
+    #[serde(default)]
+    pub manual_directory: Option<PathBuf>,
     pub current: Profile,
     pub presets: BTreeMap<String, Profile>,
 }
 impl Preferences {
+    #[cfg(windows)]
+    pub fn manual_directory() -> Option<PathBuf> {
+        Self::load().manual_directory
+    }
     fn path() -> Option<PathBuf> {
         if cfg!(any(test, feature = "e2e")) {
             return None;
@@ -105,6 +110,7 @@ pub struct Editor {
     key_request: u64,
     pub loading_keys: bool,
     pub busy: bool,
+    pub capturing: bool,
     job: Option<tokio::task::JoinHandle<()>>,
     cancel_tx: Option<tokio::sync::oneshot::Sender<()>>,
     pub cancelling: bool,
@@ -126,22 +132,25 @@ pub struct Editor {
     pub dialog_info: String,
     pasted: Vec<tempfile::NamedTempFile>,
     pub clipboard: Option<arboard::Clipboard>,
+    pending_rows: Vec<usize>,
+    sizes: Option<(u64, u64)>,
     pub staging: Option<tempfile::TempDir>,
     #[cfg(feature = "e2e")]
     pub bench: Option<crate::bench::Bench>,
 }
 fn discover(handle: AppHandle) {
-    let result = ffmpeg::get_available_encoders();
+    let result = crate::encoders::discover_tools();
     let auto = result
         .encoders
         .iter()
         .find(|(k, _)| k.starts_with("h264_") && result.auto_selectable.contains(k))
         .map(|x| x.0.clone())
         .unwrap_or("libx264".into());
-    handle.send(Event::Encoders(result.encoders, auto));
-    if result.ffmpeg_missing {
-        handle.send(Event::Setup)
-    }
+    handle.send(Event::Encoders(
+        result.encoders,
+        auto,
+        result.ffmpeg_missing,
+    ));
 }
 impl Editor {
     pub fn new(ctx: Context) -> Self {
@@ -212,6 +221,7 @@ impl Editor {
             key_request: 0,
             loading_keys: false,
             busy: false,
+            capturing: false,
             job: None,
             cancel_tx: None,
             cancelling: false,
@@ -233,6 +243,8 @@ impl Editor {
             dialog_info: String::new(),
             pasted: vec![],
             clipboard: None,
+            pending_rows: vec![],
+            sizes: None,
             staging: None,
             #[cfg(feature = "e2e")]
             bench: crate::bench::Bench::new(),
@@ -252,6 +264,37 @@ impl Editor {
             editor.load(paths, false)
         }
         editor
+    }
+    pub fn check_tools(&mut self, folder: Option<PathBuf>) {
+        if self.installing || self.busy || self.importing {
+            return;
+        }
+        self.installing = true;
+        self.install_message = "Checking FFmpeg and FFprobe…".into();
+        let app = self.app.clone();
+        self.runtime.spawn_blocking(move || {
+            #[cfg(windows)]
+            let folder = match folder
+                .as_deref()
+                .map(crate::encoders::select_tools)
+                .transpose()
+            {
+                Ok(bin) => bin,
+                Err(e) => {
+                    app.send(Event::ToolsChecked(Err(e)));
+                    return;
+                }
+            };
+            let result = if crate::encoders::ffmpeg_available_fresh() {
+                Ok(folder)
+            } else {
+                Err(
+                    "FFmpeg and FFprobe are both required. Check the installation and try again."
+                        .into(),
+                )
+            };
+            app.send(Event::ToolsChecked(result));
+        });
     }
     pub fn encoder_info(&mut self) {
         self.panel = "Encoders".into();
@@ -389,6 +432,7 @@ impl Editor {
     }
     pub fn ready(&self) -> bool {
         !self.busy
+            && !self.capturing
             && !self.importing
             && !self.clips.is_empty()
             && (self.mode != 2 || self.clips[self.index].keys.is_some())
@@ -408,9 +452,12 @@ impl Editor {
         }
     }
     pub fn retry_available(&self) -> bool {
-        self.mode == 4 && self.clips.iter().any(|c| c.phase == "failed")
+        self.mode == 4 && self.clips.iter().any(Clip::retryable)
     }
     pub fn export(&mut self) {
+        self.start_export(media::BatchSelection::All)
+    }
+    pub fn start_export(&mut self, selection: media::BatchSelection) {
         if !self.ready() {
             return;
         }
@@ -434,17 +481,17 @@ impl Editor {
             }
         }
         let clips = if self.mode == 4 {
-            let retry = self.retry_available();
-            for c in &mut self.clips {
-                if !retry || c.phase != "completed" {
-                    c.phase = "Queued".into();
-                    c.progress = 0
-                }
+            let selected = media::select_batch(&mut self.clips, selection);
+            if selected.is_empty() {
+                self.staging = None;
+                return;
             }
-            self.clips.clone()
+            self.pending_rows = selected.iter().map(|(id, _)| *id).collect();
+            selected
         } else {
-            vec![self.clips[self.index].clone()]
+            vec![(self.index, self.clips[self.index].clone())]
         };
+        self.sizes = None;
         let app = self.app.clone();
         let mode = self.mode;
         let auto = self.auto.clone();
@@ -468,6 +515,16 @@ impl Editor {
             let _ = tx.send(());
         }
     }
+    fn discard_pending(&mut self, message: &str) {
+        let phase = if message == "Cancelled" || message == "Save cancelled" {
+            "cancelled"
+        } else {
+            "failed"
+        };
+        for id in self.pending_rows.drain(..) {
+            self.clips[id].set_result(phase, message);
+        }
+    }
     fn finish(&mut self, result: Result<Vec<PathBuf>, String>) {
         self.job = None;
         self.cancel_tx = None;
@@ -477,6 +534,7 @@ impl Editor {
         let paths = match result {
             Ok(v) => v,
             Err(e) => {
+                self.discard_pending(&e);
                 self.message(e);
                 return;
             }
@@ -494,6 +552,7 @@ impl Editor {
                     .save_file()
             };
             let Some(dest) = dest else {
+                self.discard_pending("Save cancelled");
                 self.message("Save cancelled");
                 return;
             };
@@ -501,6 +560,7 @@ impl Editor {
             self.busy = true;
             self.cancelling = true;
             self.status = "Saving…".into();
+            let rows = self.pending_rows.clone();
             self.job = Some(self.runtime.spawn_blocking(move || {
                 let mut saved = vec![];
                 for src in paths {
@@ -516,6 +576,9 @@ impl Editor {
                     loop {
                         match media::publish(&src, &out, !batch) {
                             Ok(()) => {
+                                if let Some(&id) = rows.get(saved.len()) {
+                                    app.send(Event::SavedRow(id));
+                                }
                                 saved.push(out);
                                 break;
                             }
@@ -554,8 +617,13 @@ impl Editor {
             self.runtime
                 .spawn_blocking(move || crate::desktop::reveal(&outputs));
         }
+        let summary = self
+            .sizes
+            .take()
+            .map(|(input, output)| media::size_summary(input, output))
+            .unwrap_or_default();
         self.message(format!(
-            "Saved {}",
+            "Saved {}{summary}",
             if paths.len() == 1 {
                 paths[0]
                     .file_name()
@@ -567,10 +635,12 @@ impl Editor {
             }
         ));
         if self.retry_available() {
-            self.message("Some videos failed. Retry the failed videos below.");
+            self.message("Some videos were not saved. Retry them in the queue.");
             return;
         }
-        if self.prefs.current.close {
+        if self.prefs.current.close
+            && (self.mode != 4 || self.clips.iter().all(|c| c.phase == "completed"))
+        {
             self.app.1.send_viewport_cmd(ViewportCommand::Close)
         }
     }
@@ -597,6 +667,9 @@ impl Editor {
         }
     }
     pub fn snapshot(&mut self, copy: bool) {
+        if self.capturing || self.busy || self.importing {
+            return;
+        }
         let Some(c) = self.clips.get(self.index).cloned() else {
             return;
         };
@@ -604,7 +677,11 @@ impl Editor {
             None
         } else {
             let Some(path) = rfd::FileDialog::new()
-                .set_file_name("frame.png")
+                .add_filter("PNG image", &["png"])
+                .set_file_name(format!(
+                    "{}-snapshot.png",
+                    c.path.file_stem().unwrap_or_default().to_string_lossy()
+                ))
                 .save_file()
             else {
                 return;
@@ -613,12 +690,13 @@ impl Editor {
         };
         let app = self.app.clone();
         let at = self.preview.at;
+        self.capturing = true;
         self.runtime.spawn_blocking(move || {
-            let capture = || -> Result<String, String> {
+            let capture = || -> Result<Option<arboard::Clipboard>, String> {
                 let bytes = crate::preview::snapshot(&c, at)?;
                 if let Some(path) = out {
-                    std::fs::write(path, bytes).map_err(|e| e.to_string())?;
-                    Ok("Saved frame".into())
+                    media::save_snapshot(&c.path, &path, &bytes).map_err(|e| e.to_string())?;
+                    Ok(None)
                 } else {
                     let img = image::load_from_memory(&bytes)
                         .map_err(|e| e.to_string())?
@@ -630,7 +708,7 @@ impl Editor {
                         bytes: img.into_raw().into(),
                     })
                     .map_err(|e| e.to_string())?;
-                    Ok("Copied frame".into())
+                    Ok(Some(cb))
                 }
             };
             app.send(Event::Snapshot(capture()))
@@ -707,7 +785,20 @@ impl Editor {
                         Err(e) => e,
                     }
                 }
-                Event::Setup => self.panel = "FFmpeg setup".into(),
+                Event::ToolsChecked(result) => {
+                    self.installing = false;
+                    match result {
+                        Err(e) => self.install_message = e,
+                        Ok(folder) => {
+                            if folder.is_some() {
+                                self.prefs.manual_directory = folder;
+                            }
+                            self.install_message = "FFmpeg and FFprobe are ready.".into();
+                            let app = self.app.clone();
+                            self.runtime.spawn_blocking(move || discover(app));
+                        }
+                    }
+                }
                 Event::Pasted(id, result) if id == self.generation && !self.busy => match result {
                     Ok(file) => {
                         self.load(vec![file.path().to_owned()], false);
@@ -721,15 +812,25 @@ impl Editor {
                 }
                 Event::Scan(id, text) if id == self.generation => self.scan_progress = text,
                 Event::Snapshot(result) => {
-                    if self.prefs.current.close
-                        && result.as_deref() == Ok("Saved frame")
-                        && !self.busy
-                    {
-                        self.app.1.send_viewport_cmd(ViewportCommand::Close)
+                    self.capturing = false;
+                    match result {
+                        Ok(Some(cb)) => {
+                            self.clipboard = Some(cb);
+                            self.message("Copied frame")
+                        }
+                        Ok(None) => {
+                            self.message("Saved frame");
+                            if self.prefs.current.close && !self.busy {
+                                self.app.1.send_viewport_cmd(ViewportCommand::Close)
+                            }
+                        }
+                        Err(e) => self.message(e),
                     }
-                    self.message(result.unwrap_or_else(|e| e))
                 }
-                Event::Encoders(items, auto) => {
+                Event::Encoders(items, auto, missing) => {
+                    if missing {
+                        self.panel = "FFmpeg setup".into();
+                    }
                     self.encoders = items;
                     self.auto = auto
                 }
@@ -769,6 +870,25 @@ impl Editor {
                         }
                         Err(e) => self.message(e),
                     }
+                }
+                Event::Sizes(input, output) => self.sizes = Some((input, output)),
+                Event::BatchDone(payload) => {
+                    // Results are in the same order as the returned output paths.
+                    self.pending_rows.clear();
+                    for row in payload["results"].as_array().into_iter().flatten() {
+                        if let Some(id) = row["id"].as_u64().map(|id| id as usize) {
+                            let c = &mut self.clips[id];
+                            c.batch_result(row);
+                            if c.phase == "completed" && self.staging.is_some() {
+                                c.phase = "Saving".into();
+                                self.pending_rows.push(id);
+                            }
+                        }
+                    }
+                }
+                Event::SavedRow(id) => {
+                    self.clips[id].phase = "completed".into();
+                    self.pending_rows.retain(|i| *i != id);
                 }
                 Event::Progress(p) => {
                     if let Some(c) = p["item_id"]

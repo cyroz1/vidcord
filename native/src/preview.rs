@@ -235,6 +235,8 @@ impl Preview {
                         "-autoexit",
                         "-nodisp",
                         "-vn",
+                        "-ast",
+                        &format!("a:{}", c.tracks[0]),
                         "-ss",
                         &t.to_string(),
                         "-t",
@@ -254,6 +256,7 @@ impl Preview {
         #[cfg(windows)]
         if !self.fallback
             && std::env::var_os("VIDCORD_SOFTWARE_PREVIEW").is_none()
+            && c.data["tone_map_preview"] != true
             && c.data["pix_fmt"].as_str() == Some("yuv420p")
         {
             let worker = self.worker.get_or_insert_with(|| {
@@ -330,7 +333,11 @@ impl Preview {
                 "-filter_threads",
                 "1",
                 "-vf",
-                &format!("scale={}:{}:flags=fast_bilinear", size[0], size[1]),
+                &if c.data["tone_map_preview"] == true {
+                    crate::compression::hdr_filter(Some(size), "yuv444p")
+                } else {
+                    format!("scale={}:{}:flags=fast_bilinear", size[0], size[1])
+                },
             ]);
         if play {
             decoder.args(["-t", &duration.to_string(), "-r", &fps.to_string()]);
@@ -428,9 +435,13 @@ impl Preview {
     }
 }
 pub fn snapshot(c: &Clip, time: f64) -> Result<Vec<u8>, String> {
-    let out = command("ffmpeg")
-        .args(["-nostdin", "-ss", &time.to_string(), "-i"])
-        .arg(&c.path)
+    let mut cmd = command("ffmpeg");
+    cmd.args(["-nostdin", "-ss", &time.to_string(), "-i"])
+        .arg(&c.path);
+    if c.data["tone_map_preview"] == true {
+        cmd.args(["-vf", &crate::compression::hdr_filter(None, "yuv444p")]);
+    }
+    let out = cmd
         .args([
             "-map",
             "0:V:0",

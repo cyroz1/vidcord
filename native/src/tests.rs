@@ -245,7 +245,17 @@ fn native_round_trip() {
             assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "h264")
         }
         if mode == 4 {
-            assert!(root.join("second-vidcord.mp4").exists())
+            let second = root.join("second-vidcord.mp4");
+            assert!(second.exists());
+            assert!(e.clips.iter().all(|c| c.phase == "completed"));
+            std::fs::remove_file(&second).unwrap();
+            e.clips[1].set_result("failed", "Encode failed");
+            click(&mut e, 489., 470.);
+            assert!(e.busy, "Retry button ignored");
+            wait(&mut e, |e| !e.busy);
+            assert!(second.exists());
+            assert!(e.clips.iter().all(|c| c.phase == "completed"));
+            assert!(!root.join("first-vidcord-1.mp4").exists());
         }
         std::fs::remove_file(file).unwrap();
     }
@@ -284,7 +294,7 @@ fn cancellation_before_launch_creates_no_files() {
         .unwrap()
         .block_on(media::export(
             crate::events::AppHandle(tx, Context::default()),
-            vec![clip()],
+            vec![(0, clip())],
             0,
             profile,
             "libx264".into(),
@@ -551,4 +561,91 @@ fn timeline_wheel_zooms_around_selection_and_pans() {
     assert!(editor.timeline_center.unwrap() > 12.);
     assert_eq!(editor.clips[0].start, 0.);
     assert_eq!(editor.clips[0].end, 24.);
+}
+
+#[test]
+fn cancelled_output_can_be_retried_without_touching_other_rows() {
+    use media::{select_batch, BatchSelection::*};
+    let mut clips = vec![clip(); 4];
+    clips[0].set_result("completed", "");
+    clips[1].set_result("failed", "bad input");
+    clips[2].set_result("completed", "");
+    clips[2]
+        .batch_result(&serde_json::json!({"success":false,"cancelled":true,"message":"Removed"}));
+    assert_eq!(clips[2].progress, 0);
+    assert_eq!(clips[2].detail, "Removed");
+    assert!(select_batch(&mut clips, Retry(0)).is_empty());
+    let retry = select_batch(&mut clips, Retry(2));
+    assert_eq!(retry.len(), 1);
+    assert_eq!(retry[0].0, 2);
+    assert_eq!(clips[1].detail, "bad input");
+    assert_eq!(clips[2].phase, "Queued");
+    clips[2].set_result("cancelled", "");
+    assert_eq!(
+        select_batch(&mut clips, RetryAll)
+            .iter()
+            .map(|v| v.0)
+            .collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+    assert_eq!(clips[0].progress, 100);
+    assert_eq!(select_batch(&mut clips, All).len(), 4);
+}
+
+#[test]
+fn reports_actual_size_change() {
+    assert!(media::size_summary(4000000, 1000000).ends_with("1.00 MB · 75.0% smaller"));
+    assert!(media::size_summary(10, 11).ends_with("10.0% larger"));
+    assert!(!media::size_summary(0, 10).contains('%'));
+}
+
+#[test]
+fn snapshot_replaces_only_the_selected_png() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("in.png");
+    let dst = dir.path().join("snapshot.PNG");
+    std::fs::write(&src, b"source").unwrap();
+    std::fs::write(&dst, b"old").unwrap();
+    assert!(media::save_snapshot(&src, &src, b"replacement").is_err());
+    assert!(media::save_snapshot(&src, &dst.with_extension("mp4"), b"replacement").is_err());
+    media::save_snapshot(&src, &dst, b"new").unwrap();
+    assert_eq!(std::fs::read(src).unwrap(), b"source");
+    assert_eq!(std::fs::read(dst).unwrap(), b"new");
+    assert_eq!(dir.path().read_dir().unwrap().count(), 2);
+}
+
+#[test]
+fn hdr_preview_skips_incomplete_color_tags() {
+    assert!(!crate::compression::can_preview_hdr(
+        &json!({"color_transfer":"smpte2084"})
+    ));
+    assert!(!crate::compression::can_preview_hdr(
+        &json!({"color_transfer":"bt709","color_primaries":"bt2020","color_space":"bt2020nc"})
+    ));
+}
+
+#[test]
+#[ignore = "requires VIDCORD_HDR_FIXTURE and FFmpeg with zscale and tonemap"]
+fn hdr_preview_and_snapshot() {
+    let Some(path) = std::env::var_os("VIDCORD_HDR_FIXTURE") else {
+        return;
+    };
+    let mut e = Editor::new(Context::default());
+    e.load(vec![path.into()], false);
+    wait(&mut e, Editor::ready);
+    assert_eq!(e.clips[0].data["tone_map_preview"], true);
+    wait(&mut e, |e| e.preview.rendered > 0 || e.preview.error);
+    assert!(!e.preview.error);
+    let c = &e.clips[0];
+    let png = crate::preview::snapshot(c, 0.).unwrap();
+    let image = image::load_from_memory(&png).unwrap();
+    assert_eq!(image.width() as u64, c.data["width"]);
+    assert_eq!(image.height() as u64, c.data["height"]);
+    let mut raw = c.clone();
+    std::sync::Arc::make_mut(&mut raw.data)["tone_map_preview"] = false.into();
+    let original = crate::preview::snapshot(&raw, 0.).unwrap();
+    assert_ne!(
+        image.to_rgb8(),
+        image::load_from_memory(&original).unwrap().to_rgb8()
+    );
 }

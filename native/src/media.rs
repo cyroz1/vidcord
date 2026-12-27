@@ -127,13 +127,56 @@ pub struct Clip {
     pub end: f64,
     pub tracks: Vec<usize>,
     pub phase: String,
+    pub detail: String,
     pub progress: u64,
     pub fallback_mb: Option<f64>,
     pub keys: Option<Arc<Value>>,
     pub history: Vec<(f64, f64)>,
     pub redo: Vec<(f64, f64)>,
 }
+#[derive(Clone, Copy)]
+pub enum BatchSelection {
+    All,
+    RetryAll,
+    Retry(usize),
+}
+
+pub fn select_batch(clips: &mut [Clip], selection: BatchSelection) -> Vec<(usize, Clip)> {
+    clips
+        .iter_mut()
+        .enumerate()
+        .filter(|(index, c)| match selection {
+            BatchSelection::All => true,
+            BatchSelection::RetryAll => c.retryable(),
+            BatchSelection::Retry(i) => *index == i && c.retryable(),
+        })
+        .map(|(index, c)| {
+            c.set_result("Queued", "");
+            (index, c.clone())
+        })
+        .collect()
+}
+
 impl Clip {
+    pub fn retryable(&self) -> bool {
+        matches!(self.phase.as_str(), "failed" | "cancelled")
+    }
+    pub fn set_result(&mut self, phase: &str, detail: &str) {
+        self.phase = phase.into();
+        self.detail = detail.into();
+        self.progress = if phase == "completed" { 100 } else { 0 };
+    }
+    pub fn batch_result(&mut self, row: &Value) {
+        let phase = if row["success"] == true {
+            "completed"
+        } else if row["cancelled"] == true {
+            "cancelled"
+        } else {
+            "failed"
+        };
+        self.set_result(phase, row["message"].as_str().unwrap_or_default());
+    }
+
     pub fn new(path: PathBuf, data: Arc<Value>) -> Self {
         let duration = data["duration"].as_f64().unwrap_or_default();
         let tracks = (0..data["audio_tracks"].as_array().map_or(0, Vec::len)).collect();
@@ -146,6 +189,7 @@ impl Clip {
             end: duration,
             tracks,
             phase: "Queued".into(),
+            detail: String::new(),
             progress: 0,
             fallback_mb: None,
             keys: None,
@@ -453,7 +497,11 @@ pub fn import(handle: AppHandle, paths: Vec<PathBuf>, latest: bool) -> u64 {
             (path, result)
         };
         let mut accept = |(path, result): (PathBuf, Result<Arc<Value>, String>)| match result {
-            Ok(data) if data["duration"].as_f64().is_some_and(|d| d > 0.) => {
+            Ok(mut data) if data["duration"].as_f64().is_some_and(|d| d > 0.) => {
+                // Filter availability may spawn FFmpeg. Keep it on the import worker.
+                if compression::can_preview_hdr(&data) {
+                    Arc::make_mut(&mut data)["tone_map_preview"] = Value::Bool(true);
+                }
                 clips.push((path, data))
             }
             other => {
@@ -520,7 +568,7 @@ pub fn import(handle: AppHandle, paths: Vec<PathBuf>, latest: bool) -> u64 {
 }
 pub async fn export(
     app: AppHandle,
-    clips: Vec<Clip>,
+    clips: Vec<(usize, Clip)>,
     mode: usize,
     p: Profile,
     auto: String,
@@ -530,8 +578,6 @@ pub async fn export(
         let mut reserved = HashSet::new();
         clips
             .into_iter()
-            .enumerate()
-            .filter(|(_, c)| mode != 4 || c.phase != "completed")
             .map(|(id, mut c)| {
                 if mode == 4 {
                     (c.start, c.end) = p.batch_range(c.duration);
@@ -618,4 +664,41 @@ pub fn publish(source: &Path, dest: &Path, replace: bool) -> std::io::Result<()>
     } else {
         std::fs::hard_link(tmp, dest)
     }
+}
+
+pub fn size_summary(input: u64, output: u64) -> String {
+    let size = format!(" · {:.2} MB", output as f64 / 1_000_000.);
+    if input == 0 || output == input {
+        return size;
+    }
+    let delta = input.abs_diff(output) as f64 * 100. / input as f64;
+    format!(
+        "{size} · {delta:.1}% {}",
+        if output < input { "smaller" } else { "larger" }
+    )
+}
+
+pub fn save_snapshot(source: &Path, destination: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind, Write};
+    if !destination
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+    {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "Choose a PNG filename for the snapshot",
+        ));
+    }
+    if destination.exists() && source.canonicalize()? == destination.canonicalize()? {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "Choose a different file from the source",
+        ));
+    }
+    let mut staged =
+        tempfile::NamedTempFile::new_in(destination.parent().ok_or(ErrorKind::InvalidInput)?)?;
+    staged.write_all(bytes)?;
+    staged.as_file().sync_all()?;
+    staged.persist(destination)?;
+    Ok(())
 }

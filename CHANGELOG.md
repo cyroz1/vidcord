@@ -9,6 +9,15 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ### Native desktop
 
+- Retry one video or all unsuccessful videos in a batch. Cancelling an export
+  or dismissing the save dialog now updates the queue to match the files kept.
+- Single exports show the finished size and percentage change. Snapshot names
+  start with the source filename.
+- Preview the first selected audio track. Supported HDR videos use the same
+  tone mapping for preview, PNG snapshots and export.
+- Recheck FFmpeg and FFprobe after installation. Windows users can also
+  choose a trusted FFmpeg installation folder.
+
 - Windows setup uses one Install button for new installations and in-place
   upgrades. FFmpeg setup remains optional. Close the old app before installing.
 - Existing users can upgrade through the same signed update channel. The

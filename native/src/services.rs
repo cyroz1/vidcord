@@ -24,6 +24,10 @@ impl Preferences {
         Self {
             current,
             presets,
+            manual_directory: data["ffmpeg_manual_directory"]
+                .as_str()
+                .filter(|v| !v.trim().is_empty())
+                .map(Into::into),
             update_last_check: data["update_last_check"].as_f64().unwrap_or_default() as u64,
             update_dismissed_version: data["update_dismissed_version"].as_str().map(str::to_owned),
         }

@@ -50,6 +50,12 @@ jobs:
       - name: Import, seek, capture, trim, export and inspect every output format
         run: cargo test --release --locked --features e2e native_round_trip -- --ignored --nocapture
       - if: runner.os == 'Linux'
+        name: Check HDR preview and full-resolution PNG capture
+        run: |
+          export VIDCORD_HDR_FIXTURE="$RUNNER_TEMP/hdr.mp4"
+          ffmpeg -v error -f lavfi -i "testsrc2=size=960x540:rate=5:duration=1,format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc" -c:v libx264 -x264-params "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc" "$VIDCORD_HDR_FIXTURE"
+          cargo test --release --locked --features e2e hdr_preview_and_snapshot -- --ignored --nocapture
+      - if: runner.os == 'Linux'
         name: Exercise the native window on X11
         run: |
           cargo build --release --locked --features e2e

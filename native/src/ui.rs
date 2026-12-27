@@ -324,6 +324,7 @@ fn hit(ui: &mut Ui, rect: Rect) -> Response {
 }
 fn button(ui: &mut Ui, rect: Rect, text: &str, active: bool) -> Response {
     let b = hit(ui, rect);
+    b.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), text));
     panel(
         ui,
         rect,
@@ -335,7 +336,13 @@ fn button(ui: &mut Ui, rect: Rect, text: &str, active: bool) -> Response {
         } else {
             surface(ui)
         },
-        if active { rgb(0x4788c9) } else { stroke(ui) },
+        if b.has_focus() {
+            blue(ui)
+        } else if active {
+            rgb(0x4788c9)
+        } else {
+            stroke(ui)
+        },
     );
     center(
         ui,
@@ -1319,15 +1326,30 @@ impl Editor {
             false,
             true,
         );
-        label(
-            ui,
-            r(33., 302., 409., 30.),
-            "Drag items or use arrows to set the export order.",
-            14.,
-            dim(ui),
-            false,
-            false,
-        );
+        if self.retry_available() {
+            let count = self.clips.iter().filter(|c| c.retryable()).count();
+            if button(
+                ui,
+                r(33., 302., 192., 30.),
+                &format!("Retry unsuccessful ({count})"),
+                false,
+            )
+            .clicked()
+            {
+                self.start_export(crate::media::BatchSelection::RetryAll);
+                return;
+            }
+        } else {
+            label(
+                ui,
+                r(33., 302., 409., 30.),
+                "Drag items or use arrows to set the export order.",
+                14.,
+                dim(ui),
+                false,
+                false,
+            );
+        }
         label(
             ui,
             r(468., 238., 90., 27.),
@@ -1432,6 +1454,11 @@ impl Editor {
                     12.,
                     blue(ui),
                 );
+                b.on_hover_text(format!("{}\n{}", c.path.display(), c.detail).trim_end());
+                if c.retryable() && button(ui, r(444., y + 39., 90., 26.), "Retry", false).clicked()
+                {
+                    action = Some((i, 4));
+                }
                 for (j, txt) in ["↑", "↓", "×"].iter().enumerate() {
                     if button(ui, r(444. + j as f32 * 31., y + 7., 28., 30.), txt, false).clicked()
                     {
@@ -1465,6 +1492,7 @@ impl Editor {
                         self.switch(0)
                     }
                 }
+                4 => self.start_export(crate::media::BatchSelection::Retry(i)),
                 _ => self.index = i,
             }
         }
@@ -1648,6 +1676,8 @@ impl Editor {
         let p = &self.prefs.current;
         let text = if self.cancelling {
             self.status.clone()
+        } else if self.capturing {
+            "Capturing frame…".into()
         } else if self.busy {
             format!("Cancel · {:.0}%", self.progress)
         } else {
@@ -1659,7 +1689,6 @@ impl Editor {
                     [5, 10, 20][p.gif_size],
                     ["GIF", "WebP"][p.format]
                 ),
-                4 if self.retry_available() => "Retry failed videos".into(),
                 4 => format!("Compress {} videos", self.clips.len()),
                 _ => format!("Compress to {} MB", [20, 50, 100, 500, 1024][p.target]),
             }
@@ -1754,6 +1783,14 @@ impl Editor {
                     ui.label(&self.install_message);
                     let title=if self.installing{"Installing…"}else if self.privileged{"Continue with administrator authorization"}else if cfg!(windows){"Install Gyan.FFmpeg with winget and accept package agreements"}else{"Install FFmpeg"};
                     if ui.add_enabled(!self.installing,Button::new(title)).clicked(){self.install_tools(self.privileged)}
+                    let can_check=!self.installing && !self.importing && !self.busy;
+                    if ui.add_enabled(can_check,Button::new("Check again")).clicked(){self.check_tools(None)}
+                    #[cfg(windows)]
+                    if ui.add_enabled(can_check,Button::new("Choose trusted FFmpeg folder…")).on_hover_text("Runs FFmpeg and FFprobe from the selected installation.").clicked(){
+                        if let Some(folder)=rfd::FileDialog::new().set_title("Choose a trusted FFmpeg installation").pick_folder(){
+                            self.check_tools(Some(folder))
+                        }
+                    }
                     if ui.button("Setup guide").clicked(){let _=open::that_detached("https://github.com/cyroz1/vidcord/blob/8.0/docs/FFMPEG_SETUP.md");}
                 }
                 "Feedback"=>{

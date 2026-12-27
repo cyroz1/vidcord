@@ -13,7 +13,7 @@ mod encoders;
 
 pub use encoders::{
     get_available_encoders, get_or_discover_encoder_listing, invalidate_encoder_cache,
-    supports_video_encoder,
+    supports_video_encoder, AvailableEncoders,
 };
 
 static VAAPI_CACHE: OnceLock<Mutex<Option<Option<String>>>> = OnceLock::new();
@@ -708,6 +708,8 @@ fn parse_video_probe(stdout: &[u8]) -> Result<serde_json::Value, Box<dyn std::er
         "codec": codec,
         "pix_fmt": video["pix_fmt"].as_str(),
         "color_transfer": video["color_transfer"].as_str(),
+        "color_space": video["color_space"].as_str(),
+        "color_primaries": video["color_primaries"].as_str(),
         "audio_tracks": audio_tracks
     }))
 }

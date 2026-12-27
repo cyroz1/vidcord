@@ -1128,6 +1128,25 @@ struct ColorNormalization {
     tags_bt709: bool,
 }
 
+pub fn can_preview_hdr(data: &serde_json::Value) -> bool {
+    matches!(
+        data["color_transfer"].as_str(),
+        Some("smpte2084" | "arib-std-b67")
+    ) && data["color_primaries"] == "bt2020"
+        && data["color_space"] == "bt2020nc"
+        && ffmpeg_has_filter("tonemap")
+        && ffmpeg_has_filter("zscale")
+}
+
+// Scale inside zscale so preview never needs a full-resolution float RGB buffer.
+// 4:4:4 allows odd preview dimensions without changing the raw pipe stride.
+pub fn hdr_filter(preview: Option<[usize; 2]>, output: &str) -> String {
+    let scale = preview
+        .map(|[w, h]| format!("w={w}:h={h}:f=bilinear:"))
+        .unwrap_or_default();
+    format!("zscale={scale}t=linear:npl=100,format=gbrpf32le,tonemap=hable:desat=0,zscale=p=bt709:t=bt709:m=bt709:r=tv,format={output}")
+}
+
 fn has_hdr_color_transfer(opts: &CompressOptions) -> bool {
     matches!(
         opts.source_color_transfer.as_deref(),
@@ -1152,10 +1171,7 @@ fn color_normalization_filter(
 
     if hdr && tonemap_available && zscale_available {
         return Some(ColorNormalization {
-            filter: "zscale=t=linear:npl=100,format=gbrpf32le,\
-                    tonemap=hable:desat=0,\
-                    zscale=p=bt709:t=bt709:m=bt709:r=tv,format=yuv420p"
-                .to_string(),
+            filter: hdr_filter(None, "yuv420p"),
             tags_bt709: true,
         });
     }

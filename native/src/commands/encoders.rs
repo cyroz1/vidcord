@@ -276,6 +276,9 @@ fn ffmpeg_tool_pair_available(directory: &Path) -> bool {
 /// are package-manager-owned, not writable by arbitrary local users.)
 #[cfg(target_os = "windows")]
 fn configured_manual_ffmpeg_root() -> Option<PathBuf> {
+    if let Some(root) = crate::app::Preferences::manual_directory() {
+        return Some(root);
+    }
     let settings = crate::settings::SettingsManager::load();
     settings
         .get("ffmpeg_manual_directory")
@@ -338,6 +341,11 @@ fn recover_windows_ffmpeg_path() -> bool {
         return false;
     };
 
+    prepend_ffmpeg_bin(bin)
+}
+
+#[cfg(windows)]
+fn prepend_ffmpeg_bin(bin: PathBuf) -> bool {
     let old_path = std::env::var_os("PATH").unwrap_or_default();
     let mut path_entries = std::env::split_paths(&old_path).collect::<Vec<_>>();
     let already_first = path_entries.first().is_some_and(|entry| {
@@ -452,7 +460,7 @@ fn ffprobe_available_after_ffmpeg_success() -> bool {
 // Used after an install attempt to bypass the TTL and get a fresh answer.
 // Called from platform-specific install branches (Windows, Linux).
 #[allow(dead_code)]
-fn ffmpeg_available_fresh() -> bool {
+pub fn ffmpeg_available_fresh() -> bool {
     let cache = FFMPEG_AVAIL_CACHE.get_or_init(|| Mutex::new(None));
     let probe_started = Instant::now();
     let result = ffmpeg_probe();
@@ -648,27 +656,35 @@ fn stderr_tail(stderr: &[u8]) -> String {
     tail
 }
 
+pub fn discover_tools() -> crate::ffmpeg::AvailableEncoders {
+    let detected = get_available_encoders();
+
+    // WinGet updates the registry PATH but cannot update this running
+    // process. If normal discovery fails, recover a known install
+    // directory and retry without requiring a reboot.
+    #[cfg(target_os = "windows")]
+    let detected = if detected.ffmpeg_discovery_failed && recover_windows_ffmpeg_path() {
+        get_available_encoders()
+    } else {
+        detected
+    };
+
+    let ffmpeg_missing = detected.ffmpeg_missing
+        || if detected.ffmpeg_freshly_probed {
+            !ffprobe_available_after_ffmpeg_success()
+        } else {
+            !ffmpeg_available()
+        };
+    crate::ffmpeg::AvailableEncoders {
+        ffmpeg_missing,
+        ..detected
+    }
+}
+
 pub async fn detect_encoders() -> Vec<serde_json::Value> {
     tokio::task::spawn_blocking(|| {
-        let detected = get_available_encoders();
-
-        // WinGet updates the registry PATH but cannot update this running
-        // process. On ARM64, the native build is also commonly installed at
-        // C:\ffmpeg. If normal discovery fails, recover a known install
-        // directory and retry without requiring a reboot.
-        #[cfg(target_os = "windows")]
-        let detected = if detected.ffmpeg_discovery_failed && recover_windows_ffmpeg_path() {
-            get_available_encoders()
-        } else {
-            detected
-        };
-
-        let ffmpeg_missing = detected.ffmpeg_missing
-            || if detected.ffmpeg_freshly_probed {
-                !ffprobe_available_after_ffmpeg_success()
-            } else {
-                !ffmpeg_available()
-            };
+        let detected = discover_tools();
+        let ffmpeg_missing = detected.ffmpeg_missing;
         detected
             .encoders
             .into_iter()
@@ -1129,4 +1145,16 @@ mod tests {
             vec![newer, older]
         );
     }
+}
+
+#[cfg(windows)]
+pub fn select_tools(root: &Path) -> Result<PathBuf, String> {
+    let bin = find_ffmpeg_bins_within(root, 3)
+        .into_iter()
+        .find(|dir| ffmpeg_tool_pair_available(dir))
+        .ok_or("No working FFmpeg and FFprobe pair found in this folder.")?;
+    if !prepend_ffmpeg_bin(bin.clone()) {
+        return Err("Cannot use this folder on PATH.".into());
+    }
+    Ok(bin)
 }

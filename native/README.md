@@ -39,8 +39,14 @@ The [packaging workflow](../.github/workflows/build.yml) produces Windows x64 an
   fit-to-target offer and the existing container fallback. Export GIF or WebP.
 - Reorder a batch by dragging rows or using arrows. Start and end trims apply
   across the queue, scaling proportionally to retain at least one second on
-  clips that long. Monitor progress, cancel and retry failed items. Ask when
-  done uses one folder prompt and preserves existing files.
+  clips that long. Retry one failed or cancelled item, retry all unsuccessful
+  items, or run the whole queue again. Hover over an item to see its path and
+  result. Ask when done uses one folder prompt and preserves existing files.
+- Preview audio uses the first selected track. For BT.2020 non-constant
+  luminance sources tagged PQ or HLG, preview and PNG snapshots use the
+  export tone mapper when FFmpeg provides both zscale and tonemap.
+- Use About > FFmpeg setup to check both tools again after installation.
+  On Windows, select a trusted installation folder to recover missing tools.
 - Click the preview to play or pause. Drag the preview or timeline to seek. Use
   **I** and **O** for cut points, **Space** for playback, **,** and **.** for
   1/30 s steps. **J** and **K** go to In and Out. **[** and **]** extend
@@ -128,7 +134,7 @@ The software layout tests cover 100%, 125%, 150% and 200% scale factors.
   compared. The native focus order, screen-reader support and monitor changes
   need a separate accessibility and scaling pass.
 - Persistent D3D11 decoding targets Windows 8-bit 4:2:0 clips. FFplay runs
-  independently. Precise A/V synchronization, HDR color management and
+  independently. Precise A/V synchronization, display-specific HDR color management and
   variable-frame-rate stepping need further work. Playback is capped at 60 fps.
   The portable path uses nominal frame rate. Hardware availability and timing
   on macOS and Linux have not been measured.
