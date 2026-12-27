@@ -2311,7 +2311,9 @@ impl Editor {
         }
         let title = self.panel.clone();
         let max_height = (ui.ctx().content_rect().height() - 144.).min(520.);
-        let modal = Modal::new(Id::new(("editor dialog",&title)))
+        let id = Id::new(("editor dialog", &title));
+        let modal = Modal::new(id)
+            .area(Modal::default_area(id).default_size(vec2(470.,max_height+110.)))
             .frame(Frame::new().inner_margin(18).corner_radius(14).fill(surface(ui)).stroke((1.,stroke(ui))))
             .backdrop_color(C::from_black_alpha(110))
             .show(ui.ctx(), |ui| {
