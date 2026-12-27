@@ -1,0 +1,1525 @@
+use crate::{app::Editor, media::*};
+use egui::{Color32 as C, *};
+use std::time::{Duration, Instant};
+
+pub fn run() {
+    let mut viewport = ViewportBuilder::default()
+        .with_title("vidcord")
+        .with_inner_size([463., 696.])
+        .with_resizable(false)
+        .with_maximize_button(false);
+    if let Ok(img) = image::load_from_memory(include_bytes!("../../public/icon.png")) {
+        let img = img.thumbnail(64, 64).into_rgba8();
+        viewport = viewport.with_icon(IconData {
+            width: img.width(),
+            height: img.height(),
+            rgba: img.into_raw(),
+        });
+    }
+    #[cfg(feature = "glow")]
+    eframe::run_native(
+        "vidcord",
+        eframe::NativeOptions {
+            viewport,
+            renderer: eframe::Renderer::Glow,
+            persist_window: false,
+            ..Default::default()
+        },
+        Box::new(|cc| Ok(Box::new(Editor::new(cc.egui_ctx.clone())))),
+    )
+    .expect("create OpenGL window");
+    #[cfg(not(feature = "glow"))]
+    {
+        let mut cfg = egui_software_backend::SoftwareBackendAppConfiguration::new();
+        cfg.viewport_builder = viewport;
+        egui_software_backend::run_app_with_software_backend(cfg, Editor::new)
+            .expect("create window");
+    }
+}
+#[cfg(feature = "glow")]
+impl eframe::App for Editor {
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.draw(ui)
+    }
+}
+#[cfg(not(feature = "glow"))]
+impl egui_software_backend::App for Editor {
+    fn ui(&mut self, ui: &mut Ui, _: &mut egui_software_backend::SoftwareBackend) {
+        self.draw(ui)
+    }
+}
+pub fn setup(ctx: &Context) {
+    ctx.set_zoom_factor(0.8);
+    let mut fonts = FontDefinitions::default();
+    let bold = FontFamily::Name("semibold".into());
+    fonts.families.insert(
+        bold.clone(),
+        fonts.families[&FontFamily::Proportional].clone(),
+    );
+    for (family, name, paths) in [
+        (
+            FontFamily::Proportional,
+            "system",
+            [
+                "C:/Windows/Fonts/segoeui.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            ],
+        ),
+        (
+            bold,
+            "bold",
+            [
+                "C:/Windows/Fonts/seguisb.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            ],
+        ),
+    ] {
+        if let Some(bytes) = paths.iter().find_map(|p| std::fs::read(p).ok()) {
+            fonts
+                .font_data
+                .insert(name.into(), FontData::from_owned(bytes).into());
+            fonts
+                .families
+                .get_mut(&family)
+                .unwrap()
+                .insert(0, name.into());
+        }
+    }
+    ctx.set_fonts(fonts);
+}
+fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect::from_min_size(pos2(x, y), vec2(w, h))
+}
+fn rgb(n: u32) -> C {
+    C::from_rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
+}
+fn dark(ui: &Ui) -> bool {
+    ui.visuals().dark_mode
+}
+fn bg(ui: &Ui) -> C {
+    rgb(if dark(ui) { 0x101014 } else { 0xececf0 })
+}
+fn surface(ui: &Ui) -> C {
+    rgb(if dark(ui) { 0x222226 } else { 0xf6f6f8 })
+}
+fn raised(ui: &Ui) -> C {
+    rgb(if dark(ui) { 0x38383d } else { 0xffffff })
+}
+fn stroke(ui: &Ui) -> C {
+    rgb(if dark(ui) { 0x38383e } else { 0xdadadf })
+}
+fn fg(ui: &Ui) -> C {
+    rgb(if dark(ui) { 0xe8e8eb } else { 0x1f1f21 })
+}
+fn dim(ui: &Ui) -> C {
+    rgb(if dark(ui) { 0x99999e } else { 0x5e5e63 })
+}
+fn blue(ui: &Ui) -> C {
+    rgb(if dark(ui) { 0x1796ff } else { 0x007aff })
+}
+fn panel(ui: &Ui, rect: Rect, rad: u8, fill: C, border: C) {
+    let p = ui.painter();
+    p.rect(
+        rect,
+        rad,
+        fill,
+        Stroke::new(1.0_f32, border),
+        StrokeKind::Inside,
+    );
+    p.hline(
+        rect.left() + rad as f32..=rect.right() - rad as f32,
+        rect.top() + 1.,
+        Stroke::new(1.0_f32, C::from_white_alpha(28)),
+    );
+}
+fn card(ui: &Ui, rect: Rect) {
+    ui.painter().rect_filled(
+        rect.translate(vec2(0., 3.)).expand(1.),
+        16,
+        C::from_black_alpha(if dark(ui) { 55 } else { 14 }),
+    );
+    panel(ui, rect, 15, surface(ui), stroke(ui))
+}
+fn label(ui: &Ui, rect: Rect, text: &str, size: f32, color: C, center: bool, bold: bool) {
+    let font = if bold {
+        FontId::new(size, FontFamily::Name("semibold".into()))
+    } else {
+        FontId::proportional(size)
+    };
+    let g = ui.painter().layout_no_wrap(text.into(), font, color);
+    let x = if center {
+        rect.center().x - g.size().x / 2.
+    } else {
+        rect.left()
+    };
+    ui.painter()
+        .with_clip_rect(rect)
+        .galley(pos2(x, rect.center().y - g.size().y / 2.), g, color);
+}
+fn icon(ui: &Ui, rect: Rect, s: &str, color: C) -> bool {
+    let paint = ui.painter();
+    let pt = rect.center();
+    let pen = Stroke::new(1.65_f32, color);
+    let line = |points: &[(f32, f32)]| {
+        paint.add(Shape::line(
+            points.iter().map(|(x, y)| pt + vec2(*x, *y)).collect(),
+            pen,
+        ));
+    };
+    match s {
+        "◁" | "◁  Keep audio" => {
+            let x = if s == "◁" { 0. } else { -42. };
+            line(&[
+                (x - 7., -2.),
+                (x - 4., -2.),
+                (x, -5.),
+                (x, 5.),
+                (x - 4., 2.),
+                (x - 7., 2.),
+                (x - 7., -2.),
+            ]);
+            line(&[(x + 3., -3.), (x + 5., 0.), (x + 3., 3.)]);
+            if x != 0. {
+                label(
+                    ui,
+                    rect.translate(vec2(12., 0.)),
+                    "Keep audio",
+                    14.,
+                    color,
+                    true,
+                    true,
+                )
+            }
+        }
+        "≋" => {
+            for i in -2i32..=2 {
+                let x = i as f32 * 3.;
+                let h = 6. - i.abs() as f32 * 1.8;
+                line(&[(x, -h), (x, h)])
+            }
+        }
+        "☷" => {
+            for (i, x) in [-3., 4., 0.].iter().enumerate() {
+                let y = i as f32 * 5. - 5.;
+                line(&[(-8., y), (8., y)]);
+                paint.circle_filled(pt + vec2(*x, y), 2.3, color);
+            }
+        }
+        "↶" | "↷" => {
+            let d = if s == "↶" { 1. } else { -1. };
+            let arc = (0..22)
+                .map(|i| {
+                    let t = -2.65 + i as f32 * 0.24;
+                    (7. * d * t.cos(), 7. * t.sin())
+                })
+                .collect::<Vec<_>>();
+            line(&arc);
+            line(&[(-7. * d, -8.), (-7. * d, -2.), (-d, -2.)]);
+        }
+        "⇄" => {
+            line(&[(-7., 1.), (-7., -3.), (-5., -5.), (6., -5.), (3., -8.)]);
+            line(&[(6., -5.), (3., -2.)]);
+            line(&[(7., -1.), (7., 3.), (5., 5.), (-6., 5.), (-3., 8.)]);
+            line(&[(-6., 5.), (-3., 2.)]);
+        }
+        "│‹ In" | "›│Out" => {
+            let x = if s == "│‹ In" { -13. } else { -10. };
+            let d = if s == "│‹ In" { 1. } else { -1. };
+            line(&[(x, -6.), (x, 6.)]);
+            line(&[(x + 8. * d, -4.), (x + 3. * d, 0.), (x + 8. * d, 4.)]);
+            label(
+                ui,
+                rect.translate(vec2(8., 0.)),
+                if d > 0. { "In" } else { "Out" },
+                14.,
+                color,
+                true,
+                false,
+            )
+        }
+        "◉" => {
+            paint.circle_filled(pt, 8., color);
+            paint.circle_filled(pt, 5., bg(ui));
+            line(&[(-5., -5.), (-5., -8.), (-2., -6.)]);
+            line(&[(5., -5.), (5., -8.), (2., -6.)]);
+            paint.rect_filled(
+                Rect::from_center_size(pt + vec2(0., 6.), vec2(5., 7.)),
+                1,
+                bg(ui),
+            );
+        }
+        "◎" => {
+            paint.circle_stroke(pt, 8., pen);
+            line(&[(-8., 0.), (8., 0.)]);
+            line(&[
+                (0., -8.),
+                (-3., -4.),
+                (-3., 4.),
+                (0., 8.),
+                (3., 4.),
+                (3., -4.),
+                (0., -8.),
+            ]);
+        }
+        "✉" => {
+            paint.rect_stroke(
+                Rect::from_center_size(pt, vec2(16., 12.)),
+                1,
+                pen,
+                StrokeKind::Inside,
+            );
+            line(&[(-8., -5.), (0., 1.), (8., -5.)]);
+        }
+        "▷" | "Ⅱ" => {
+            if s == "Ⅱ" {
+                for x in [-4., 4.] {
+                    line(&[(x, -8.), (x, 8.)])
+                }
+            } else {
+                paint.rect_stroke(
+                    Rect::from_center_size(pt, vec2(24., 22.)),
+                    3,
+                    pen,
+                    StrokeKind::Inside,
+                );
+                line(&[(-3., -5.), (5., 0.), (-3., 5.), (-3., -5.)]);
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+fn center(ui: &Ui, rect: Rect, text: &str, size: f32, color: C) {
+    if !icon(ui, rect, text, color) {
+        label(ui, rect, text, size, color, true, true)
+    }
+}
+fn hit(ui: &mut Ui, rect: Rect) -> Response {
+    ui.interact(
+        rect,
+        ui.id().with((rect.left() as i32, rect.top() as i32)),
+        Sense::click(),
+    )
+    .on_hover_cursor(CursorIcon::PointingHand)
+}
+fn button(ui: &mut Ui, rect: Rect, text: &str, active: bool) -> Response {
+    let b = hit(ui, rect);
+    panel(
+        ui,
+        rect,
+        8,
+        if active {
+            rgb(if dark(ui) { 0x324254 } else { 0xddebff })
+        } else if b.hovered() {
+            raised(ui)
+        } else {
+            surface(ui)
+        },
+        if active { rgb(0x4788c9) } else { stroke(ui) },
+    );
+    center(
+        ui,
+        rect,
+        text,
+        if text.chars().count() < 3 { 18. } else { 14. },
+        if active { blue(ui) } else { dim(ui) },
+    );
+    b
+}
+fn combo(ui: &mut Ui, rect: Rect, title: &str, choices: &[&str], value: &mut usize) -> bool {
+    if !title.is_empty() {
+        label(
+            ui,
+            r(rect.left(), rect.top() - 24., rect.width(), 22.),
+            title,
+            15.,
+            dim(ui),
+            false,
+            false,
+        )
+    }
+    let b = hit(ui, rect);
+    panel(
+        ui,
+        rect,
+        8,
+        surface(ui),
+        if b.hovered() { blue(ui) } else { stroke(ui) },
+    );
+    label(
+        ui,
+        rect.shrink2(vec2(8., 0.)).shrink2(vec2(0., 1.)),
+        choices.get(*value).unwrap_or(&""),
+        14.,
+        fg(ui),
+        false,
+        false,
+    );
+    let p = rect.right_center() - vec2(12., 1.);
+    ui.painter().add(Shape::line(
+        vec![p - vec2(5., 2.), p + vec2(0., 3.), p + vec2(5., -2.)],
+        Stroke::new(1.60_f32, dim(ui)),
+    ));
+    let mut changed = false;
+    Popup::menu(&b).width(rect.width().max(108.)).show(|ui| {
+        for (idx, s) in choices.iter().enumerate() {
+            if ui.selectable_label(idx == *value, *s).clicked() {
+                *value = idx;
+                changed = true;
+                ui.close()
+            }
+        }
+    });
+    changed
+}
+fn input(ui: &mut Ui, rect: Rect, title: &str, value: &mut String, hint: &str) {
+    label(
+        ui,
+        r(rect.left(), rect.top() - 24., rect.width(), 22.),
+        title,
+        15.,
+        dim(ui),
+        false,
+        false,
+    );
+    panel(ui, rect, 8, surface(ui), stroke(ui));
+    ui.put(
+        rect.shrink2(vec2(6., 8.)),
+        TextEdit::singleline(value)
+            .frame(Frame::NONE)
+            .font(FontId::proportional(14.))
+            .hint_text(hint),
+    );
+}
+fn metadata(c: &Clip) -> String {
+    let (w, h) = c.dimensions();
+    let codec = c.data["codec"]
+        .as_str()
+        .unwrap_or("")
+        .to_uppercase()
+        .replace("H264", "H.264");
+    format!(
+        "{w}×{h} · {:.2} fps · {codec} · {:.2} Mbps · {}:{:04.1}",
+        c.fps(),
+        c.data["bitrate"].as_f64().unwrap_or_default() / 1000.,
+        c.duration as u64 / 60,
+        c.duration % 60.
+    )
+    .replace(".00 fps", " fps")
+}
+impl Editor {
+    pub fn draw(&mut self, ui: &mut Ui) {
+        self.tick();
+        let ctx = ui.ctx().clone();
+        if !self.busy {
+            if !ctx.egui_wants_keyboard_input()
+                && ctx.input(|i| i.modifiers.command && i.key_pressed(Key::V))
+            {
+                self.paste()
+            }
+            let dropped = ctx.input(|i| {
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .filter_map(|f| f.path.clone())
+                    .collect::<Vec<_>>()
+            });
+            if !dropped.is_empty() {
+                self.load(dropped, false)
+            }
+        }
+        let batch = self.mode == 4;
+        let height = if batch {
+            775.
+        } else if self.mode == 2 {
+            867.
+        } else {
+            869.
+        };
+        let monitor = ctx.input(|i| i.viewport().monitor_size.unwrap_or(vec2(1920., 1080.)));
+        let scale = 0.8_f32
+            .min((monitor.y * ctx.zoom_factor() - 65.) / height)
+            .min((monitor.x * ctx.zoom_factor() - 10.) / 578.)
+            .max(0.32);
+        if (ctx.zoom_factor() - scale).abs() > 0.001 {
+            ctx.set_zoom_factor(scale)
+        }
+        let size = vec2(578., height);
+        let bounds = ctx.content_rect();
+        if (bounds.width() - size.x).abs() > 1.6 || (bounds.height() - height).abs() > 1.6 {
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(if cfg!(feature = "glow") {
+                size
+            } else {
+                size * scale
+            }));
+        }
+        ui.painter().rect_filled(bounds, 0, bg(ui));
+        let offset = height - 869.;
+        ui.scope(|ui| {
+            if self.busy {
+                ui.disable()
+            }
+            self.header(ui);
+            self.controls(ui);
+            if batch {
+                self.queue(ui)
+            } else {
+                self.player(ui, if self.mode == 2 { -2. } else { 0. });
+                self.timeline(ui, offset)
+            }
+            self.output(ui, offset);
+        });
+        self.action(ui, offset);
+        self.dialog(ui);
+        if let Some((s, started)) = &self.notice {
+            if started.elapsed() < Duration::from_secs(4) {
+                let rect = r(34., 585. + offset, 510., 49.);
+                panel(ui, rect, 10, raised(ui), blue(ui));
+                center(ui, rect, s, 14., fg(ui));
+            } else {
+                self.notice = None
+            }
+        }
+    }
+    fn header(&mut self, ui: &mut Ui) {
+        let area = r(18., 9., 438., 99.);
+        card(ui, area);
+        let folder = r(466., 9., 95., 99.);
+        card(ui, folder);
+        let p = ui.painter();
+        p.rect_stroke(
+            r(503., 42., 20., 11.),
+            2,
+            Stroke::new(1.50_f32, dim(ui)),
+            StrokeKind::Inside,
+        );
+        p.line_segment(
+            [pos2(504., 40.), pos2(511., 40.)],
+            Stroke::new(2.0_f32, dim(ui)),
+        );
+        center(ui, r(466., 60., 95., 27.), "Add Folder", 14., dim(ui));
+        if hit(ui, folder).clicked() {
+            if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                self.load(vec![path], false)
+            }
+        }
+        let browse = if self.importing {
+            center(ui, area, "Reading video…", 16., fg(ui));
+            false
+        } else if let Some(c) = self.clips.get(self.index) {
+            let many = self.mode == 4;
+            ui.painter().rect_filled(
+                r(31., 39., 38., 37.),
+                10,
+                rgb(if dark(ui) { 0x334354 } else { 0xddebff }),
+            );
+            center(ui, r(32., 39., 36., 37.), "▶", 17., blue(ui));
+            let title = if many {
+                format!("{} videos selected", self.clips.len())
+            } else {
+                c.name().to_string()
+            };
+            label(ui, r(81., 34., 296., 26.), &title, 16., fg(ui), false, true);
+            let info = if many {
+                "Batch mode · trims and encodes each video".into()
+            } else {
+                metadata(c)
+            };
+            label(
+                ui,
+                r(81., 59., 298., 22.),
+                &info,
+                13.,
+                dim(ui),
+                false,
+                false,
+            );
+            center(ui, r(377., 34., 71., 49.), "Change…", 14., blue(ui));
+            hit(ui, area).clicked()
+        } else {
+            label(
+                ui,
+                r(18., 20., 438., 29.),
+                "Drop videos or a folder, or click Browse",
+                16.,
+                dim(ui),
+                true,
+                false,
+            );
+            if hit(ui, r(55., 53., 105., 40.)).clicked() {
+                self.paste()
+            }
+            center(ui, r(55., 53., 105., 40.), "Paste Video", 14., dim(ui));
+            if hit(ui, r(286., 53., 129., 40.)).clicked() {
+                if let Some(dir) = dirs::video_dir() {
+                    self.load(vec![dir], true)
+                }
+            }
+            center(
+                ui,
+                r(286., 53., 129., 40.),
+                "Latest Recording",
+                14.,
+                dim(ui),
+            );
+            button(ui, r(160., 53., 123., 40.), "Browse File", false).clicked()
+                || hit(ui, r(18., 10., 438., 41.)).clicked()
+        };
+        if browse {
+            if let Some(files) = rfd::FileDialog::new()
+                .add_filter("Video", &VIDEO)
+                .pick_files()
+            {
+                self.load(files, false)
+            }
+        }
+        panel(ui, r(18., 113., 543., 42.), 10, surface(ui), stroke(ui));
+        for (i, name) in MODES.iter().enumerate() {
+            let rect = r(21. + i as f32 * 107.5, 116., 105., 35.);
+            let active = i == self.mode;
+            let disabled = if self.clips.len() > 1 { i != 4 } else { i == 4 };
+            if disabled {
+                center(ui, rect, name, 14., dim(ui).gamma_multiply(0.55))
+            } else if active {
+                button(ui, rect, name, true);
+            } else {
+                let b = hit(ui, rect);
+                center(
+                    ui,
+                    rect,
+                    name,
+                    14.,
+                    if b.hovered() { fg(ui) } else { dim(ui) },
+                );
+                if b.clicked() {
+                    self.change_mode(i)
+                }
+            }
+        }
+    }
+    fn controls(&mut self, ui: &mut Ui) {
+        let p = &mut self.prefs.current;
+        let field = |x, w| r(x, 183., w, 40.);
+        match self.mode {
+            1 => {
+                input(ui, field(18., 80.), "Size (MB)", &mut p.size, "Source");
+                combo(ui, field(105., 110.), "Resolution", &RES, &mut p.resolution);
+                combo(ui, field(223., 85.), "Crop", &CROPS, &mut p.crop);
+                input(ui, field(315., 68.), "FPS", &mut p.advanced_fps, "Off");
+                input(
+                    ui,
+                    field(390., 86.),
+                    "Encoder",
+                    &mut p.advanced_encoder,
+                    "libx264",
+                );
+                if button(ui, field(481., 40.), "☷", false)
+                    .on_hover_text("Audio and encoder options")
+                    .clicked()
+                {
+                    self.panel = "Audio & encoder".into()
+                }
+                if button(ui, r(526., 190., 35., 26.), "ℹ", false).clicked() {
+                    self.encoder_info()
+                }
+            }
+            2 => {
+                label(
+                    ui,
+                    r(20., 169., 410., 42.),
+                    "Copies the original video at keyframes; no re-encoding.",
+                    15.,
+                    dim(ui),
+                    false,
+                    false,
+                );
+                if button(
+                    ui,
+                    r(435., 170., 123., 40.),
+                    if p.mute {
+                        "Remove audio"
+                    } else {
+                        "◁  Keep audio"
+                    },
+                    p.mute,
+                )
+                .clicked()
+                {
+                    p.mute = !p.mute
+                }
+            }
+            3 => {
+                combo(
+                    ui,
+                    field(18., 128.),
+                    "Output format",
+                    &["GIF (.gif)", "WebP (.webp)"],
+                    &mut p.format,
+                );
+                combo(
+                    ui,
+                    field(156., 128.),
+                    "Target size",
+                    &["5 MB", "10 MB", "20 MB"],
+                    &mut p.gif_size,
+                );
+                combo(
+                    ui,
+                    field(294., 128.),
+                    "FPS",
+                    &["15", "30", "50"],
+                    &mut p.gif_fps,
+                );
+                combo(ui, field(432., 129.), "Crop", &CROPS, &mut p.crop);
+            }
+            _ => {
+                combo(
+                    ui,
+                    field(18., 107.),
+                    "Discord target",
+                    &TARGETS,
+                    &mut p.target,
+                );
+                combo(ui, field(128., 57.), "Crop", &CROPS, &mut p.crop);
+                combo(
+                    ui,
+                    field(188., 75.),
+                    "FPS",
+                    &["Source", "24", "30", "60"],
+                    &mut p.fps,
+                );
+                let encoder = if p.encoder.is_empty() {
+                    &self.auto
+                } else {
+                    &p.encoder
+                };
+                let mut selected = self
+                    .encoders
+                    .iter()
+                    .position(|x| &x.0 == encoder)
+                    .unwrap_or_default();
+                let mut choices = self
+                    .encoders
+                    .iter()
+                    .map(|v| v.1.as_str())
+                    .collect::<Vec<_>>();
+                choices.push("Automatic");
+                if combo(ui, field(265., 236.), "Encoder", &choices, &mut selected) {
+                    p.encoder = self
+                        .encoders
+                        .get(selected)
+                        .map(|x| x.0.clone())
+                        .unwrap_or_default()
+                }
+                if button(
+                    ui,
+                    r(506., 191., 25., 25.),
+                    if p.mute { "×" } else { "◁" },
+                    p.mute,
+                )
+                .on_hover_text("Remove audio")
+                .clicked()
+                {
+                    p.mute = !p.mute
+                }
+                if button(ui, r(536., 191., 25., 25.), "≋", p.normalize)
+                    .on_hover_text("Normalize audio")
+                    .clicked()
+                {
+                    p.normalize = !p.normalize
+                }
+            }
+        }
+    }
+    fn player(&mut self, ui: &mut Ui, y: f32) {
+        let area = r(19., 228. + y, 540., 304.);
+        let Some(c) = self.clips.get(self.index) else {
+            card(ui, area);
+            center(ui, r(19., 345., 540., 38.), "▷", 29., dim(ui));
+            center(
+                ui,
+                r(19., 389., 540., 32.),
+                "No file selected",
+                16.,
+                dim(ui).gamma_multiply(0.6),
+            );
+            return;
+        };
+        let duration = c.duration;
+        let fps = c.fps();
+        let start = c.start;
+        let end = c.end;
+        ui.painter().rect_filled(area, 15, C::BLACK);
+        if let Some(tex) = &self.preview.texture {
+            let sz = tex.size_vec2();
+            let size = sz * (area.width() / sz.x).min(area.height() / sz.y);
+            let dest = Rect::from_center_size(area.center(), size);
+            Image::new(tex).corner_radius(15).paint_at(ui, dest);
+            if self.mode != 2 && self.prefs.current.crop > 0 {
+                let (a, b) = CROPS[self.prefs.current.crop].split_once(':').unwrap();
+                let ratio = a.parse::<f32>().unwrap() / b.parse::<f32>().unwrap();
+                let w = size.x.min(size.y * ratio);
+                let h = size.y.min(size.x / ratio);
+                let inside = Rect::from_center_size(dest.center(), vec2(w, h));
+                for cover in [
+                    Rect::from_min_max(dest.min, inside.left_bottom()),
+                    Rect::from_min_max(inside.right_top(), dest.max),
+                    Rect::from_min_max(dest.min, inside.right_top()),
+                    Rect::from_min_max(inside.left_bottom(), dest.max),
+                ] {
+                    ui.painter().rect_filled(cover, 0, C::from_black_alpha(130));
+                }
+                ui.painter().rect_stroke(
+                    inside,
+                    0,
+                    Stroke::new(1.0_f32, C::WHITE),
+                    StrokeKind::Inside,
+                );
+            }
+        } else {
+            center(
+                ui,
+                area,
+                if self.preview.error {
+                    "Preview unavailable"
+                } else {
+                    "Loading preview…"
+                },
+                15.,
+                C::WHITE,
+            )
+        }
+        let stamp = r(464., 499. + y, 85., 25.);
+        ui.painter().rect_filled(stamp, 7, C::from_black_alpha(104));
+        center(
+            ui,
+            stamp,
+            &format!("{:.1}s / {:.1}s", self.preview.at, duration),
+            14.,
+            C::WHITE,
+        );
+        let resp = ui
+            .interact(area, Id::new("preview"), Sense::click_and_drag())
+            .on_hover_cursor(CursorIcon::PointingHand);
+        if resp.hovered() {
+            ui.painter()
+                .circle_filled(area.center(), 23., C::from_black_alpha(145));
+            center(
+                ui,
+                area,
+                if self.preview.playing { "Ⅱ" } else { "▶" },
+                21.,
+                C::WHITE,
+            )
+        }
+        if resp.clicked() {
+            self.toggle()
+        }
+        if resp.dragged() || resp.drag_stopped() {
+            if let Some(pt) = resp.interact_pointer_pos() {
+                self.scrub(
+                    duration * ((pt.x - area.left()) / area.width()).clamp(0., 1.) as f64,
+                    resp.drag_stopped(),
+                )
+            }
+        }
+        resp.context_menu(|ui| {
+            if ui.button("Copy frame").clicked() {
+                self.snapshot(true);
+                ui.close()
+            }
+            if ui.button("Save frame as PNG…").clicked() {
+                self.snapshot(false);
+                ui.close()
+            }
+            ui.checkbox(&mut self.preview.sound, "Preview audio (ffplay)");
+        });
+        if !self.busy && !ui.ctx().egui_wants_keyboard_input() && self.panel.is_empty() {
+            let key = |k| ui.input(|i| i.key_pressed(k));
+            if key(Key::Space) {
+                self.toggle()
+            }
+            if key(Key::K) {
+                self.preview.stop()
+            }
+            if key(Key::L) {
+                self.seek(self.preview.at, true)
+            }
+            if key(Key::J) {
+                self.seek(self.preview.at - 1., false)
+            }
+            if key(Key::Comma) || key(Key::ArrowLeft) {
+                self.seek(self.preview.at - 1. / fps, false)
+            }
+            if key(Key::Period) || key(Key::ArrowRight) {
+                self.seek(self.preview.at + 1. / fps, false)
+            }
+            if key(Key::I) {
+                self.clips[self.index].trim(self.preview.at, end, self.mode == 2)
+            }
+            if key(Key::O) {
+                self.clips[self.index].trim(start, self.preview.at, self.mode == 2)
+            }
+        }
+    }
+    fn scrub(&mut self, t: f64, done: bool) {
+        self.hover_time = (!done).then_some(t);
+        if done
+            || self
+                .last_seek
+                .is_none_or(|x| x.elapsed() >= Duration::from_millis(100))
+        {
+            self.last_seek = Some(Instant::now());
+            self.seek(t, false)
+        }
+    }
+    fn timeline(&mut self, ui: &mut Ui, y: f32) {
+        card(ui, r(18., 538. + y, 543., 129.));
+        let (a, b, d) = self
+            .clips
+            .get(self.index)
+            .map(|c| (c.start, c.end, c.duration))
+            .unwrap_or_default();
+        let advanced = matches!(self.mode, 1 | 2);
+        let lossless = self.mode == 2;
+        label(
+            ui,
+            r(31., 545. + y, 95., 26.),
+            "TRIM VIDEO",
+            14.,
+            dim(ui),
+            false,
+            true,
+        );
+        label(
+            ui,
+            r(127., 545. + y, 123., 26.),
+            &format!("{:.1} sec · {:.1}%", b - a, 100. * (b - a) / d.max(0.001)),
+            15.,
+            fg(ui),
+            false,
+            false,
+        );
+        if lossless {
+            label(
+                ui,
+                r(251., 545. + y, 250., 26.),
+                if self.loading_keys {
+                    "Finding keyframes…"
+                } else if self.clips.get(self.index).is_some_and(|c| c.keys.is_some()) {
+                    "Keyframe aligned"
+                } else {
+                    "Keyframes unavailable"
+                },
+                13.,
+                blue(ui),
+                false,
+                false,
+            )
+        }
+        let row = |x, w| r(x, 574. + y, w, 30.);
+        let set_in = button(ui, row(31., 45.), "│‹ In", false).clicked();
+        let set_out = button(ui, row(79., 53.), "›│Out", false).clicked();
+        let undo = button(ui, row(415., 30.), "↶", false)
+            .on_hover_text("Undo")
+            .clicked();
+        let redo = button(ui, row(447., 30.), "↷", false)
+            .on_hover_text("Redo")
+            .clicked();
+        if button(ui, row(482., 30.), "⇄", self.repeat)
+            .on_hover_text("Loop playback")
+            .clicked()
+        {
+            self.repeat = !self.repeat
+        }
+        let opts = button(ui, row(517., 30.), "···", false);
+        Popup::menu(&opts).show(|ui| {
+            ui.label("Snap");
+            ui.horizontal(|ui| {
+                for step in [0., 0.1, 0.5, 1.] {
+                    ui.selectable_value(
+                        &mut self.snap,
+                        step,
+                        if step == 0. {
+                            "Off".into()
+                        } else {
+                            format!("{step}s")
+                        },
+                    );
+                }
+            });
+            ui.add(Slider::new(&mut self.zoom, 1.0..=20.0).text("Timeline zoom"));
+            ui.checkbox(&mut self.preview.sound, "Play audio with ffplay");
+            if ui.button("Reset trim").clicked() {
+                if let Some(c) = self.clips.get_mut(self.index) {
+                    c.trim(0., d, lossless)
+                }
+                self.zoom = 1.;
+                ui.close()
+            }
+            ui.label("Space   Play / pause     I / O   In / out");
+            ui.label(", / .   Step one frame     J / K / L   Transport");
+        });
+        if let Some(c) = self.clips.get_mut(self.index) {
+            if set_in {
+                c.trim(self.preview.at, b, lossless)
+            }
+            if set_out {
+                c.trim(a, self.preview.at, lossless)
+            }
+            if undo {
+                if let Some(prev) = c.history.pop() {
+                    c.redo.push((a, b));
+                    (c.start, c.end) = prev
+                }
+            }
+            if redo {
+                if let Some(next) = c.redo.pop() {
+                    c.history.push((a, b));
+                    (c.start, c.end) = next
+                }
+            }
+        }
+        let x = if advanced { 118. } else { 95. };
+        let w = 576. - 2. * x;
+        for (left, t, is_in) in [
+            (31., a, true),
+            (if advanced { 468. } else { 513. }, b, false),
+        ] {
+            let rect = r(
+                left,
+                619. + y,
+                if !is_in && !advanced { 47. } else { x - 38. },
+                28.,
+            );
+            if advanced && d > 0. {
+                let mut val = t;
+                if ui
+                    .put(
+                        rect,
+                        DragValue::new(&mut val)
+                            .speed(0.1)
+                            .range(0.0..=d)
+                            .fixed_decimals(1)
+                            .suffix("s"),
+                    )
+                    .changed()
+                {
+                    let c = &mut self.clips[self.index];
+                    if is_in {
+                        c.trim(val, b, lossless)
+                    } else {
+                        c.trim(a, val, lossless)
+                    }
+                }
+            } else {
+                label(ui, rect, &format!("{t:.1}s"), 15., dim(ui), false, false)
+            }
+        }
+        let bar = r(x, 630. + y, w, 6.);
+        let at = self.hover_time.unwrap_or(self.preview.at);
+        let span = d.max(0.001) / self.zoom;
+        let first = (self.preview.at - span / 2.).clamp(0., (d - span).max(0.));
+        let px = |t: f64| x + w * ((t - first) / span).clamp(0., 1.) as f32;
+        let p = ui.painter();
+        p.rect_filled(bar, 3, raised(ui));
+        p.rect_filled(
+            r(px(a), bar.top(), px(b) - px(a), 6.),
+            3,
+            if d > 0. { rgb(0x008aff) } else { rgb(0x195187) },
+        );
+        for t in [a, b] {
+            p.rect(
+                r(px(t) - 3.5, 618. + y, 7., 31.),
+                3,
+                rgb(0x008aff),
+                Stroke::new(1.0_f32, rgb(0x64b5ff)),
+                StrokeKind::Inside,
+            );
+        }
+        if d <= 0. {
+            return;
+        }
+        p.vline(px(at), 613. + y..=653. + y, Stroke::new(2.0_f32, fg(ui)));
+        p.add(Shape::convex_polygon(
+            vec![
+                pos2(px(at) - 4., 613. + y),
+                pos2(px(at) + 4., 613. + y),
+                pos2(px(at), 619. + y),
+            ],
+            fg(ui),
+            Stroke::NONE,
+        ));
+        let drag = ui
+            .interact(
+                bar.expand2(vec2(5., 20.)),
+                Id::new("track"),
+                Sense::click_and_drag(),
+            )
+            .on_hover_cursor(CursorIcon::ResizeHorizontal);
+        if let Some(pt) = drag.interact_pointer_pos() {
+            let target = first + span * ((pt.x - x) / w).clamp(0., 1.) as f64;
+            if drag.drag_started() {
+                let from = ui.input(|i| i.pointer.press_origin().unwrap_or(pt).x);
+                self.drag = if (from - px(a)).abs() < 9. {
+                    1
+                } else if (from - px(b)).abs() < 9. {
+                    2
+                } else {
+                    0
+                };
+                self.drag_origin = Some((a, b))
+            }
+            if drag.clicked() {
+                self.scrub(target, true)
+            } else if drag.dragged() || drag.drag_stopped() {
+                let t = if self.snap > 0. {
+                    (target / self.snap).round() * self.snap
+                } else {
+                    target
+                };
+                if self.drag != 0 {
+                    let c = &mut self.clips[self.index];
+                    let orig = self.drag_origin.unwrap_or((a, b));
+                    if drag.drag_stopped() {
+                        (c.start, c.end) = orig;
+                        c.trim(
+                            if self.drag == 1 { t } else { orig.0 },
+                            if self.drag == 2 { t } else { orig.1 },
+                            lossless,
+                        )
+                    } else if self.drag == 1 {
+                        c.start = t.clamp(0., (b - 0.01).max(0.))
+                    } else {
+                        c.end = t.clamp((a + 0.01).min(d), d)
+                    }
+                }
+                self.scrub(t, drag.drag_stopped());
+                if drag.drag_stopped() {
+                    self.drag = 0;
+                    self.drag_origin = None
+                }
+            }
+        }
+    }
+    fn queue(&mut self, ui: &mut Ui) {
+        card(ui, r(18., 229., 543., 275.));
+        label(
+            ui,
+            r(33., 247., 200., 23.),
+            "BATCH QUEUE",
+            12.,
+            blue(ui),
+            false,
+            true,
+        );
+        label(
+            ui,
+            r(33., 269., 380., 26.),
+            &format!("{} videos selected", self.clips.len()),
+            18.,
+            fg(ui),
+            false,
+            true,
+        );
+        label(
+            ui,
+            r(33., 302., 409., 30.),
+            "Select a video to trim or use arrows to set the export order.",
+            14.,
+            dim(ui),
+            false,
+            false,
+        );
+        if button(ui, r(455., 303., 90., 30.), "Clear queue", false).clicked() {
+            self.clips.clear();
+            self.mode = 0;
+            self.switch(0);
+            return;
+        }
+        let mut action = None;
+        ui.scope_builder(UiBuilder::new().max_rect(r(34., 343., 511., 146.)), |ui| {
+            ScrollArea::vertical().show(ui, |ui| {
+                for (i, c) in self.clips.iter().enumerate() {
+                    let (rect, b) = ui.allocate_exact_size(vec2(508., 70.), Sense::click());
+                    let y = rect.top();
+                    panel(
+                        ui,
+                        rect,
+                        7,
+                        raised(ui),
+                        if i == self.index {
+                            blue(ui)
+                        } else {
+                            stroke(ui)
+                        },
+                    );
+                    if b.clicked() {
+                        action = Some((i, 0))
+                    }
+                    center(ui, r(40., y, 45., 40.), &format!("{}", i + 1), 13., dim(ui));
+                    label(
+                        ui,
+                        r(103., y + 6., 310., 22.),
+                        c.name(),
+                        14.,
+                        fg(ui),
+                        false,
+                        true,
+                    );
+                    label(
+                        ui,
+                        r(103., y + 25., 310., 18.),
+                        &metadata(c),
+                        13.,
+                        dim(ui),
+                        false,
+                        false,
+                    );
+                    label(
+                        ui,
+                        r(103., y + 43., 310., 18.),
+                        &format!("{:.1}s – {:.1}s", c.start, c.end),
+                        13.,
+                        dim(ui),
+                        false,
+                        false,
+                    );
+                    for (j, txt) in ["↑", "↓", "×"].iter().enumerate() {
+                        if button(ui, r(444. + j as f32 * 31., y + 7., 28., 30.), txt, false)
+                            .clicked()
+                        {
+                            action = Some((i, j + 1))
+                        }
+                    }
+                }
+            });
+        });
+        if let Some((i, act)) = action {
+            match act {
+                1 if i > 0 => {
+                    self.clips.swap(i, i - 1);
+                    self.index = i - 1
+                }
+                2 if i + 1 < self.clips.len() => {
+                    self.clips.swap(i, i + 1);
+                    self.index = i + 1
+                }
+                3 => {
+                    self.clips.remove(i);
+                    self.index = 0;
+                    if self.clips.len() < 2 {
+                        self.mode = 0;
+                        self.switch(0)
+                    }
+                }
+                _ => self.index = i,
+            }
+        }
+        if let Some(c) = self.clips.get_mut(self.index) {
+            let mut end = c.duration - c.end;
+            for (x, name, val) in [
+                (18., "Trim from start (s)", &mut c.start),
+                (294., "Trim from end (s)", &mut end),
+            ] {
+                label(ui, r(x, 510., 265., 22.), name, 15., dim(ui), false, false);
+                ui.put(
+                    r(x, 534., 265., 39.),
+                    DragValue::new(val).speed(0.1).range(0.0..=c.duration),
+                );
+            }
+            c.start = c.start.min((c.duration - 0.01).max(0.));
+            c.end = (c.duration - end).max(c.start + 0.01).min(c.duration);
+        }
+    }
+    fn output(&mut self, ui: &mut Ui, y: f32) {
+        let p = &mut self.prefs.current;
+        let was = p.destination;
+        let changed = combo(
+            ui,
+            r(18., 695. + y, if was == 3 { 175. } else { 247. }, 40.),
+            "Save to",
+            &["Downloads", "Clip folder", "Ask when done", "Custom folder"],
+            &mut p.destination,
+        );
+        if p.destination == 3
+            && (changed
+                || button(
+                    ui,
+                    r(200., 695. + y, 65., 40.),
+                    &p.folder.file_name().unwrap_or_default().to_string_lossy(),
+                    false,
+                )
+                .on_hover_text(p.folder.display().to_string())
+                .clicked())
+        {
+            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                p.folder = dir
+            } else {
+                p.destination = was
+            }
+        }
+        combo(
+            ui,
+            r(275., 695. + y, 198., 40.),
+            "After export",
+            &["Copy file", "Show in folder", "Do nothing"],
+            &mut p.action,
+        );
+        ui.put(
+            r(480., 695. + y, 87., 40.),
+            Checkbox::new(&mut p.close, RichText::new("Close app").size(14.)),
+        );
+        let crop = if p.crop == 0 {
+            "No crop"
+        } else {
+            CROPS[p.crop]
+        };
+        let fps = if p.fps == 0 {
+            "Keep source FPS".into()
+        } else {
+            format!("{} fps", [0, 24, 30, 60][p.fps])
+        };
+        let mb = [20, 50, 100, 500, 1024][p.target];
+        let summary = match self.mode {
+            1 => format!(
+                "{} · {} · {crop} · {}",
+                if p.size.is_empty() {
+                    "Source bitrate".into()
+                } else {
+                    format!("{} MB", p.size)
+                },
+                RES[p.resolution],
+                if p.advanced_fps.is_empty() {
+                    "Keep source FPS".into()
+                } else {
+                    format!("{} fps", p.advanced_fps)
+                }
+            ),
+            2 => "Original quality · keyframe-aligned trim".into(),
+            3 => format!(
+                "{} · up to {} MB · {crop} · {} fps",
+                ["GIF", "WebP"][p.format],
+                [5, 10, 20][p.gif_size],
+                [15, 30, 50][p.gif_fps]
+            ),
+            4 => format!(
+                "{} videos · Up to {mb} MB each · {crop} · {fps}",
+                self.clips.len()
+            ),
+            _ => format!(
+                "Up to {mb} MB · {} · {crop} · {fps}",
+                ["480p", "720p", "1080p", "native res", "native res"][p.target]
+            ),
+        };
+        label(
+            ui,
+            r(18., 738. + y, 543., 29.),
+            if self.busy { &self.status } else { &summary },
+            14.,
+            dim(ui),
+            true,
+            false,
+        );
+        let row = |x, w| r(x, 823. + y, w, 35.);
+        label(
+            ui,
+            row(17., 48.),
+            concat!("v", env!("CARGO_PKG_VERSION")),
+            14.,
+            dim(ui).gamma_multiply(0.6),
+            false,
+            false,
+        );
+        for (i, (icon, link)) in [
+            ("✉", "mailto:owner@vidcord.app"),
+            ("◎", "https://vidcord.app/"),
+            ("◉", "https://github.com/cyroz1/vidcord"),
+            ("♥", "https://github.com/sponsors/cyroz1"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let rect = row(62. + i as f32 * 32., 31.);
+            let b = hit(ui, rect).on_hover_text(*link);
+            center(
+                ui,
+                rect,
+                icon,
+                19.,
+                if b.hovered() { blue(ui) } else { dim(ui) },
+            );
+            if b.clicked() {
+                let _ = open::that_detached(link);
+            }
+        }
+        center(ui, row(370., 30.), "☷", 19., dim(ui));
+        let mut names = vec!["Autosave"];
+        names.extend(self.prefs.presets.keys().map(String::as_str));
+        names.push("Save current settings…");
+        names.push("Manage presets…");
+        let mut i = self
+            .prefs
+            .presets
+            .values()
+            .position(|v| v == p)
+            .map_or(0, |n| n + 1);
+        if combo(ui, row(401., 160.), "", &names, &mut i) {
+            if i == names.len() - 2 || i == names.len() - 1 {
+                self.panel = "Settings presets".into()
+            } else if i != 0 {
+                *p = self.prefs.presets[names[i]].clone()
+            }
+        }
+    }
+    fn action(&mut self, ui: &mut Ui, y: f32) {
+        let p = &self.prefs.current;
+        let text = if self.cancelling {
+            "Cancelling…".into()
+        } else if self.busy {
+            format!("Cancel · {:.0}%", self.progress)
+        } else {
+            match self.mode {
+                1 => "Compress Video".into(),
+                2 => "Trim Without Re-encoding".into(),
+                3 => format!(
+                    "Create {} MB {}",
+                    [5, 10, 20][p.gif_size],
+                    ["GIF", "WebP"][p.format]
+                ),
+                4 => format!("Compress {} videos", self.clips.len()),
+                _ => format!("Compress to {} MB", [20, 50, 100, 500, 1024][p.target]),
+            }
+        };
+        let rect = r(18., 768. + y, 543., 45.);
+        let enabled = self.ready() || self.busy;
+        if enabled {
+            for n in 1..=8 {
+                ui.painter().rect_filled(
+                    rect.expand(n as f32).translate(vec2(0., 2.)),
+                    15 + n,
+                    C::from_rgba_unmultiplied(0, 140, 255, 5),
+                );
+            }
+        }
+        panel(
+            ui,
+            rect,
+            15,
+            if enabled {
+                rgb(0x1587fb)
+            } else {
+                rgb(0x1b4065)
+            },
+            if enabled { rgb(0x68b2ff) } else { stroke(ui) },
+        );
+        if self.busy {
+            ui.painter().rect_filled(
+                r(
+                    18.,
+                    768. + y,
+                    543. * self.progress.clamp(0., 100.) / 100.,
+                    45.,
+                ),
+                15,
+                rgb(0x0068d1),
+            );
+        }
+        center(
+            ui,
+            rect,
+            &text,
+            19.,
+            if enabled { C::WHITE } else { dim(ui) },
+        );
+        if enabled && hit(ui, rect).clicked() {
+            if self.busy {
+                self.cancel()
+            } else {
+                self.export()
+            }
+        }
+    }
+    fn dialog(&mut self, ui: &mut Ui) {
+        if self.panel.is_empty() {
+            return;
+        }
+        let mut open = true;
+        Window::new(&self.panel)
+            .open(&mut open)
+            .resizable(false)
+            .collapsible(false)
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .default_width(395.)
+            .show(ui.ctx(), |ui| match self.panel.as_str() {
+                "Settings presets" => {
+                    ui.horizontal(|ui| {
+                        ui.text_edit_singleline(&mut self.name);
+                        if ui.button("Save").clicked() && !self.name.trim().is_empty() {
+                            self.prefs
+                                .presets
+                                .insert(self.name.trim().into(), self.prefs.current.clone());
+                            self.name.clear()
+                        }
+                    });
+                    self.prefs.presets.retain(|k, _| {
+                        ui.horizontal(|ui| {
+                            ui.label(k);
+                            !ui.button("Delete").clicked()
+                        })
+                        .inner
+                    });
+                }
+                "Encoders" => {
+                    ScrollArea::both()
+                        .max_height(440.)
+                        .max_width(440.)
+                        .show(ui, |ui| {
+                            ui.monospace(&self.dialog_info);
+                        });
+                }
+                _ => {
+                    let p = &mut self.prefs.current;
+                    ui.label("Video encoder");
+                    for (k, title) in &self.encoders {
+                        ui.selectable_value(&mut p.advanced_encoder, k.clone(), title);
+                    }
+                    ui.separator();
+                    ui.checkbox(&mut p.mute, "Remove audio");
+                    ui.checkbox(&mut p.normalize, "Normalize audio");
+                    ui.checkbox(&mut p.merge, "Merge selected tracks");
+                    if let Some(c) = self.clips.get_mut(self.index) {
+                        for (i, track) in c.data["audio_tracks"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .enumerate()
+                        {
+                            let mut checked = c.tracks.contains(&i);
+                            if ui
+                                .checkbox(
+                                    &mut checked,
+                                    format!(
+                                        "Track {}   {}",
+                                        i + 1,
+                                        track["name"].as_str().unwrap_or("")
+                                    ),
+                                )
+                                .changed()
+                            {
+                                if checked {
+                                    c.tracks.push(i);
+                                    c.tracks.sort_unstable()
+                                } else {
+                                    c.tracks.retain(|v| *v != i)
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        if !open || ui.input(|i| i.key_pressed(Key::Escape)) {
+            self.panel.clear()
+        }
+    }
+}

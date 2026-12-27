@@ -1,0 +1,63 @@
+name: Native Rust prototype
+on:
+  push:
+    branches: [native-rust]
+  pull_request:
+    paths: ["native/**", "src-tauri/src/**", "public/icon.png", ".github/workflows/native.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: native-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          workspaces: native
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libxkbcommon-dev libwayland-dev libxcb1-dev xvfb xauth python3-psutil
+      - if: runner.os == 'macOS'
+        run: brew install ffmpeg
+      - if: runner.os == 'Windows'
+        run: choco install ffmpeg --yes --no-progress
+      - run: ffprobe -version
+      - run: cargo fmt --check
+      - run: cargo clippy --release --locked --features e2e --all-targets -- -D warnings
+      - run: cargo test --release --locked --features e2e
+      - name: Import, seek, capture, trim, export and inspect every output format
+        run: cargo test --release --locked --features e2e native_round_trip -- --ignored --nocapture
+      - if: runner.os == 'Linux'
+        name: Exercise the native window on X11
+        run: |
+          cargo build --release --locked --features e2e
+          ffmpeg -v error -f lavfi -i testsrc2=size=1920x1080:rate=30:duration=24 -f lavfi -i sine=frequency=440:duration=24 -c:v libx264 -threads 4 -crf 20 -preset veryfast -g 60 -pix_fmt yuv420p -c:a aac "$RUNNER_TEMP/clip.mp4"
+          xvfb-run -a /usr/bin/python3 bench.py target/release/vidcord-native "$RUNNER_TEMP/clip.mp4"
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: vidcord-native-${{ matrix.os }}
+          path: |
+            native/target/release/vidcord-native
+            native/target/release/vidcord-native.exe
+          if-no-files-found: error
+          retention-days: 7

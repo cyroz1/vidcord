@@ -1,3 +1,5 @@
+#[cfg(native_ui)]
+use crate::events::AppHandle;
 use crate::ffmpeg::{
     cancel_lossless_trim_probe as cancel_lossless_trim_probe_job, cancel_superseded_probe_jobs,
     configure_ffmpeg_command, ffmpeg_missing_error, probe_cache_key, probe_lossless_trim_info,
@@ -10,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+#[cfg(not(native_ui))]
 use tauri::{
     window::{ProgressBarState, ProgressBarStatus},
     AppHandle, Emitter, Manager,
@@ -609,6 +612,7 @@ fn restore_published_permissions(path: &Path, permissions: Option<std::fs::Permi
 /// `files.rs`. A grant failure is logged without the path (the log is
 /// shared for debugging) and does not fail the command itself: the later
 /// scope validation in the preview path reports a genuine refusal.
+#[cfg(not(native_ui))]
 fn grant_preview_asset_scope(app: &AppHandle, path: &str) {
     let scope = app.asset_protocol_scope();
     for path in preview_asset_scope_paths(std::path::Path::new(path)) {
@@ -620,6 +624,10 @@ fn grant_preview_asset_scope(app: &AppHandle, path: &str) {
     }
 }
 
+// Native rendering opens the selected path directly. There is no asset protocol.
+#[cfg(native_ui)]
+fn grant_preview_asset_scope(_: &AppHandle, _: &str) {}
+
 fn preview_asset_scope_paths(path: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut paths = vec![path.to_path_buf()];
     if let Ok(canonical) = std::fs::canonicalize(path) {
@@ -630,7 +638,7 @@ fn preview_asset_scope_paths(path: &std::path::Path) -> Vec<std::path::PathBuf> 
     paths
 }
 
-#[tauri::command]
+#[cfg_attr(not(native_ui), tauri::command)]
 pub async fn probe(app: AppHandle, path: String) -> Result<Arc<serde_json::Value>, String> {
     grant_preview_asset_scope(&app, &path);
     let started_at = Instant::now();
@@ -660,7 +668,7 @@ pub struct BatchProbeResult {
     pub error: Option<String>,
 }
 
-#[tauri::command]
+#[cfg_attr(not(native_ui), tauri::command)]
 pub async fn probe_batch(
     app: AppHandle,
     paths: Vec<String>,
@@ -737,7 +745,7 @@ pub async fn probe_batch(
     Ok(results)
 }
 
-#[tauri::command]
+#[cfg_attr(not(native_ui), tauri::command)]
 pub async fn get_lossless_trim_info(
     app: AppHandle,
     path: String,
@@ -755,7 +763,7 @@ pub async fn get_lossless_trim_info(
     .map_err(|error| error.to_string())?
 }
 
-#[tauri::command]
+#[cfg_attr(not(native_ui), tauri::command)]
 pub async fn cancel_lossless_trim_probe(request_id: u64) -> Result<(), String> {
     tokio::task::spawn_blocking(move || cancel_lossless_trim_probe_job(request_id))
         .await
@@ -2210,6 +2218,10 @@ fn was_cancelled(job_id: u64) -> bool {
     state.is_cancelled(job_id)
 }
 
+#[cfg(native_ui)]
+fn set_window_progress(_: &AppHandle, _: Option<u32>) {}
+
+#[cfg(not(native_ui))]
 fn set_window_progress(app: &AppHandle, progress: Option<u32>) {
     if let Some(win) = app.get_webview_window("main") {
         let (status, pct) = match progress {
@@ -3827,7 +3839,7 @@ async fn run_batch_item(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(not(native_ui), tauri::command)]
 pub async fn compress_batch(
     app: AppHandle,
     items: Vec<BatchCompressItem>,
@@ -4072,7 +4084,7 @@ pub async fn compress_batch(
     Ok(payload)
 }
 
-#[tauri::command]
+#[cfg_attr(not(native_ui), tauri::command)]
 pub async fn compress_video(app: AppHandle, opts: CompressOptions) -> Result<String, String> {
     grant_preview_asset_scope(&app, &opts.input_path);
     // Validate encoder name: only alphanumeric characters and underscores are valid.
@@ -4786,7 +4798,7 @@ pub async fn compress_video(app: AppHandle, opts: CompressOptions) -> Result<Str
     Err(err_msg)
 }
 
-#[tauri::command]
+#[cfg_attr(not(native_ui), tauri::command)]
 pub async fn cancel_compression(app: AppHandle) -> bool {
     set_window_progress(&app, None);
     let pids = {

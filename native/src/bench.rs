@@ -1,0 +1,165 @@
+//! Opt-in release harness. Only compiled with --features e2e. The runner owns
+//! a fresh fixture directory and checks the exported files independently.
+use crate::app::Editor;
+use std::{
+    fs::File,
+    io::Write,
+    path::PathBuf,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+pub struct Bench {
+    dir: PathBuf,
+    file: File,
+    stage: u8,
+    n: usize,
+    started: Instant,
+    frames: usize,
+    clock: Instant,
+}
+impl Bench {
+    pub fn new() -> Option<Self> {
+        let dir = PathBuf::from(std::env::var_os("VIDCORD_BENCH_DIR")?);
+        let file = File::create_new(dir.join("events.csv")).expect("use an empty run directory");
+        Some(Self {
+            dir,
+            file,
+            stage: 0,
+            n: 0,
+            started: Instant::now(),
+            frames: 0,
+            clock: Instant::now(),
+        })
+    }
+    fn log(&mut self, name: &str, value: usize) {
+        writeln!(
+            self.file,
+            "{},{},{:.3},{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+            name,
+            self.clock.elapsed().as_secs_f64() * 1000.,
+            value
+        )
+        .unwrap();
+    }
+    fn delay(&self, editor: &Editor, ms: u64) {
+        let ctx = editor.app.1.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(ms));
+            ctx.request_repaint()
+        });
+    }
+    fn seek(&mut self, e: &mut Editor) {
+        let fraction = if self.n < 20 {
+            if self.n % 2 == 0 {
+                0.28
+            } else {
+                0.72
+            }
+        } else {
+            0.03 + ((self.n * 37) % 97) as f64 / 105.
+        };
+        self.frames = e.preview.rendered;
+        self.clock = Instant::now();
+        e.seek(fraction * e.clips[0].duration, false);
+        self.stage = 5;
+        e.app.1.request_repaint()
+    }
+    pub fn tick(&mut self, e: &mut Editor) {
+        match self.stage {
+            0 => {
+                self.log("ready", 0);
+                e.prefs.current.destination = 3;
+                e.prefs.current.action = 2;
+                e.prefs.current.folder = self.dir.clone();
+                self.started = Instant::now();
+                self.stage = 1;
+                self.delay(e, 4050);
+            }
+            1 if self.started.elapsed().as_secs_f32() >= 4. => {
+                self.clock = Instant::now();
+                self.log("import", 0);
+                e.load(vec![self.dir.join("clip-0.mp4")], false);
+                self.stage = 2;
+            }
+            2 if e.preview.texture.is_some() => {
+                self.log("preview", 0);
+                self.started = Instant::now();
+                self.stage = 3;
+                self.delay(e, 1050);
+            }
+            3 if self.started.elapsed().as_secs_f32() >= 1. => {
+                self.clock = Instant::now();
+                self.log("play", 0);
+                self.frames = e.preview.rendered;
+                e.toggle();
+                self.stage = 4;
+            }
+            4 if e.preview.rendered > self.frames => {
+                if self.n == 0 {
+                    self.log("first_frame", 0);
+                    self.n = 1
+                }
+                if self.clock.elapsed().as_secs_f32() >= 8. || !e.preview.playing {
+                    self.n = 0;
+                    self.log("pause", e.preview.rendered - self.frames);
+                    e.preview.stop();
+                    self.seek(e);
+                }
+            }
+            5 if e.preview.rendered > self.frames => {
+                self.log(
+                    if self.n < 20 {
+                        "repeat_seek"
+                    } else {
+                        "fresh_seek"
+                    },
+                    self.n,
+                );
+                self.n += 1;
+                self.started = Instant::now();
+                self.stage = 6;
+                self.delay(e, 120);
+            }
+            6 if self.started.elapsed().as_millis() >= 100 => {
+                if self.n < 40 {
+                    self.seek(e)
+                } else {
+                    self.n = 1;
+                    self.stage = 7;
+                    e.app.1.request_repaint()
+                }
+            }
+            7 => {
+                self.clock = Instant::now();
+                self.log("load", self.n);
+                e.load(vec![self.dir.join(format!("clip-{}.mp4", self.n))], false);
+                self.stage = 8;
+            }
+            8 if e.ready() => {
+                self.log("export", self.n);
+                e.export();
+                self.stage = 9;
+            }
+            9 if !e.busy => {
+                let output = self.dir.join(format!("clip-{}-vidcord.mp4", self.n));
+                if !output.is_file() {
+                    self.log("failed", self.n);
+                    panic!("export failed: {:?}", e.notice)
+                }
+                self.log("finished", self.n);
+                if self.n == 3 {
+                    self.stage = 10;
+                    e.app.1.send_viewport_cmd(egui::ViewportCommand::Close)
+                } else {
+                    self.n += 1;
+                    self.stage = 7;
+                    self.delay(e, 150)
+                }
+            }
+            _ => {}
+        }
+    }
+}

@@ -1,0 +1,442 @@
+use crate::{
+    compression::{self, BatchCompressItem, CompressOptions},
+    events::{AppHandle, Event},
+    ffmpeg,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+pub const MODES: [&str; 5] = ["Compress", "Advanced", "Lossless Trim", "GIF", "Batch"];
+pub const TARGETS: [&str; 5] = [
+    "20MB · 480p",
+    "50MB · 720p",
+    "100MB · 1080p",
+    "500MB · native res",
+    "1GB · native res",
+];
+pub const CROPS: [&str; 8] = ["Off", "16:9", "1:1", "9:16", "4:3", "3:4", "4:5", "5:4"];
+pub const RES: [&str; 6] = ["Native", "4K", "1440p", "1080p", "720p", "480p"];
+pub const VIDEO: [&str; 8] = ["avi", "flv", "mkv", "mov", "mp4", "webm", "wmv", "m4v"];
+#[derive(PartialEq, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Profile {
+    pub target: usize,
+    pub crop: usize,
+    pub fps: usize,
+    pub encoder: String,
+    pub size: String,
+    pub resolution: usize,
+    pub advanced_fps: String,
+    pub advanced_encoder: String,
+    pub mute: bool,
+    pub normalize: bool,
+    pub merge: bool,
+    pub format: usize,
+    pub gif_size: usize,
+    pub gif_fps: usize,
+    pub destination: usize,
+    pub folder: PathBuf,
+    pub action: usize,
+    pub close: bool,
+}
+impl Default for Profile {
+    fn default() -> Self {
+        Self {
+            target: 0,
+            crop: 0,
+            fps: 0,
+            encoder: String::new(),
+            size: String::new(),
+            resolution: 0,
+            advanced_fps: String::new(),
+            advanced_encoder: "libx264".into(),
+            mute: false,
+            normalize: false,
+            merge: true,
+            format: 0,
+            gif_size: 0,
+            gif_fps: 0,
+            destination: 0,
+            folder: PathBuf::new(),
+            action: 0,
+            close: false,
+        }
+    }
+}
+impl Profile {
+    pub fn valid(&self) -> bool {
+        self.target < 5
+            && self.crop < 8
+            && self.fps < 4
+            && self.resolution < 6
+            && self.format < 2
+            && self.gif_size < 3
+            && self.gif_fps < 3
+            && self.destination < 4
+            && self.action < 3
+    }
+    pub fn folder_for(&self, source: &Path) -> Option<PathBuf> {
+        match self.destination {
+            0 => dirs::download_dir().or_else(dirs::home_dir),
+            1 => source.parent().map(Path::to_owned),
+            3 if self.folder.is_dir() => Some(self.folder.clone()),
+            _ => None,
+        }
+    }
+    pub fn extension(&self, mode: usize) -> &str {
+        if mode == 3 {
+            ["gif", "webp"][self.format]
+        } else {
+            "mp4"
+        }
+    }
+}
+#[derive(Clone)]
+pub struct Clip {
+    pub path: PathBuf,
+    pub data: Arc<Value>,
+    pub duration: f64,
+    pub start: f64,
+    pub end: f64,
+    pub tracks: Vec<usize>,
+    pub keys: Option<Arc<Value>>,
+    pub history: Vec<(f64, f64)>,
+    pub redo: Vec<(f64, f64)>,
+}
+impl Clip {
+    pub fn new(path: PathBuf, data: Arc<Value>) -> Self {
+        let duration = data["duration"].as_f64().unwrap_or_default();
+        let tracks = (0..data["audio_tracks"].as_array().map_or(0, Vec::len)).collect();
+        Self {
+            path,
+            data,
+            duration,
+            start: 0.,
+            end: duration,
+            tracks,
+            keys: None,
+            history: vec![],
+            redo: vec![],
+        }
+    }
+    pub fn name(&self) -> &str {
+        self.path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Video")
+    }
+    pub fn fps(&self) -> f64 {
+        self.data["frame_rate"]
+            .as_f64()
+            .filter(|v| *v > 0.)
+            .unwrap_or(30.)
+    }
+    pub fn dimensions(&self) -> (f64, f64) {
+        let dim = |k: &str| self.data[k].as_f64().unwrap_or(1.).max(1.);
+        (dim("display_width"), dim("display_height"))
+    }
+    pub fn trim(&mut self, a: f64, b: f64, lossless: bool) {
+        let (mut a, mut b) = (a.max(0.), b.min(self.duration));
+        if lossless {
+            let Some(keys) = self
+                .keys
+                .as_ref()
+                .and_then(|x| x["keyframe_times"].as_array())
+            else {
+                return;
+            };
+            let left = keys.partition_point(|v| v.as_f64().unwrap_or(0.) <= a + 0.00001);
+            let right = keys.partition_point(|v| v.as_f64().unwrap_or(0.) < b - 0.00001);
+            a = left
+                .checked_sub(1)
+                .and_then(|i| keys[i].as_f64())
+                .unwrap_or(0.);
+            b = keys
+                .get(right)
+                .and_then(Value::as_f64)
+                .unwrap_or(self.duration)
+                .min(self.duration);
+        }
+        if a < b && (a, b) != (self.start, self.end) {
+            self.history.push((self.start, self.end));
+            if self.history.len() > 100 {
+                self.history.remove(0);
+            }
+            self.redo.clear();
+            self.start = a;
+            self.end = b;
+        }
+    }
+    pub fn options(
+        &self,
+        p: &Profile,
+        mode: usize,
+        automatic: &str,
+        output: PathBuf,
+    ) -> Result<CompressOptions, String> {
+        let lossless = mode == 2;
+        let gif = mode == 3;
+        if lossless && self.keys.is_none() {
+            return Err("Waiting for keyframes".into());
+        }
+        let number = |s: &str| -> Result<Option<f64>, String> {
+            if s.trim().is_empty() {
+                Ok(None)
+            } else {
+                s.trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite() && *v > 0.)
+                    .map(Some)
+                    .ok_or("Enter a positive number".into())
+            }
+        };
+        let (target, height, fps, encoder) = match mode {
+            1 => (
+                number(&p.size)?,
+                [0., 2160., 1440., 1080., 720., 480.][p.resolution],
+                number(&p.advanced_fps)?,
+                p.advanced_encoder.as_str(),
+            ),
+            2 => (None, 0., None, automatic),
+            3 => (
+                Some([5., 10., 20.][p.gif_size]),
+                [360., 480., 720.][p.gif_size],
+                Some([15., 30., 50.][p.gif_fps]),
+                ["gif", "libwebp_anim"][p.format],
+            ),
+            _ => (
+                Some([20., 50., 100., 500., 1024.][p.target]),
+                [480., 720., 1080., 0., 0.][p.target],
+                [None, Some(24.), Some(30.), Some(60.)][p.fps].filter(|v| *v <= self.fps()),
+                if p.encoder.is_empty() {
+                    automatic
+                } else {
+                    &p.encoder
+                },
+            ),
+        };
+        let (mut w, mut h) = self.dimensions();
+        let crop = (!lossless && p.crop != 0).then(|| CROPS[p.crop].to_owned());
+        if let Some((a, b)) = crop.as_ref().and_then(|s| s.split_once(':')) {
+            let ratio = a.parse::<f64>().unwrap() / b.parse::<f64>().unwrap();
+            w = w.min(h * ratio);
+            h = h.min(w / ratio);
+        }
+        let side = if mode == 1 { w.min(h) } else { h };
+        let even = |x: f64| ((x * height / side / 2.).round() as u32).max(1) * 2;
+        let scale = (height > 0. && side > height).then(|| format!("{}:{}", even(w), even(h)));
+        let source = self.data["bitrate"]
+            .as_u64()
+            .filter(|v| *v > 0)
+            .map(|v| v as u32);
+        let silent = gif || p.mute || self.tracks.is_empty();
+        let audio = if silent {
+            0
+        } else if p.merge {
+            128
+        } else {
+            128 * self.tracks.len()
+        };
+        let budget = target
+            .map(|mb| (mb * 8192. / (self.end - self.start) - audio as f64).max(100.) as u32)
+            .unwrap_or(source.unwrap_or(4000));
+        let field = |s: &str| self.data[s].as_str().map(str::to_owned);
+        let fallback = self
+            .keys
+            .as_ref()
+            .filter(|_| lossless)
+            .and_then(|k| k["source_container_extension"].as_str())
+            .filter(|x| VIDEO.contains(x) && *x != "mp4")
+            .map(|ext| {
+                unique(
+                    &self.path,
+                    output.parent().unwrap(),
+                    ext,
+                    &mut HashSet::new(),
+                )
+                .to_string_lossy()
+                .into_owned()
+            });
+        Ok(CompressOptions {
+            input_path: self.path.to_string_lossy().into_owned(),
+            output_path: output.to_string_lossy().into_owned(),
+            encoder: encoder.into(),
+            video_bitrate_k: budget.min(source.unwrap_or(u32::MAX)).max(100),
+            source_video_bitrate_k: source,
+            target_size_mb: target,
+            start_time: self.start,
+            end_time: self.end,
+            remove_audio: silent,
+            audio_track_indices: (!silent && !lossless).then(|| self.tracks.clone()),
+            audio_normalize: Some(!silent && !lossless && p.normalize),
+            audio_merge_tracks: Some(p.merge),
+            crop_aspect_ratio: crop,
+            output_fps: fps,
+            source_fps: Some(self.fps()),
+            scale_filter: scale,
+            source_width: self.data["width"].as_u64().map(|n| n as u32),
+            source_height: self.data["height"].as_u64().map(|n| n as u32),
+            source_pix_fmt: field("pix_fmt"),
+            source_color_transfer: field("color_transfer"),
+            vaapi_device: if encoder.ends_with("_vaapi") {
+                ffmpeg::find_vaapi_device()
+            } else {
+                None
+            },
+            gif_mode: gif,
+            gif_output_format: gif.then(|| p.extension(mode).into()),
+            lossless_trim: lossless,
+            fallback_output_path: fallback,
+            fallback_target_size_mb: None,
+        })
+    }
+}
+pub fn unique(src: &Path, dir: &Path, ext: &str, reserved: &mut HashSet<PathBuf>) -> PathBuf {
+    let stem = src.file_stem().unwrap_or_default().to_string_lossy();
+    for n in 0.. {
+        let suffix = if n == 0 {
+            String::new()
+        } else {
+            format!("-{n}")
+        };
+        let path = dir.join(format!("{stem}-vidcord{suffix}.{ext}"));
+        if !path.exists() && reserved.insert(path.clone()) {
+            return path;
+        }
+    }
+    unreachable!()
+}
+pub fn scan(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut files = vec![];
+    let mut seen = HashSet::new();
+    let mut remaining = 100_000usize;
+    while let Some(path) = paths.pop() {
+        if remaining == 0 {
+            break;
+        }
+        remaining -= 1;
+        if path.is_symlink() || !seen.insert(path.clone()) {
+            continue;
+        }
+        if path.is_dir() {
+            if let Ok(entries) = path.read_dir() {
+                paths.extend(
+                    entries
+                        .flatten()
+                        .take(remaining.saturating_sub(paths.len()))
+                        .map(|e| e.path()),
+                );
+            }
+        } else if path.is_file()
+            && path
+                .extension()
+                .is_some_and(|ext| VIDEO.iter().any(|v| ext.eq_ignore_ascii_case(v)))
+        {
+            files.push(path)
+        }
+    }
+    files.reverse();
+    files
+}
+pub fn import(handle: AppHandle, paths: Vec<PathBuf>, latest: bool) -> u64 {
+    let generation = ffmpeg::start_probe_generation();
+    std::thread::spawn(move || {
+        ffmpeg::cancel_superseded_probe_jobs(generation);
+        let mut files = scan(paths);
+        if latest {
+            files = files
+                .into_iter()
+                .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
+                .into_iter()
+                .collect();
+        }
+        let mut error = String::new();
+        let mut clips = vec![];
+        for path in files {
+            match ffmpeg::probe_video(&path.to_string_lossy(), generation) {
+                Ok(data) if data["duration"].as_f64().is_some_and(|d| d > 0.) => {
+                    clips.push((path, data))
+                }
+                Ok(_) => error = "No playable duration".into(),
+                Err(e) => {
+                    error = e.to_string();
+                    if error.contains("PROBE_CANCELLED") {
+                        return;
+                    }
+                }
+            }
+        }
+        if clips.is_empty() && error.is_empty() {
+            error = "No supported videos found".into()
+        }
+        handle.send(Event::Imported(generation, clips, error));
+    });
+    generation
+}
+pub async fn export(
+    app: AppHandle,
+    clips: Vec<Clip>,
+    mode: usize,
+    p: Profile,
+    auto: String,
+    mut cancel: tokio::sync::oneshot::Receiver<()>,
+) -> Result<Vec<PathBuf>, String> {
+    let items = tokio::task::spawn_blocking(move || {
+        let mut reserved = HashSet::new();
+        clips
+            .iter()
+            .enumerate()
+            .map(|(id, c)| {
+                let dir = p.folder_for(&c.path).ok_or("Choose an output folder")?;
+                let out = unique(&c.path, &dir, p.extension(mode), &mut reserved);
+                Ok(BatchCompressItem {
+                    id,
+                    opts: c.options(&p, mode, &auto, out)?,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if cancel.try_recv().is_ok() {
+        return Err("Cancelled".into());
+    }
+    let owner = app.clone();
+    let encode = async move {
+        if mode != 4 {
+            return compression::compress_video(
+                app,
+                items.into_iter().next().ok_or("No clip")?.opts,
+            )
+            .await
+            .map(|s| vec![s.into()]);
+        }
+        let payload = serde_json::to_value(compression::compress_batch(app, items).await?)
+            .map_err(|e| e.to_string())?;
+        if payload["success"] != true {
+            return Err(payload["message"].as_str().unwrap_or("Batch failed").into());
+        }
+        Ok(payload["results"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v["output_path"].as_str().map(PathBuf::from))
+            .collect())
+    };
+    tokio::pin!(encode);
+    // Only this job owns the cancellation receiver. Keep the export future
+    // alive until FFmpeg exits and the reservation guard has cleaned up.
+    tokio::select! {
+    result=&mut encode=>result,
+    _=&mut cancel=>{
+    if compression::cancel_compression(owner).await {return encode.await}
+    Err("Cancelled".into())
+    }
+    }
+}

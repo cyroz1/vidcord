@@ -1,0 +1,520 @@
+use crate::{
+    compression,
+    events::{AppHandle, Event},
+    ffmpeg,
+    media::{self, Clip, Profile},
+    preview::Preview,
+};
+use egui::{Context, ViewportCommand};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::mpsc::{self, Receiver},
+    time::{Duration, Instant},
+};
+
+#[derive(Default, PartialEq, Serialize, Deserialize, Clone)]
+pub struct Preferences {
+    pub current: Profile,
+    pub presets: BTreeMap<String, Profile>,
+}
+impl Preferences {
+    fn path() -> Option<PathBuf> {
+        if cfg!(any(test, feature = "e2e")) {
+            return None;
+        }
+        Some(dirs::config_dir()?.join("vidcord-native/settings.json"))
+    }
+    fn load() -> Self {
+        Self::path()
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|b| serde_json::from_slice::<Self>(&b).ok())
+            .filter(|v| v.current.valid() && v.presets.values().all(Profile::valid))
+            .unwrap_or_default()
+    }
+    fn save(&self) -> std::io::Result<()> {
+        let Some(path) = Self::path() else {
+            return Ok(());
+        };
+        let dir = path.parent().unwrap();
+        std::fs::create_dir_all(dir)?;
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        serde_json::to_writer(file.as_file_mut(), self)?;
+        file.as_file().sync_all()?;
+        file.persist(path)?;
+        Ok(())
+    }
+}
+pub struct Editor {
+    pub app: AppHandle,
+    rx: Receiver<Event>,
+    runtime: tokio::runtime::Runtime,
+    pub prefs: Preferences,
+    saved: Preferences,
+    pub clips: Vec<Clip>,
+    pub index: usize,
+    pub mode: usize,
+    pub preview: Preview,
+    pub encoders: Vec<(String, String)>,
+    pub auto: String,
+    pub importing: bool,
+    generation: u64,
+    key_request: u64,
+    pub loading_keys: bool,
+    pub busy: bool,
+    job: Option<tokio::task::JoinHandle<()>>,
+    cancel_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    pub cancelling: bool,
+    pub progress: f32,
+    pub status: String,
+    pub notice: Option<(String, Instant)>,
+    pub panel: String,
+    pub name: String,
+    pub zoom: f64,
+    pub snap: f64,
+    pub repeat: bool,
+    pub drag: usize,
+    pub hover_time: Option<f64>,
+    pub drag_origin: Option<(f64, f64)>,
+    pub last_seek: Option<Instant>,
+    pub dialog_info: String,
+    pub clipboard: Option<arboard::Clipboard>,
+    pub staging: Option<tempfile::TempDir>,
+    #[cfg(feature = "e2e")]
+    pub bench: Option<crate::bench::Bench>,
+}
+impl Editor {
+    pub fn new(ctx: Context) -> Self {
+        crate::ui::setup(&ctx);
+        let (tx, rx) = mpsc::channel();
+        let app = AppHandle(tx, ctx.clone());
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let handle = app.clone();
+        runtime.spawn_blocking(move || {
+            let result = ffmpeg::get_available_encoders();
+            let auto = result
+                .encoders
+                .iter()
+                .find(|(k, _)| k.starts_with("h264_") && result.auto_selectable.contains(k))
+                .map(|x| x.0.clone())
+                .unwrap_or("libx264".into());
+            handle.send(Event::Encoders(result.encoders, auto));
+            if result.ffmpeg_missing {
+                handle.send(Event::Message(
+                    "Install FFmpeg and FFprobe, then restart vidcord".into(),
+                ))
+            }
+        });
+        let prefs = Preferences::load();
+        let mut editor = Self {
+            app,
+            rx,
+            runtime,
+            saved: prefs.clone(),
+            prefs,
+            clips: vec![],
+            index: 0,
+            mode: 0,
+            preview: Preview::default(),
+            encoders: vec![("libx264".into(), "CPU (libx264)".into())],
+            auto: "libx264".into(),
+            importing: false,
+            generation: 0,
+            key_request: 0,
+            loading_keys: false,
+            busy: false,
+            job: None,
+            cancel_tx: None,
+            cancelling: false,
+            progress: 0.,
+            status: String::new(),
+            notice: None,
+            panel: String::new(),
+            name: String::new(),
+            zoom: 1.,
+            snap: 0.,
+            repeat: false,
+            drag: 0,
+            hover_time: None,
+            drag_origin: None,
+            last_seek: None,
+            dialog_info: String::new(),
+            clipboard: None,
+            staging: None,
+            #[cfg(feature = "e2e")]
+            bench: crate::bench::Bench::new(),
+        };
+        editor.preview.sound = !cfg!(test);
+        let paths = std::env::args_os()
+            .skip(1)
+            .map(PathBuf::from)
+            .collect::<Vec<_>>();
+        if !cfg!(test) && !paths.is_empty() {
+            editor.load(paths, false)
+        }
+        editor
+    }
+    pub fn encoder_info(&mut self) {
+        self.panel = "Encoders".into();
+        self.dialog_info = "Loading…".into();
+        let app = self.app.clone();
+        self.runtime.spawn_blocking(move || {
+            app.send(Event::Info(
+                crate::ffmpeg::get_or_discover_encoder_listing().unwrap_or_else(|e| e),
+            ))
+        });
+    }
+    pub fn message(&mut self, text: impl Into<String>) {
+        self.notice = Some((text.into(), Instant::now()));
+        let ctx = self.app.1.clone();
+        self.runtime.spawn(async move {
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            ctx.request_repaint()
+        });
+    }
+    pub fn load(&mut self, paths: Vec<PathBuf>, latest: bool) {
+        if paths.is_empty() || self.busy {
+            return;
+        }
+        self.preview.stop();
+        self.cancel_keys();
+        self.notice = None;
+        self.generation = media::import(self.app.clone(), paths, latest);
+        self.importing = true;
+    }
+    pub fn seek(&mut self, t: f64, play: bool) {
+        if let Some(c) = self.clips.get(self.index) {
+            self.preview
+                .request(&self.app.1, c, t, play, !self.prefs.current.mute)
+        }
+    }
+    pub fn toggle(&mut self) {
+        if self.preview.playing {
+            self.preview.stop()
+        } else if let Some(c) = self.clips.get(self.index) {
+            let t = self.preview.at;
+            self.seek(
+                if t < c.start || t >= c.end - 1. / c.fps() {
+                    c.start
+                } else {
+                    t
+                },
+                true,
+            )
+        }
+    }
+    pub fn switch(&mut self, index: usize) {
+        self.index = index;
+        self.zoom = 1.;
+        self.preview.reset();
+        self.drag = 0;
+        self.drag_origin = None;
+        self.hover_time = None;
+        if let Some(c) = self.clips.get(index) {
+            if self.mode != 4 {
+                self.seek(c.start, false)
+            }
+        }
+        self.check_keys();
+    }
+    pub fn change_mode(&mut self, mode: usize) {
+        if mode == self.mode || self.busy {
+            return;
+        }
+        let batch = self.mode == 4 || mode == 4;
+        self.mode = mode;
+        self.preview.stop();
+        self.notice = None;
+        if batch {
+            self.switch(self.index)
+        } else {
+            self.check_keys()
+        }
+    }
+    fn cancel_keys(&mut self) {
+        if self.loading_keys {
+            self.runtime
+                .spawn(compression::cancel_lossless_trim_probe(self.key_request));
+        }
+        self.key_request += 1;
+        self.loading_keys = false;
+    }
+    fn check_keys(&mut self) {
+        self.cancel_keys();
+        if self.mode != 2 {
+            return;
+        }
+        let Some(c) = self.clips.get_mut(self.index) else {
+            return;
+        };
+        if c.keys.is_some() {
+            c.trim(c.start, c.end, true);
+            return;
+        }
+        self.loading_keys = true;
+        let id = self.key_request;
+        let app = self.app.clone();
+        let path = c.path.to_string_lossy().into_owned();
+        self.runtime.spawn(async move {
+            let result = compression::get_lossless_trim_info(app.clone(), path, Some(id)).await;
+            app.send(Event::Keys(id, result))
+        });
+    }
+    pub fn ready(&self) -> bool {
+        !self.busy
+            && !self.importing
+            && !self.clips.is_empty()
+            && (self.mode != 2 || self.clips[self.index].keys.is_some())
+    }
+    pub fn export(&mut self) {
+        if !self.ready() {
+            return;
+        }
+        self.preview.stop();
+        self.notice = None;
+        let mut p = self.prefs.current.clone();
+        if p.destination == 2 {
+            match tempfile::Builder::new().prefix("vidcord-native-").tempdir() {
+                Ok(d) => {
+                    p.destination = 3;
+                    p.folder = d.path().to_owned();
+                    self.staging = Some(d)
+                }
+                Err(e) => {
+                    self.message(e.to_string());
+                    return;
+                }
+            }
+        }
+        let clips = if self.mode == 4 {
+            self.clips.clone()
+        } else {
+            vec![self.clips[self.index].clone()]
+        };
+        let app = self.app.clone();
+        let mode = self.mode;
+        let auto = self.auto.clone();
+        self.busy = true;
+        self.progress = 0.;
+        self.status = "Preparing…".into();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.cancel_tx = Some(tx);
+        self.job = Some(self.runtime.spawn(async move {
+            let result = media::export(app.clone(), clips, mode, p, auto, rx).await;
+            app.send(Event::Finished(result));
+        }));
+    }
+    pub fn cancel(&mut self) {
+        if !self.busy || self.cancelling {
+            return;
+        }
+        self.cancelling = true;
+        self.status = "Cancelling…".into();
+        if let Some(tx) = self.cancel_tx.take() {
+            let _ = tx.send(());
+        }
+    }
+    fn finish(&mut self, result: Result<Vec<PathBuf>, String>) {
+        self.job = None;
+        self.cancel_tx = None;
+        self.busy = false;
+        self.cancelling = false;
+        let staging = self.staging.take();
+        let mut paths = match result {
+            Ok(v) => v,
+            Err(e) => {
+                self.message(e);
+                return;
+            }
+        };
+        if staging.is_some() {
+            for path in &mut paths {
+                let Some(dest) = rfd::FileDialog::new()
+                    .set_file_name(path.file_name().unwrap_or_default().to_string_lossy())
+                    .save_file()
+                else {
+                    self.message("Save cancelled");
+                    return;
+                };
+                let publish = || -> std::io::Result<()> {
+                    let mut file = tempfile::NamedTempFile::new_in(dest.parent().unwrap())?;
+                    std::io::copy(&mut std::fs::File::open(&path)?, file.as_file_mut())?;
+                    file.as_file().sync_all()?;
+                    file.persist(&dest)?;
+                    Ok(())
+                };
+                if let Err(e) = publish() {
+                    self.message(format!("Save failed — {e}"));
+                    return;
+                }
+                *path = dest;
+            }
+        }
+        if paths.is_empty() {
+            self.message("No output produced");
+            return;
+        }
+        let action = self.prefs.current.action;
+        if action == 1 || (action == 0 && self.copy_files(&paths).is_err()) {
+            if let Some(dir) = paths[0].parent() {
+                let _ = open::that_detached(dir);
+            }
+        }
+        self.message(format!(
+            "Saved {}",
+            if paths.len() == 1 {
+                paths[0]
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            } else {
+                format!("{} videos", paths.len())
+            }
+        ));
+        if self.prefs.current.close {
+            self.app.1.send_viewport_cmd(ViewportCommand::Close)
+        }
+    }
+    fn copy_files(&mut self, paths: &[PathBuf]) -> Result<(), arboard::Error> {
+        let mut cb = arboard::Clipboard::new()?;
+        cb.set().file_list(paths)?;
+        self.clipboard = Some(cb);
+        Ok(())
+    }
+    pub fn paste(&mut self) {
+        match arboard::Clipboard::new().and_then(|mut cb| cb.get().file_list()) {
+            Ok(paths) => self.load(paths, false),
+            Err(_) => self.message("Copy a video file first"),
+        }
+    }
+    pub fn snapshot(&mut self, copy: bool) {
+        let Some(c) = self.clips.get(self.index).cloned() else {
+            return;
+        };
+        let out = if copy {
+            None
+        } else {
+            let Some(path) = rfd::FileDialog::new()
+                .set_file_name("frame.png")
+                .save_file()
+            else {
+                return;
+            };
+            Some(path)
+        };
+        let app = self.app.clone();
+        let at = self.preview.at;
+        self.runtime.spawn_blocking(move || {
+            let capture = || -> Result<String, String> {
+                let bytes = crate::preview::snapshot(&c, at)?;
+                if let Some(path) = out {
+                    std::fs::write(path, bytes).map_err(|e| e.to_string())?;
+                    Ok("Saved frame".into())
+                } else {
+                    let img = image::load_from_memory(&bytes)
+                        .map_err(|e| e.to_string())?
+                        .into_rgba8();
+                    let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+                    cb.set_image(arboard::ImageData {
+                        width: img.width() as usize,
+                        height: img.height() as usize,
+                        bytes: img.into_raw().into(),
+                    })
+                    .map_err(|e| e.to_string())?;
+                    Ok("Copied frame".into())
+                }
+            };
+            app.send(Event::Message(capture().unwrap_or_else(|e| e)))
+        });
+    }
+    pub fn tick(&mut self) {
+        while let Ok(event) = self.rx.try_recv() {
+            match event {
+                Event::Encoders(items, auto) => {
+                    self.encoders = items;
+                    self.auto = auto
+                }
+                Event::Imported(id, items, msg) if id == self.generation => {
+                    self.importing = false;
+                    if !items.is_empty() {
+                        if self.mode != 4 {
+                            self.clips.clear()
+                        }
+                        for (path, data) in items {
+                            if !self.clips.iter().any(|c| c.path == path) {
+                                self.clips.push(Clip::new(path, data))
+                            }
+                        }
+                        if self.clips.len() > 1 {
+                            self.mode = 4
+                        }
+                        self.switch(0);
+                    }
+                    if !msg.is_empty() {
+                        self.message(msg)
+                    }
+                }
+                Event::Keys(id, result) if id == self.key_request => {
+                    self.loading_keys = false;
+                    match result {
+                        Ok(keys) => {
+                            let c = &mut self.clips[self.index];
+                            c.keys = Some(keys);
+                            c.trim(c.start, c.end, true)
+                        }
+                        Err(e) => self.message(e),
+                    }
+                }
+                Event::Progress(p) => {
+                    self.progress = p["percent"].as_f64().unwrap_or_default() as f32;
+                    if !self.cancelling {
+                        self.status = format!(
+                            "{}   {}",
+                            p["status"].as_str().unwrap_or_default(),
+                            p["eta"].as_str().unwrap_or_default()
+                        )
+                    }
+                }
+                Event::Finished(result) => self.finish(result),
+                Event::Message(text) => self.message(text),
+                Event::Info(info) => self.dialog_info = info,
+                _ => {}
+            }
+        }
+        if let Some(c) = self.clips.get(self.index) {
+            let was = self.preview.playing;
+            self.preview.poll(&self.app.1, c);
+            if was && !self.preview.playing && self.repeat && !self.preview.error {
+                self.seek(c.start, true)
+            }
+        }
+        #[cfg(feature = "e2e")]
+        if let Some(mut bench) = self.bench.take() {
+            bench.tick(self);
+            self.bench = Some(bench)
+        }
+    }
+}
+impl Drop for Editor {
+    fn drop(&mut self) {
+        self.preview.stop();
+        if self.busy {
+            self.cancel();
+            if let Some(job) = self.job.take() {
+                let _ = self.runtime.block_on(job);
+            }
+        }
+        if self.saved != self.prefs {
+            if let Err(e) = self.prefs.save() {
+                crate::log::vidcord_log(&format!("Settings save failed: {e}"))
+            }
+        }
+        crate::log::flush_log();
+    }
+}

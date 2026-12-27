@@ -1,0 +1,82 @@
+"""Run the instrumented native window on a local 24s 1080p fixture. Requires psutil."""
+import csv
+import json
+import os
+from pathlib import Path
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+import psutil
+
+
+def run(binary, fixture):
+    with tempfile.TemporaryDirectory(prefix="vidcord-perf-") as root:
+        work = Path(root)
+        for index in range(4):
+            shutil.copyfile(fixture, work / f"clip-{index}.mp4")
+        env = dict(os.environ, VIDCORD_BENCH_DIR=root)
+        started = time.time_ns() // 1_000_000
+        proc = subprocess.Popen([binary], env=env)
+        samples = []
+        parent = psutil.Process(proc.pid)
+        try:
+            while proc.poll() is None:
+                if time.time() - started / 1000 > 90:
+                    raise TimeoutError("native harness stalled")
+                processes = {}
+                try:
+                    for child in [parent, *parent.children(recursive=True)]:
+                        try:
+                            with child.oneshot():
+                                cpu = child.cpu_times()
+                                processes[child.pid] = (cpu.user + cpu.system, child.memory_info().rss)
+                        except psutil.Error:
+                            pass
+                except psutil.Error:
+                    pass
+                if processes:
+                    samples.append((time.time_ns() // 1_000_000, processes))
+                time.sleep(0.08)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        with (work / "events.csv").open() as events:
+            rows = list(csv.reader(events))
+        if proc.returncode or not rows or rows[-1][1] != "finished":
+            raise RuntimeError(rows[-4:])
+        for output in work.glob("*-vidcord.mp4"):
+            streams = json.loads(subprocess.check_output([
+                "ffprobe", "-v", "error", "-show_streams", "-of", "json", output
+            ]))["streams"]
+            assert any(s["codec_type"] == "audio" for s in streams)
+            video = next(s for s in streams if s["codec_type"] == "video")
+            assert video["height"] == 480 and int(video["nb_frames"]) == 720, video
+            print(output.name, output.stat().st_size, video["tags"].get("encoder"))
+        assert len(list(work.glob("*-vidcord.mp4"))) == 3
+        print("startup_ms", int(rows[0][0]) - started)
+        print("frames", next(r[3] for r in rows if r[1] == "pause"))
+        for phase in ("preview", "first_frame", "repeat_seek", "fresh_seek", "export", "finished"):
+            values = [float(row[2]) for row in rows if row[1] == phase]
+            print(phase, "median_ms", statistics.median(values), "samples", values)
+        def stamp(name):
+            return int(next(r[0] for r in rows if r[1] == name))
+        for a, b, settle in [("ready", "import", 2200), ("preview", "play", 200),
+                             ("play", "pause", 0), ("pause", "load", 0),
+                             ("load", "finished", 0)]:
+            window = [(t, p) for t, p in samples if stamp(a) + settle <= t < stamp(b)]
+            memory = [sum(rss for _, rss in p.values()) / 2**20 for _, p in window]
+            cpu = sum(max(0, v[0] - before.get(pid, v)[0])
+                      for (_, before), (_, after) in zip(window, window[1:])
+                      for pid, v in after.items())
+            elapsed = (window[-1][0] - window[0][0]) / 1000
+            print(a, "median_peak_MiB", round(statistics.median(memory), 1), round(max(memory), 1),
+                  "CPU_pct", round(100 * cpu / elapsed / psutil.cpu_count(), 3))
+
+
+if __name__ == "__main__":
+    run(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())

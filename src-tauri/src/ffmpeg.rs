@@ -8,6 +8,7 @@ use std::time::Duration;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::time::Instant;
 
+#[path = "ffmpeg/encoders.rs"]
 mod encoders;
 
 pub use encoders::{
