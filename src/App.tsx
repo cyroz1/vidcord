@@ -3922,6 +3922,7 @@ export default function App() {
       const wrap = trimWrapRef.current;
       if (!wrap || !probeData || duration <= 0) return;
       const rect = wrap.getBoundingClientRect();
+      if (rect.width <= 0) return;
       const fraction = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
       const viewVal = viewStartVal + fraction * (viewEndVal - viewStartVal);
       const time = Math.max(0, Math.min((viewVal / SLIDER_MAX) * duration, duration));

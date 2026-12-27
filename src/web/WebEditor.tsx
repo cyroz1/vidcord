@@ -1,5 +1,5 @@
 import PreviewCrop from "../components/PreviewCrop";
-import { capturePreviewFrameDataUrl } from "../previewFrame";
+import { drawPausedFrame } from "../previewFrame";
 import {
   useCallback,
   useEffect,
@@ -328,7 +328,7 @@ export default function WebEditor({
   const [losslessKeyframesLoading, setLosslessKeyframesLoading] = useState(false);
   const [losslessKeyframeError, setLosslessKeyframeError] = useState<string | null>(null);
   const [previewPlaying, setPreviewPlaying] = useState(false);
-  const [pausedFrameDataUrl, setPausedFrameDataUrl] = useState<string | null>(null);
+  const pausedFrameRef = useRef<HTMLCanvasElement>(null);
   const [loopPlayback, setLoopPlayback] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -561,7 +561,7 @@ export default function WebEditor({
       setPreviewUrl(null);
       setPreviewFrameReady(false);
       pendingPreviewSeekRef.current = null;
-      setPausedFrameDataUrl(null);
+      if (pausedFrameRef.current) pausedFrameRef.current.hidden = true;
       setPreviewError(null);
       setMetadata(null);
       setMetadataLoading(false);
@@ -576,7 +576,7 @@ export default function WebEditor({
     setPreviewUrl(url);
     setPreviewFrameReady(false);
     pendingPreviewSeekRef.current = null;
-    setPausedFrameDataUrl(null);
+    if (pausedFrameRef.current) pausedFrameRef.current.hidden = true;
     setPreviewError(null);
     setMetadata(null);
     setMetadataLoading(true);
@@ -925,7 +925,6 @@ export default function WebEditor({
 
   const seekTo = useCallback(
     (time: number) => {
-      setPausedFrameDataUrl(null);
       const next = Math.max(0, Math.min(time, duration));
       if (previewUrl) {
         pendingPreviewSeekRef.current = { source: previewUrl, time: next };
@@ -949,6 +948,7 @@ export default function WebEditor({
                 video.videoHeight > 0
             );
           } else {
+            if (pausedFrameRef.current) pausedFrameRef.current.hidden = true;
             video.currentTime = next;
           }
         } catch {
@@ -1016,8 +1016,7 @@ export default function WebEditor({
   const capturePausedPreviewFrame = useCallback(() => {
     const video = videoRef.current;
     if (!video || video.currentSrc !== previewUrl) return;
-    const frame = capturePreviewFrameDataUrl(video);
-    if (frame) setPausedFrameDataUrl(frame);
+    if (pausedFrameRef.current) drawPausedFrame(video, pausedFrameRef.current);
   }, [previewUrl]);
 
   const snapTrimRange = useCallback(
@@ -1303,6 +1302,7 @@ export default function WebEditor({
                   exportUiStatusRef.current?.index !== index;
                 if (
                   statusChanged ||
+                  segment?.firstSpeed ||
                   now - exportUiUpdatedAtRef.current >= 100 ||
                   passProgress >= 1
                 ) {
@@ -2089,7 +2089,6 @@ export default function WebEditor({
                             onTimeUpdate={handleVideoTimeUpdate}
                             onSeeking={() => setPreviewFrameReady(false)}
                             onSeeked={(event) => {
-                              syncPreviewFrameReady(event.currentTarget);
                               handleVideoTimeUpdate(event);
                               if (!previewPlaying) capturePausedPreviewFrame();
                             }}
@@ -2112,7 +2111,7 @@ export default function WebEditor({
                             }}
                             onEmptied={() => setPreviewFrameReady(false)}
                             onPlay={() => {
-                              setPausedFrameDataUrl(null);
+                              if (pausedFrameRef.current) pausedFrameRef.current.hidden = true;
                               setPreviewPlaying(true);
                             }}
                             onPause={() => {
@@ -2139,14 +2138,12 @@ export default function WebEditor({
                               }
                             }}
                           />
-                          {!previewPlaying && pausedFrameDataUrl && (
-                            <img
-                              className="web-preview-paused-frame"
-                              src={pausedFrameDataUrl}
-                              alt=""
-                              aria-hidden="true"
-                            />
-                          )}
+                          <canvas
+                            ref={pausedFrameRef}
+                            hidden
+                            className="web-preview-paused-frame"
+                            aria-hidden="true"
+                          />
                         </PreviewCrop>
                         {metadata && (
                           <button

@@ -15,7 +15,7 @@ on:
       - "scripts/build-web-site.mjs"
       - "scripts/check-site-generated.mjs"
       - "site/**"
-      - ".github/workflows/**"
+      - ".github/workflows/site-build.yml"
   pull_request:
     branches: [main, "[0-9]+.[0-9]+"]
     paths:
@@ -28,7 +28,7 @@ on:
       - "scripts/build-web-site.mjs"
       - "scripts/check-site-generated.mjs"
       - "site/**"
-      - ".github/workflows/**"
+      - ".github/workflows/site-build.yml"
   workflow_dispatch:
 
 concurrency:
@@ -66,6 +66,11 @@ jobs:
         run: |
           status=0
           git diff --exit-code -- site ':(exclude)site/assets/ffmpeg-core-*.wasm.gz' || status=1
+          # git diff omits newly generated files that were never committed.
+          if [ -n "$(git ls-files --others --exclude-standard -- site)" ]; then
+            git ls-files --others --exclude-standard -- site
+            status=1
+          fi
           node scripts/check-site-generated.mjs || status=1
           if [ "$status" -ne 0 ]; then
             if [ "$PARITY_BLOCKING" = "true" ]; then

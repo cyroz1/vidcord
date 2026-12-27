@@ -9,19 +9,22 @@ on:
     branches: [main, "[0-9]+.[0-9]+"]
     paths:
       # E2E only: app source, the specs, and the runners. Docs, site-only,
-      # and repo-metadata pushes skip the 3 full Tauri builds.
+      # and repo-metadata pushes skip the desktop builds.
       - "src/**"
       - "src-tauri/**"
       - "index.html"
       - "public/**"
       - "e2e/**"
       - "scripts/e2e/**"
+      - "scripts/prune-desktop-dist.mjs"
+      - "scripts/build-web-site.mjs"
       - "package.json"
       - "package-lock.json"
       - "vite.config.ts"
+      - "scripts/build-desktop.mjs"
       - "vitest.config.ts"
       - "tsconfig.json"
-      - ".github/workflows/**"
+      - ".github/workflows/e2e.yml"
   pull_request:
     branches: [main, "[0-9]+.[0-9]+"]
     paths:
@@ -31,12 +34,15 @@ on:
       - "public/**"
       - "e2e/**"
       - "scripts/e2e/**"
+      - "scripts/prune-desktop-dist.mjs"
+      - "scripts/build-web-site.mjs"
       - "package.json"
       - "package-lock.json"
       - "vite.config.ts"
+      - "scripts/build-desktop.mjs"
       - "vitest.config.ts"
       - "tsconfig.json"
-      - ".github/workflows/**"
+      - ".github/workflows/e2e.yml"
   workflow_dispatch:
 
 concurrency:

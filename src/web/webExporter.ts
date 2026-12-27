@@ -46,6 +46,7 @@ export type ExportProgressSegment = {
   end: number;
   detail?: string;
   measured?: boolean;
+  firstSpeed?: boolean;
 };
 
 export type ExportProgressHandler = (
@@ -102,6 +103,7 @@ function operationProgressHandler(
   let lastProgress = 0;
   let lastDetail = "";
   let lastDetailAt = 0;
+  let reportedSpeed = false;
   return ({ progress, time, frame, speed, bytes, stage }) => {
     if (stage === "reading") {
       onProgress?.(end, "Reading encoder output…", { start, end });
@@ -120,7 +122,11 @@ function operationProgressHandler(
     // Rebuild it on the same cadence and reuse the previous string for
     // events inside the window.
     const now = Date.now();
-    if (now - lastDetailAt >= 100) {
+    // A raw timestamp may arrive just before the first full FFmpeg report.
+    // Surface that first speed reading even on very short encodes.
+    const firstSpeed = !reportedSpeed && !!speed && speed > 0 && !!frame && frame > 0;
+    if (firstSpeed || now - lastDetailAt >= 100) {
+      if (firstSpeed) reportedSpeed = true;
       lastDetailAt = now;
       const detail = [];
       if (Number.isFinite(time) && time >= 0) {
@@ -137,6 +143,7 @@ function operationProgressHandler(
       start,
       end,
       detail: lastDetail,
+      firstSpeed,
       measured: monotonicProgress > 0,
     });
   };

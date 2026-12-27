@@ -91,6 +91,32 @@ describe("browser encoder lifecycle", () => {
     expect(engine.isLoaded).toBe(true);
   });
 
+  it("bounds decoder, filter and x264 threads on high-core isolated hosts", async () => {
+    vi.stubGlobal("crossOriginIsolated", true);
+    vi.stubGlobal("navigator", { hardwareConcurrency: 32 });
+    const session = await engine.createSession(file);
+    await session.transcode(
+      (input) => ["-i", input, "-c:v", "libx264", "output.mp4"],
+      "output.mp4"
+    );
+    expect(currentFfmpeg().exec).toHaveBeenCalledWith([
+      "-filter_threads",
+      "4",
+      "-filter_complex_threads",
+      "4",
+      "-threads:v",
+      "4",
+      "-i",
+      "/input-1/input-1.mp4",
+      "-c:v",
+      "libx264",
+      "-threads:v",
+      "8",
+      "output.mp4",
+    ]);
+    await session.dispose();
+  });
+
   it("loads a transparently decoded response whose transfer length is smaller than its body", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       new Response(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]), {
@@ -438,6 +464,10 @@ describe("browser encoder lifecycle", () => {
         settled = true;
       }
     );
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    for (let i = 0; i < 1000; i++) callbacks.get("progress")?.({ progress: 0, time: i });
+    expect(timers).not.toHaveBeenCalled();
+    timers.mockRestore();
     // Nine minutes pass, but progress keeps arriving every three minutes.
     for (let i = 0; i < 3; i += 1) {
       await vi.advanceTimersByTimeAsync(3 * 60_000);

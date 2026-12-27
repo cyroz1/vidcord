@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "vite build && node scripts/prune-desktop-dist.mjs",
+    "build": "node scripts/build-desktop.mjs",
     "web:build": "node scripts/build-web-site.mjs",
     "bundle:check": "node scripts/check-bundle-size.mjs",
     "duplicates:report": "cargo tree --duplicates --manifest-path src-tauri/Cargo.toml",

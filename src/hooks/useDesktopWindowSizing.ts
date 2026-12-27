@@ -138,13 +138,15 @@ export function useDesktopWindowSizing(appRef: RefObject<HTMLDivElement>): void 
       dirty = false;
       try {
         syncSelectMeasures();
-        const [inner, outer, monitor, position] = await Promise.all([
-          nativeWindow.innerSize(),
+        const [outer, monitor, position] = await Promise.all([
           nativeWindow.outerSize().catch(() => null),
           currentMonitor().catch(() => null),
           nativeWindow.outerPosition().catch(() => null),
         ]);
         if (disposed || window.innerWidth <= 0) return;
+
+        const windowSize = outer ?? (await nativeWindow.innerSize());
+        if (disposed) return;
 
         // Native getters can include GTK client-side decorations even when
         // setSize targets the WebView. Calibrate from the last size request
@@ -152,11 +154,8 @@ export function useDesktopWindowSizing(appRef: RefObject<HTMLDivElement>): void 
         // setter use the same origin. CSS pixels also account for WebView zoom.
         const scale = window.devicePixelRatio || 1;
         if (lastApplied?.scale !== scale) lastApplied = null;
-        const chromeWidth = Math.max(0, (outer?.width ?? inner.width) - window.innerWidth * scale);
-        const chromeHeight = Math.max(
-          0,
-          (outer?.height ?? inner.height) - window.innerHeight * scale
-        );
+        const chromeWidth = Math.max(0, windowSize.width - window.innerWidth * scale);
+        const chromeHeight = Math.max(0, windowSize.height - window.innerHeight * scale);
         const availableWidth = monitor?.workArea.size.width || window.screen.availWidth * scale;
         const availableHeight = monitor?.workArea.size.height || window.screen.availHeight * scale;
         const tight = (availableHeight - chromeHeight) / scale < 420;
@@ -386,8 +385,14 @@ export function useDesktopWindowSizing(appRef: RefObject<HTMLDivElement>): void 
     app.addEventListener("input", onInput);
     app.addEventListener("change", onInput);
     document.fonts?.addEventListener("loadingdone", schedule);
+    // A drag can emit dozens of moves per second. Fit after it settles;
+    // DPI and viewport changes still schedule immediately.
+    let moveTimer: number | undefined;
     void nativeWindow
-      .onMoved(schedule)
+      .onMoved(() => {
+        window.clearTimeout(moveTimer);
+        moveTimer = window.setTimeout(schedule, 120);
+      })
       .then((unlisten) => {
         if (disposed) unlisten();
         else unlistenMove = unlisten;
@@ -415,6 +420,7 @@ export function useDesktopWindowSizing(appRef: RefObject<HTMLDivElement>): void 
       if (frame !== null) window.cancelAnimationFrame(frame);
       resizeObserver.disconnect();
       mutationObserver.disconnect();
+      window.clearTimeout(moveTimer);
       unlistenMove?.();
       unlistenScale?.();
       window.removeEventListener("resize", onResize);

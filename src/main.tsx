@@ -7,8 +7,8 @@ import "./index.css";
 const systemDarkMode = window.matchMedia("(prefers-color-scheme: dark)");
 const isTauri = "__TAURI_INTERNALS__" in window;
 const NativeApp = lazy(() => import("./App"));
-const BrowserApp = lazy(() => import("./web/WebApp"));
-const RootApp = isTauri ? NativeApp : BrowserApp;
+const RootApp =
+  import.meta.env.DESKTOP_ONLY || isTauri ? NativeApp : lazy(() => import("./web/WebApp"));
 
 function applyNativeWindowTheme(): void {
   if (!isTauri) return;

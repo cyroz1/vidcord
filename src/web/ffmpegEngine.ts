@@ -78,7 +78,7 @@ type EncoderCore = {
 };
 
 /**
- * The multithreaded core encodes with every available CPU core, but it
+ * The multithreaded core uses a pool of browser workers. It
  * needs SharedArrayBuffer, which browsers only expose on cross-origin
  * isolated pages (the hosted site sends COOP/COEP headers to get it).
  * Everywhere else (desktop webview, local previews, non-isolated tabs)
@@ -274,7 +274,11 @@ export class BrowserFfmpegEngine {
     this.logSize = 0;
   }
 
-  private stallWatch: { timer: ReturnType<typeof setTimeout>; fire: () => void } | null = null;
+  private stallWatch: {
+    deadline: number;
+    timer: ReturnType<typeof setTimeout>;
+    fire: () => void;
+  } | null = null;
 
   private readonly handleProgress = ({ progress, time }: FfmpegProgressEvent) => {
     // The core sometimes sends FFmpeg's no-timestamp sentinel as an
@@ -290,7 +294,7 @@ export class BrowserFfmpegEngine {
 
   private refreshWatchdog(): void {
     const watch = this.stallWatch;
-    if (watch) this.armStallWatchdog(watch.fire);
+    if (watch) watch.deadline = performance.now() + ENCODER_STALL_SILENCE_MS;
   }
 
   private readonly handleLog = ({ message, type }: { message: string; type?: string }) => {
@@ -336,7 +340,26 @@ export class BrowserFfmpegEngine {
   private argsWithProgress(args: string[], onProgress?: FfmpegProgressHandler): string[] {
     this.progressReport = { progress: Number.NaN, time: Number.NaN };
     this.hasStructuredProgress = false;
-    return onProgress ? ["-nostats", "-stats_period", "0.5", "-progress", "pipe:1", ...args] : args;
+    // Automatic sizing can exhaust the WASM pthread pool before x264
+    // starts. Bound decoder, filter and encoder workers independently.
+    if (encoderCore().workerURL && args.includes("-i")) {
+      const cores = globalThis.navigator?.hardwareConcurrency || 4;
+      const decode = String(Math.min(4, cores));
+      args = [
+        "-filter_threads",
+        decode,
+        "-filter_complex_threads",
+        decode,
+        "-threads:v",
+        decode,
+        ...args,
+      ];
+      const codec = args.indexOf("libx264");
+      if (codec >= 0) args.splice(codec + 1, 0, "-threads:v", String(Math.min(8, cores)));
+    }
+    return onProgress
+      ? ["-nostats", "-stats_period", "0.25", "-progress", "pipe:1", ...args]
+      : args;
   }
 
   get isLoaded(): boolean {
@@ -723,11 +746,20 @@ export class BrowserFfmpegEngine {
 
   private armStallWatchdog(fire: () => void): void {
     this.disarmStallWatchdog();
-    const timer: ReturnType<typeof setTimeout> = setTimeout(
-      () => this.fireStallWatchdog(),
-      ENCODER_STALL_SILENCE_MS
-    );
-    this.stallWatch = { timer, fire };
+    // Progress can arrive for every frame. Update only the deadline on
+    // activity and reschedule when the existing timer actually wakes.
+    const check = () => {
+      const watch = this.stallWatch;
+      if (watch?.fire !== fire) return;
+      const remaining = watch.deadline - performance.now();
+      if (remaining > 0) watch.timer = setTimeout(check, remaining);
+      else this.fireStallWatchdog();
+    };
+    this.stallWatch = {
+      deadline: performance.now() + ENCODER_STALL_SILENCE_MS,
+      timer: setTimeout(check, ENCODER_STALL_SILENCE_MS),
+      fire,
+    };
   }
 
   private disarmStallWatchdog(): void {

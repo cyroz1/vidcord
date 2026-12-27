@@ -800,10 +800,16 @@ describe("browser export planning", () => {
         _file: File,
         _argsForInput: (inputName: string) => string[],
         _outputName: string,
-        onProgress?: (event: { progress: number; time: number; frame?: number }) => void
+        onProgress?: (event: {
+          progress: number;
+          time: number;
+          frame?: number;
+          speed?: number;
+        }) => void
       ) => {
         onProgress?.({ progress: 0.2, time: 6_000_000, frame: 100 });
         onProgress?.({ progress: 0.4, time: 12_000_000, frame: 200 });
+        onProgress?.({ progress: 0.5, time: 15_000_000, frame: 300, speed: 2 });
         return new Uint8Array([1, 2, 3]);
       },
     } as unknown as BrowserFfmpegEngine;
@@ -824,6 +830,7 @@ describe("browser export planning", () => {
     // The second event lands inside the window, so its detail is the
     // first event's string rather than a rebuild from the new frame count.
     expect(details[1]).toBe(details[0]);
+    expect(details[2]).toContain("300 frames · 2.00× speed");
   });
 
   it.each(["compress", "advanced", "gif"] as const)(

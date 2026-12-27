@@ -12,4 +12,6 @@
 *.tsx text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
+site/*.webmanifest text eol=lf
+site/llms*.txt text eol=lf
 *.xml text eol=lf

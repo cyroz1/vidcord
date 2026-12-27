@@ -1,21 +1,23 @@
 import { getCenteredCropRect } from "./videoMetadata";
 
 /** Capture the currently decoded video frame at preview size for a pause overlay. */
-export function capturePreviewFrameDataUrl(video: HTMLVideoElement): string | null {
+export function drawPausedFrame(video: HTMLVideoElement, canvas: HTMLCanvasElement): void {
   const { videoWidth: width, videoHeight: height } = video;
-  if (video.seeking || video.readyState < 2 || !width || !height) return null;
+  canvas.hidden = true;
+  if (video.seeking || video.readyState < 2 || !width || !height) return;
   const scale = Math.min(1, 960 / Math.max(width, height));
-  const canvas = document.createElement("canvas");
-  canvas.width = width * scale;
-  canvas.height = height * scale;
-  const context = canvas.getContext("2d");
-  if (!context) return null;
-
+  const w = Math.max(1, Math.round(width * scale));
+  const h = Math.max(1, Math.round(height * scale));
+  // Assigning even the same size resets the backing store on every seek.
+  if (canvas.width !== w) canvas.width = w;
+  if (canvas.height !== h) canvas.height = h;
   try {
-    context.drawImage(video, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL("image/jpeg", 0.94);
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.drawImage(video, 0, 0, w, h);
+    canvas.hidden = false;
   } catch {
-    return null;
+    // Leave the native player visible if the decoder dropped the frame.
   }
 }
 

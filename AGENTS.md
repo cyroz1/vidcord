@@ -216,15 +216,15 @@ generated root entries in sync with the source browser code when publishing a br
 
 The WebAssembly binary is larger than Cloudflare's 25 MiB per-file static-asset limit. `web:build`
 therefore publishes the generated `.wasm` as `.wasm.gz`, and `src/web/ffmpegEngine.ts` decompresses
-it as a stream in the browser before loading FFmpeg. The desktop build prunes the browser-encoder
-assets and browser-route chunks from `dist/` before bundling (`scripts/prune-desktop-dist.mjs`, wired
-into `npm run build`), so desktop installers do not ship them; the uncompressed asset remains the
-fallback when the browser app runs outside the hosted site. `npm run preview` therefore builds
+it as a stream in the browser before loading FFmpeg. The desktop build excludes the browser route at compile time
+(`scripts/build-desktop.mjs`) and keeps the asset prune as a fallback.
+The uncompressed asset remains the fallback when the browser app runs outside the hosted site. `npm run preview` therefore builds
 the browser edition into the `site/.browser-build` staging directory and serves that, never the
 pruned desktop `dist/`. `npm run site:check` enforces the same per-file limit for future
 generated output.
 
-Browser encoder loads are abortable and bounded to two minutes. Worker requests also have a four-minute
+On isolated pages the browser limits FFmpeg decoding and filtering to four threads each and x264
+to eight, capped by reported hardware concurrency. Browser encoder loads are abortable and bounded to two minutes. Worker requests also have a four-minute
 silence watchdog that tears down a stalled worker, with one automatic export retry.
 Inputs are capped at 512 MiB (shown as 512 MB), browser queues at 12 files, and exports estimated
 over 256 MiB require a memory-use confirmation. Single Advanced, Lossless Trim, and GIF/WebP
@@ -780,7 +780,8 @@ Confirm with the user before pushing the tag — tag pushes are hard to reverse 
 macOS, and Windows for app-source changes; the suites upload screenshots, logs, traces, and reports
 as workflow artifacts. The desktop matrix includes Ubuntu 22.04 x86_64, Ubuntu 24.04 ARM64, macOS,
 and Windows; an additional scaled, short-screen Wayland layout job uses headless Weston. That is
-five desktop jobs plus one browser job; each has a 60-minute deadline. Linux test runners need the
+five desktop jobs plus one browser job. The browser deadline is 60 minutes and desktop deadlines
+are 20 minutes. Linux test runners need the
 GStreamer base, good, bad, and libav plugins for HTML video decoding, matching the packaged app's
 media dependencies. See `scripts/e2e/README.md` for local prerequisites and commands.
 
@@ -788,19 +789,18 @@ media dependencies. See `scripts/e2e/README.md` for local prerequisites and comm
 for feedback Worker source, test, or workflow changes on `main` and `X.Y` branches, plus manual
 dispatch.
 
-Concurrency groups branch pushes and pull-request synchronization events by head commit so the same
-revision is not built twice. Release tags and explicit manual packaging runs use isolated groups and
-are never cancelled.
+Build and E2E supersede older runs per branch or PR. Push and PR checks stay separate.
+Release tags and manual packaging runs stay isolated and are never cancelled.
 
 The app workflow runs only when app source changes — `src/**`, `src-tauri/**`, `index.html`,
 `public/**`, packaging and config files, `tools/tauri-cli/**`, the validator scripts the build runs,
-and all `.github/workflows/**` definitions. Pushes that only touch docs, the site, or repo metadata do not trigger a
+and `.github/workflows/build.yml`. Pushes that only touch docs, the site, or repo metadata do not trigger a
 platform build.
 Each platform build installs the locked Tauri CLI from `tools/tauri-cli/package-lock.json` instead
 of installing the full frontend toolchain again; `scripts/check-build-tools.mjs` verifies that its
 package integrity matches the root lockfile. Site changes run Site Checks. Browser source and
 generated browser-asset changes also run Site Browser Build, which rebuilds and checks the committed
-browser output. Both site workflows cover `main` and `X.Y` version branches, plus manual runs.
+browser output. Each workflow watches its own definition. Both site workflows cover `main` and `X.Y` version branches, plus manual runs.
 Site Browser Build watches all `src/**` because the browser bundle shares source with the desktop
 app, and all `site/**`, so marketing-only and crawler-file changes also rebuild the browser bundle. It reuses
 the installed prebuilt FFmpeg core; it does not compile FFmpeg from source.

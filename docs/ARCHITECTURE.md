@@ -1,6 +1,6 @@
 # Source map and verification guide
 
-This guide describes the current implementation on the `7.9` development branch.
+This guide describes the current implementation on the `8.0` development branch.
 Use [AGENTS.md](../AGENTS.md) for contribution rules, [README.md](../README.md)
 for product usage, and [package.json](../package.json) for runnable commands.
 Historical release notes are preserved in [CHANGELOG.md](../CHANGELOG.md).
@@ -9,9 +9,9 @@ Historical release notes are preserved in [CHANGELOG.md](../CHANGELOG.md).
 
 [main.tsx](../src/main.tsx) checks for `__TAURI_INTERNALS__`, lazily mounts the
 native `App` or browser `WebApp`, and wraps either in `ErrorBoundary` and
-`Suspense`. Desktop builds use the same Vite entry, then
-[prune-desktop-dist.mjs](../scripts/prune-desktop-dist.mjs) removes browser-only
-routes, FFmpeg workers, and WASM before Tauri embeds `dist/`.
+`Suspense`. [Desktop builds](../scripts/build-desktop.mjs) exclude the browser import
+at compile time. [Postprocessing](../scripts/prune-desktop-dist.mjs) still
+guards against browser assets and prepares the desktop HTML.
 
 | Area                        | Implementation and responsibility                                                                                                                                                                           |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -290,10 +290,10 @@ The five workflow files have distinct responsibilities:
 - **End-to-End UI Tests**: matching app/test/runner/config/workflow paths on
   `main` and `X.Y` pushes/PRs, or manual dispatch. One Chromium browser job and
   five desktop jobs (Linux x64, Linux ARM64, macOS, Windows, and scaled short-
-  screen Wayland on Linux x64) each run for up to 60 minutes and upload
+  screen Wayland on Linux x64) run for up to 60 minutes (browser) or 20 minutes (desktop) and upload
   evidence for seven days.
 - **Site Checks**: matching site/metadata/config/workflow paths on `main`
-  pushes or PRs targeting `main`, plus manual dispatch. Formatting, structured
+  and `X.Y` pushes/PRs, plus manual dispatch. Formatting, structured
   data, sitemap, assets/extensions, size limits, and versions; no bundle rebuild.
 - **Site Browser Build**: matching browser/site/build/workflow paths on `main`
   and `X.Y` pushes/PRs, plus manual dispatch. It watches all `src/**` because

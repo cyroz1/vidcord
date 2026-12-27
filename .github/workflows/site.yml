@@ -15,7 +15,7 @@ on:
       - "scripts/check-sitemap.mjs"
       - "scripts/check-site-structured-data.mjs"
       - "scripts/check-version.mjs"
-      - ".github/workflows/**"
+      - ".github/workflows/site.yml"
   pull_request:
     branches: [main, "[0-9]+.[0-9]+"]
     paths:
@@ -30,7 +30,7 @@ on:
       - "scripts/check-site-structured-data.mjs"
       - "scripts/check-version.mjs"
       - "wrangler.jsonc"
-      - ".github/workflows/**"
+      - ".github/workflows/site.yml"
   workflow_dispatch:
 
 concurrency:

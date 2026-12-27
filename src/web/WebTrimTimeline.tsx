@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type MutableRefObject,
@@ -563,18 +564,33 @@ function WebTrimTimeline({
     [seekFromPointer, trimReady]
   );
 
-  const handlePlayheadPointerMove = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (event.currentTarget.hasPointerCapture(event.pointerId)) seekFromPointer(event.clientX);
-    },
-    [seekFromPointer]
+  const seekFrame = useRef<number | null>(null);
+  const pointerX = useRef(0);
+  const cancelPointerSeek = useCallback(() => {
+    if (seekFrame.current !== null) window.cancelAnimationFrame(seekFrame.current);
+    seekFrame.current = null;
+  }, []);
+  useLayoutEffect(
+    () => cancelPointerSeek,
+    [cancelPointerSeek, historyKey, trimReady, seekFromPointer]
   );
 
-  const handlePlayheadPointerUp = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-  }, []);
+  const handlePlayheadPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!trimReady || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+    pointerX.current = event.clientX;
+    if (seekFrame.current !== null) return;
+    seekFrame.current = window.requestAnimationFrame(() => {
+      seekFrame.current = null;
+      seekFromPointer(pointerX.current);
+    });
+  };
+
+  const handlePlayheadPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+    cancelPointerSeek();
+    event.currentTarget.releasePointerCapture(event.pointerId);
+    if (trimReady && event.type === "pointerup") seekFromPointer(event.clientX);
+  };
 
   return (
     <section
@@ -843,6 +859,7 @@ function WebTrimTimeline({
               onPointerMove={handlePlayheadPointerMove}
               onPointerUp={handlePlayheadPointerUp}
               onPointerCancel={handlePlayheadPointerUp}
+              onLostPointerCapture={cancelPointerSeek}
             />
           </div>
           {startHandleInView && (

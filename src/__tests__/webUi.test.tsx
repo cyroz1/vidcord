@@ -288,6 +288,56 @@ describe("browser UI", () => {
     ).toBe("Redo trim");
   });
 
+  it("coalesces pointer moves and commits the release position before the next frame", async () => {
+    const onSeek = vi.fn();
+    const videoRef = createVideoRef();
+    await act(async () => {
+      root.render(
+        <WebTrimTimeline
+          duration={60}
+          startTime={0}
+          endTime={60}
+          videoRef={videoRef}
+          editableTimes
+          losslessTrim={false}
+          losslessInfoLoading={false}
+          losslessInfoError={null}
+          historyKey="drag"
+          loopPlayback={false}
+          onLoopPlaybackChange={vi.fn()}
+          onRangeChange={vi.fn()}
+          onSeek={onSeek}
+        />
+      );
+    });
+    const handle = container.querySelector<HTMLElement>(".web-trim-playhead")!;
+    Object.assign(handle, { hasPointerCapture: () => true, releasePointerCapture: vi.fn() });
+    const track = handle.parentElement!.parentElement!;
+    const bounds = vi
+      .spyOn(track, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, 60, 10));
+    const frames = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(42);
+    const cancel = vi.spyOn(window, "cancelAnimationFrame");
+    const send = (type: string, clientX: number) =>
+      handle.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX, pointerId: 1 }));
+    try {
+      send("pointermove", 10);
+      send("pointermove", 20);
+      expect(bounds).not.toHaveBeenCalled();
+      expect(frames).toHaveBeenCalledTimes(1);
+      frames.mock.calls[0][0](0);
+      expect(onSeek).toHaveBeenCalledWith(20);
+      send("pointermove", 30);
+      send("pointerup", 45);
+      expect(cancel).toHaveBeenCalledWith(42);
+      expect(onSeek).toHaveBeenLastCalledWith(45);
+      expect(onSeek).toHaveBeenCalledTimes(2);
+    } finally {
+      frames.mockRestore();
+      cancel.mockRestore();
+    }
+  });
+
   it("updates the playhead and point controls from media events", async () => {
     const videoRef = createVideoRef();
     await act(async () => {

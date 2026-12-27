@@ -23,6 +23,7 @@ on:
       - "package.json"
       - "package-lock.json"
       - "vite.config.ts"
+      - "scripts/build-desktop.mjs"
       - "vitest.config.ts"
       - "tsconfig.json"
       - "eslint.config.js"
@@ -37,7 +38,7 @@ on:
       - "scripts/render-arch-package.mjs"
       - "packaging/**"
       - "tools/tauri-cli/**"
-      - ".github/workflows/**"
+      - ".github/workflows/build.yml"
   pull_request:
     # Same "+" quantifier semantics as the push filter above.
     branches: [main, "[0-9]+.[0-9]+"]
@@ -51,6 +52,7 @@ on:
       - "package.json"
       - "package-lock.json"
       - "vite.config.ts"
+      - "scripts/build-desktop.mjs"
       - "vitest.config.ts"
       - "tsconfig.json"
       - "eslint.config.js"
@@ -65,7 +67,7 @@ on:
       - "scripts/render-arch-package.mjs"
       - "packaging/**"
       - "tools/tauri-cli/**"
-      - ".github/workflows/**"
+      - ".github/workflows/build.yml"
   workflow_dispatch:
 
 concurrency:

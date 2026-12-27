@@ -1,18 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
-// The desktop app never loads the browser edition's FFmpeg WebAssembly
-// encoder: it uses the system FFmpeg binary, and src/main.tsx only mounts
-// the browser app outside Tauri. The hosted browser bundle is built
-// separately by scripts/build-web-site.mjs, which invokes Vite directly
-// (not `npm run build`), so pruning here cannot affect it: that build
-// still emits the uncompressed .wasm, gzips it for publishing, and the
-// browser engine keeps its uncompressed fallback for non-hosted use.
-// This step runs after `vite build` as part of `npm run build`, which is
-// also what the Tauri beforeBuildCommand and the CI frontend job run, so
-// the dist/ that gets embedded never carries the encoder assets. The
-// same applies to the browser-route chunks listed below, which the
-// desktop entry never imports at runtime.
+// The desktop build excludes the web editor at compile time. Retain this
+// guard for accidental imports and for postprocessing a shared Vite build.
+// The hosted build stages its own output and never runs this script.
 const assetDir = path.join("dist", "assets");
 if (!fs.existsSync(assetDir)) {
   throw new Error("dist/assets is missing; run vite build before pruning the desktop dist");

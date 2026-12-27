@@ -5,6 +5,13 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ## WIP
 
+### Performance
+
+- The desktop window waits until a drag settles before recalculating its layout.
+- Browser scrubbing skips intermediate pointer positions and reuses a canvas for paused frames.
+- Browser exports limit FFmpeg thread counts to prevent stalls on high-core-count devices
+  and show encoding speed sooner on short clips.
+
 ## v7.9
 
 ### Audio

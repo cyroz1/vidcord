@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { capturePreviewFramePng } from "../previewFrame";
+import { capturePreviewFramePng, drawPausedFrame } from "../previewFrame";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -25,6 +25,22 @@ function preview() {
 }
 
 describe("HTML preview snapshots", () => {
+  it("reuses a bounded pause canvas and hides stale frames while seeking", () => {
+    const { video, state, draw } = preview();
+    Object.assign(state, { readyState: 2, seeking: false, videoWidth: 3840, videoHeight: 2160 });
+    const canvas = document.createElement("canvas");
+    drawPausedFrame(video, canvas);
+    expect(draw).toHaveBeenCalledWith(video, 0, 0, 960, 540);
+    expect(canvas.hidden).toBe(false);
+    const resize = vi.spyOn(canvas, "width", "set");
+    drawPausedFrame(video, canvas);
+    expect(resize).not.toHaveBeenCalled();
+    state.seeking = true;
+    drawPausedFrame(video, canvas);
+    expect(canvas.hidden).toBe(true);
+    expect(draw).toHaveBeenCalledTimes(2);
+  });
+
   it("waits for a paused seek to decode before capturing the new frame", async () => {
     const { video, state, draw } = preview();
     const capture = capturePreviewFramePng(video);

@@ -704,7 +704,7 @@ Installers / bundles land in `src-tauri/target/release/bundle/`.
 npm run lint                                            # eslint src
 npm run typecheck                                       # tsc --noEmit
 npm test                                                # vitest
-npm run build                                           # desktop frontend; prunes browser-only assets
+npm run build                                           # desktop frontend; skips the browser encoder build
 npm run bundle:check                                    # desktop bundle budgets
 npm run version:check                                   # package, locks, Tauri, site versions
 npm run assets:check                                    # canonical assets + video extension parity
