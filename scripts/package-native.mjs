@@ -41,28 +41,11 @@ if (mac) {
   copyFileSync(inputs[0], exe);
 }
 if (!windows) chmodSync(exe, 0o755);
-const config = {
-  bundle: {
-    windows: { webviewInstallMode: { type: "skip" } },
-    linux: {
-      appimage: { bundleMediaFramework: false },
-      deb: {
-        depends: [
-          "ffmpeg",
-          "libasound2 | libasound2t64",
-          "libxkbcommon0",
-          "libxkbcommon-x11-0",
-          "libxcb1",
-          "libwayland-client0",
-          "xdg-utils",
-        ],
-      },
-      rpm: {
-        depends: ["ffmpeg", "alsa-lib", "libxkbcommon", "libxkbcommon-x11", "libxcb", "wayland", "xdg-utils"],
-      },
-    },
-  },
-};
+if (process.platform === "linux") {
+  run("bash", ["scripts/package-linux.sh", exe]);
+  process.exit(0);
+}
+const config = { bundle: { windows: { webviewInstallMode: { type: "skip" } } } };
 run(
   process.execPath,
   [
@@ -72,7 +55,7 @@ run(
     "--target",
     target,
     "--bundles",
-    windows ? "nsis" : mac ? "app,dmg" : "appimage,deb,rpm",
+    windows ? "nsis" : "app,dmg",
     "--config",
     JSON.stringify(config),
   ],

@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name={{name}}
+Name=vidcord
 GenericName=Video Compressor
 Comment=Import and compress videos and folders
-Exec={{exec}} %U
-Icon={{icon}}
+Exec=vidcord %F
+Icon=vidcord
 Terminal=false
-Categories={{categories}}
+Categories=AudioVideo;Video;
 MimeType=inode/directory;video/mp4;video/x-msvideo;video/quicktime;video/x-matroska;video/x-flv;video/x-ms-wmv;video/webm;

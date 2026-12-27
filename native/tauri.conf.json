@@ -27,17 +27,6 @@
       "providerShortName": null,
       "signingIdentity": "-"
     },
-    "linux": {
-      "appimage": {
-        "bundleMediaFramework": false
-      },
-      "deb": {
-        "desktopTemplate": "linux/vidcord.desktop"
-      },
-      "rpm": {
-        "desktopTemplate": "linux/vidcord.desktop"
-      }
-    },
     "category": "Video",
     "fileAssociations": [
       {

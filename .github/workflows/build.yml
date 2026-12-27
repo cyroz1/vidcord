@@ -33,6 +33,7 @@ on:
       - "scripts/check-build-tools.mjs"
       - "scripts/check-video-extensions.mjs"
       - "scripts/package-native.mjs"
+      - "scripts/package-linux.sh"
       - "scripts/one-click.mjs"
       - "scripts/test-windows-upgrade.py"
       - "scripts/test-linux-upgrade.sh"
@@ -67,6 +68,7 @@ on:
       - "scripts/check-build-tools.mjs"
       - "scripts/check-video-extensions.mjs"
       - "scripts/package-native.mjs"
+      - "scripts/package-linux.sh"
       - "scripts/one-click.mjs"
       - "scripts/test-windows-upgrade.py"
       - "scripts/test-linux-upgrade.sh"
@@ -198,11 +200,11 @@ jobs:
             \( -name '*.list' -o -name '*.sources' -o -name 'apt-mirrors.txt' \) \
             -exec sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' {} +
           packages=(libasound2-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev
-            librsvg2-dev patchelf rpm xdg-utils libgtk-3-dev)
+            rpm xdg-utils zsync desktop-file-utils)
           for attempt in 1 2 3; do
             if sudo apt-get update -o Acquire::Retries=3 &&
               sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends -o Acquire::Retries=3 "${packages[@]}"; then
-              pkg-config --exists gdk-3.0
+              desktop-file-validate native/linux/vidcord.desktop
               exit 0
             fi
             if [ "$attempt" -eq 3 ]; then
@@ -236,14 +238,6 @@ jobs:
         with:
           workspaces: native
           shared-key: native-installers-${{ matrix.tauri-target }}
-
-      - name: Set AppImage update information (Linux)
-        if: startsWith(matrix.platform, 'ubuntu')
-        run: |
-          # Lets linuxdeploy embed update info and emit a .zsync file so
-          # AppImageUpdate-style delta updates can find new releases.
-          arch_name="${{ matrix.arch == 'x86_64' && 'amd64' || 'aarch64' }}"
-          echo "UPDATE_INFORMATION=gh-releases-zsync|cyroz1|vidcord|latest|vidcord_*_${arch_name}.AppImage.zsync" >> "$GITHUB_ENV"
 
       - name: Build installer
         run: npm run native:package -- ${{ matrix.tauri-target }}
@@ -341,57 +335,6 @@ jobs:
           Get-ChildItem -Path native\target\installer -Recurse -Filter *.exe |
             Where-Object { $_.DirectoryName -like '*\bundle\nsis' } |
             ForEach-Object { Copy-Item $_.FullName -Destination artifacts\ }
-
-      - name: Normalize AppImage payload permissions (Linux)
-        if: ${{ startsWith(matrix.platform, 'ubuntu') }}
-        run: |
-          set -euo pipefail
-          # tauri-bundler/linuxdeploy bake restrictive modes (e.g. 770 on
-          # AppRun.wrapped, 750 on directories) into the AppImage payload, so
-          # anyone but the build user gets "Permission denied" on launch.
-          # Extract the payload, normalize to world-readable/executable, and
-          # repack with appimagetool so the shipped AppImage works for everyone.
-          arch_name="${{ matrix.arch == 'x86_64' && 'amd64' || 'aarch64' }}"
-          tool_arch="${{ matrix.arch == 'x86_64' && 'x86_64' || 'aarch64' }}"
-
-          # Pinned appimagetool 1.9.1 with SHA-256 verification. The rolling
-          # "continuous" build is a supply-chain risk for a tool that repacks
-          # the shipped AppImage, so never go back to unpinned continuous.
-          declare -A appimagetool_sha256=(
-            [x86_64]=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
-            [aarch64]=f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
-          )
-
-          mapfile -t appimages < <(compgen -G "artifacts/vidcord_*_${arch_name}.AppImage" || true)
-          if [ "${#appimages[@]}" -ne 1 ]; then
-            echo "expected exactly one AppImage, found ${#appimages[@]}" >&2
-            exit 1
-          fi
-          appimage="${appimages[0]}"
-          asset_name="$(basename "$appimage")"
-          appimage_abs="$(realpath "$appimage")"
-          chmod +x "$appimage_abs"
-
-          work="$(mktemp -d)"
-          trap 'rm -rf "$work"' EXIT
-          cd "$work"
-
-          curl -fsSL -o appimagetool.AppImage \
-            "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-${tool_arch}.AppImage"
-          echo "${appimagetool_sha256[$tool_arch]}  appimagetool.AppImage" | sha256sum -c -
-          chmod +x appimagetool.AppImage
-
-          "$appimage_abs" --appimage-extract >/dev/null
-          chmod -R a+rX squashfs-root
-
-          test -x squashfs-root/usr/bin/vidcord
-          ./appimagetool.AppImage --appimage-extract-and-run squashfs-root \
-            --updateinformation "gh-releases-zsync|cyroz1|vidcord|latest|vidcord_*_${arch_name}.AppImage.zsync" \
-            "$asset_name" >/dev/null
-
-          # Replace the staged AppImage and its zsync delta file with the repacked ones.
-          mv -f "$asset_name" "$appimage_abs"
-          mv -f "${asset_name}.zsync" "$(dirname "$appimage_abs")/"
 
       - name: Upgrade 7.9 Linux packages in isolated roots
         if: runner.os == 'Linux'

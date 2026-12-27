@@ -44,3 +44,17 @@ mv "$work/new" "$work/vidcord.AppImage"
 test -x "$work/squashfs-root/AppRun"
 test -x "$work/squashfs-root/usr/bin/vidcord"
 echo "Verified 7.9 -> $version DEB, RPM and AppImage replacement for $arch"
+
+cmp "$work/squashfs-root/usr/bin/vidcord" "$payload"
+cmp "$work/squashfs-root/AppRun" "$payload"
+dpkg-deb -f "artifacts/vidcord_${version}_$deb_arch.deb" Depends > "$work/dependencies"
+rpm -qpR "artifacts/vidcord_${version}_$arch.rpm" >> "$work/dependencies"
+ldd "$payload" >> "$work/dependencies"
+if grep -Ei 'webkit|gstreamer|libgtk|not found' "$work/dependencies"; then
+  echo "Unexpected runtime dependencies" >&2
+  exit 1
+fi
+for root in "$work/deb" "$work/rpm" "$work/squashfs-root"; do
+  cmp native/linux/vidcord.desktop "$root/usr/share/applications/vidcord.desktop"
+  test -z "$(find "$root/usr" -type f ! -path "$root/usr/bin/vidcord" ! -name vidcord.desktop ! -name vidcord.png -print -quit)"
+done
