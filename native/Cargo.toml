@@ -26,7 +26,7 @@ cpal = "0.15"
 
 egui_software_backend = "0.0.3"
 eframe = { version = "0.34", optional = true, default-features = false, features=["glow","x11","wayland","accesskit"] }
-rfd = "0.15"
+rfd = "0.18"
 arboard = "3"
 open = "5"
 serde = { version = "1", features=["derive","rc"] }
@@ -36,7 +36,7 @@ dirs = "6"
 regex-lite = "0.1"
 tempfile = "3"
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = "5"
+zbus = "6.9"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 [dependencies.image]
@@ -60,3 +60,11 @@ objc2-app-kit = {version="0.3",default-features=false,features=["NSApplication",
 
 [target.'cfg(windows)'.build-dependencies]
 tauri-winres = "0.3.5"
+
+# egui 0.34 needs the AccessKit 0.24 ABI. Bridge its Linux adapter to
+# nexaccess until upstream supports the maintained D-Bus implementation.
+[patch.crates-io]
+accesskit_unix = {path = "atspi"}
+
+[dev-dependencies]
+accesskit_unix = {path = "atspi"}

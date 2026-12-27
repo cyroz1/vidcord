@@ -718,7 +718,7 @@ fn screen_reader_tree_names_controls_and_timeline() {
     editor.clips.push(clip());
     ctx.enable_accesskit();
     let output = ctx.run_ui(RawInput::default(), |ui| editor.draw(ui));
-    let tree = output.platform_output.accesskit_update.unwrap();
+    let tree = accesskit_unix::translate(output.platform_output.accesskit_update.unwrap()).unwrap();
     for name in [
         "Add folder",
         "Play video",

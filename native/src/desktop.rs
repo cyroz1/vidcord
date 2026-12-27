@@ -271,8 +271,14 @@ pub fn progress(percent: Option<u64>) {
     let tx = TX.get_or_init(|| {
         let (tx, rx) = std::sync::mpsc::channel::<Option<u64>>();
         std::thread::spawn(move || {
-            use zbus::zvariant::Value;
-            let Ok(bus) = zbus::blocking::Connection::session() else {
+            use zbus::Variant as Value;
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            let Ok(bus) = runtime.block_on(zbus::Connection::session()) else {
                 return;
             };
             while let Ok(percent) = rx.recv() {
@@ -288,13 +294,13 @@ pub fn progress(percent: Option<u64>) {
                     "application://vidcord.desktop",
                     "application://com.cyroz1.vidcord-native.desktop",
                 ] {
-                    let _ = bus.emit_signal(
+                    let _ = runtime.block_on(bus.emit_signal(
                         None::<&str>,
                         "/com/canonical/Unity/LauncherEntry/vidcord",
                         "com.canonical.Unity.LauncherEntry",
                         "Update",
                         &(id, &props),
-                    );
+                    ));
                 }
             }
         });
