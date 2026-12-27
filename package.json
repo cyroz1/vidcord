@@ -25,6 +25,7 @@
     "e2e:web": "node scripts/e2e/run-web.mjs",
     "e2e:desktop": "node scripts/e2e/run-desktop.mjs",
     "tauri": "tauri",
+    "native:package": "node scripts/package-native.mjs",
     "tauri:ci": "node tools/tauri-cli/node_modules/@tauri-apps/cli/tauri.js"
   },
   "dependencies": {

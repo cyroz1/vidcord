@@ -55,21 +55,14 @@ await cp("packaging/arch/vidcord-bin.install", path.join(packageDirectory, "vidc
 
 const sourceRoot = `https://github.com/cyroz1/vidcord/releases/download/v${releaseTag}`;
 const dependencies = [
-  "cairo",
   "desktop-file-utils",
   "ffmpeg",
-  "gdk-pixbuf2",
-  "glib2",
-  "gtk3",
   "hicolor-icon-theme",
-  "libsoup",
-  "pango",
-  "webkit2gtk-4.1",
-  "gst-plugins-base-libs",
-  "gst-plugins-base",
-  "gst-plugins-good",
-  "gst-plugins-bad",
-  "gst-libav",
+  "libxkbcommon",
+  "libxkbcommon-x11",
+  "libxcb",
+  "wayland",
+  "xdg-utils",
 ];
 const srcinfo = [
   "pkgbase = vidcord-bin",

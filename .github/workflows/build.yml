@@ -18,6 +18,8 @@ on:
       # Docs and site-only pushes skip the build.
       - "src/**"
       - "src-tauri/**"
+      - "native/**"
+      - ".github/workflows/native.yml"
       - "index.html"
       - "public/**"
       - "package.json"
@@ -33,7 +35,7 @@ on:
       - "scripts/check-build-tools.mjs"
       - "scripts/check-video-extensions.mjs"
       - "scripts/prune-desktop-dist.mjs"
-      - "scripts/prune-appimage.mjs"
+      - "scripts/package-native.mjs"
       - "scripts/publish-linux-repositories.sh"
       - "scripts/render-arch-package.mjs"
       - "packaging/**"
@@ -47,6 +49,8 @@ on:
       # do not need a full platform build.
       - "src/**"
       - "src-tauri/**"
+      - "native/**"
+      - ".github/workflows/native.yml"
       - "index.html"
       - "public/**"
       - "package.json"
@@ -62,7 +66,7 @@ on:
       - "scripts/check-build-tools.mjs"
       - "scripts/check-video-extensions.mjs"
       - "scripts/prune-desktop-dist.mjs"
-      - "scripts/prune-appimage.mjs"
+      - "scripts/package-native.mjs"
       - "scripts/publish-linux-repositories.sh"
       - "scripts/render-arch-package.mjs"
       - "packaging/**"
@@ -78,9 +82,9 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch' }}
 
 jobs:
-  # Lint, type-check, audit and build the frontend once, reuse the dist/ output
-  # across all matrix jobs. This avoids running Vite 5× (once per platform) and
-  # surfaces TypeScript / lint errors before any Rust compilation starts.
+  native-checks:
+    uses: ./.github/workflows/native.yml
+
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -123,14 +127,6 @@ jobs:
 
       - name: Check frontend bundle budget
         run: npm run bundle:check
-
-      - name: Upload dist
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: frontend-dist
-          path: dist/
-          if-no-files-found: error
-          retention-days: 1
 
   # Run every Rust quality gate in one job to avoid another runner startup.
   # Clippy and tests use the same profile as non-release builds so the Linux
@@ -212,13 +208,6 @@ jobs:
         run: cargo test --locked --target x86_64-unknown-linux-gnu --profile ci --manifest-path src-tauri/Cargo.toml
 
   build:
-    # Start the expensive cross-platform build matrix as soon as the frontend
-    # artifact exists. rust-compile-checks runs in parallel as a standalone
-    # gate: it still fails the run when clippy/tests fail, but its duration
-    # (and its apt step's stalls) no longer delays every platform build.
-    # Linux x86_64 shares the `rust-linux` cache key with
-    # rust-compile-checks, so when a checks run has populated that cache the
-    # build leg reuses those artifacts.
     needs: [frontend]
     permissions:
       contents: read
@@ -271,12 +260,6 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Download frontend dist
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
-        with:
-          name: frontend-dist
-          path: dist/
-
       - name: Install system dependencies (Linux)
         if: startsWith(matrix.platform, 'ubuntu')
         run: |
@@ -285,21 +268,8 @@ jobs:
           sudo find /etc/apt -type f \
             \( -name '*.list' -o -name '*.sources' -o -name 'apt-mirrors.txt' \) \
             -exec sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' {} +
-          # Tauri bundles the installed GStreamer runtime/plugins into Linux
-          # AppImages for WebKitGTK HTML video playback.
-          packages=(
-            libwebkit2gtk-4.1-dev
-            libgtk-3-dev
-            libappindicator3-dev
-            librsvg2-dev
-            patchelf
-            rpm
-            xdg-utils
-            gstreamer1.0-plugins-base
-            gstreamer1.0-plugins-good
-            gstreamer1.0-plugins-bad
-            gstreamer1.0-libav
-          )
+          packages=(libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev
+            librsvg2-dev patchelf rpm xdg-utils libgtk-3-dev)
           for attempt in 1 2 3; do
             if sudo apt-get update -o Acquire::Retries=3 &&
               sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends -o Acquire::Retries=3 "${packages[@]}"; then
@@ -332,43 +302,11 @@ jobs:
           toolchain: 1.97.1
           targets: ${{ matrix.rust-target }}
 
-      - name: Cache Rust dependencies (Linux x86_64, shared with rust-compile-checks)
-        if: matrix.rust-target == 'x86_64-unknown-linux-gnu'
+      - name: Cache native dependencies
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
         with:
-          workspaces: src-tauri
-          shared-key: rust-linux-ubuntu-22.04-v1
-
-      # Windows target artifacts are not interchangeable. Keep target-specific
-      # keys so each architecture reuses its own prior builds without cache
-      # contamination or two jobs racing to publish the same entry.
-      - name: Cache Rust dependencies (Windows)
-        if: startsWith(matrix.platform, 'windows-latest')
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
-        with:
-          workspaces: src-tauri
-          shared-key: rust-windows-${{ matrix.rust-target }}
-
-      # The universal macOS build carries both targets in one matrix value
-      # ("aarch64-apple-darwin,x86_64-apple-darwin"), and interpolating it
-      # into a cache key puts a comma in the key, which the cache service
-      # rejects. Give macOS a fixed key instead.
-      - name: Cache Rust dependencies (macOS)
-        if: startsWith(matrix.platform, 'macos')
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
-        with:
-          workspaces: src-tauri
-          shared-key: rust-macos-latest-universal-v1
-
-      # The ARM Linux package runner is Ubuntu 22.04 while ARM E2E uses Ubuntu
-      # 24.04. Include the runner and target so glibc-bound artifacts stay
-      # isolated across distributions.
-      - name: Cache Rust dependencies
-        if: matrix.rust-target != 'x86_64-unknown-linux-gnu' && !startsWith(matrix.platform, 'windows-latest') && !startsWith(matrix.platform, 'macos')
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
-        with:
-          workspaces: src-tauri
-          shared-key: rust-${{ matrix.platform }}-${{ matrix.rust-target }}-v1
+          workspaces: native
+          shared-key: native-installers-${{ matrix.tauri-target }}
 
       - name: Set AppImage update information (Linux)
         if: startsWith(matrix.platform, 'ubuntu')
@@ -379,25 +317,41 @@ jobs:
           echo "UPDATE_INFORMATION=gh-releases-zsync|cyroz1|vidcord|latest|vidcord_*_${arch_name}.AppImage.zsync" >> "$GITHUB_ENV"
 
       - name: Build installer
-        run: npm run tauri:ci -- build --target ${{ matrix.tauri-target }} --bundles ${{ matrix.bundle }} --config '{"build":{"beforeBuildCommand":""}}' -- --locked --profile ${{ startsWith(github.ref, 'refs/tags/') && 'release' || 'ci' }}
+        run: npm run native:package -- ${{ matrix.tauri-target }}
+
+      - name: Verify installer payload
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $target = '${{ matrix.tauri-target }}'
+          $installer = Get-ChildItem "native/target/installer/$target/release/bundle/nsis/*.exe"
+          if ($installer.Count -ne 1) { throw "Expected one installer" }
+          7z e $installer.FullName vidcord.exe "-o$env:RUNNER_TEMP/payload" -y
+          if ($LASTEXITCODE -ne 0) { throw "Installer extraction failed" }
+          if ((Get-FileHash "$env:RUNNER_TEMP/payload/vidcord.exe").Hash -ne
+              (Get-FileHash "native/target/$target/release/vidcord-native.exe").Hash) {
+            throw "Incorrect installer payload"
+          }
 
       - name: Stage artifacts (Unix)
         if: ${{ matrix.platform != 'windows-latest' }}
         run: |
           set -euo pipefail
           mkdir -p artifacts
-          find src-tauri/target \( -name "*.AppImage" -o -name "*.AppImage.zsync" -o -name "*.dmg" \) -exec cp {} artifacts/ \;
+          find native/target/installer \( -name "*.AppImage" -o -name "*.AppImage.zsync" -o -name "*.dmg" \) -exec cp {} artifacts/ \;
 
           if [[ "${{ matrix.platform }}" == ubuntu-* ]]; then
             version="$(node -p 'require("./src-tauri/tauri.conf.json").version')"
             arch="${{ matrix.arch }}"
             deb_arch="${{ matrix.arch == 'x86_64' && 'amd64' || 'arm64' }}"
-            mapfile -t debs < <(find src-tauri/target -path '*/bundle/deb/*.deb' -type f)
-            mapfile -t rpms < <(find src-tauri/target -path '*/bundle/rpm/*.rpm' -type f)
+            mapfile -t debs < <(find native/target/installer -path '*/bundle/deb/*.deb' -type f)
+            mapfile -t rpms < <(find native/target/installer -path '*/bundle/rpm/*.rpm' -type f)
             if [[ "${#debs[@]}" -ne 1 || "${#rpms[@]}" -ne 1 ]]; then
               echo "expected one deb and one rpm, found ${#debs[@]} deb and ${#rpms[@]} rpm packages" >&2
               exit 1
             fi
+            dpkg-deb -x "${debs[0]}" "$RUNNER_TEMP/installed"
+            cmp "$RUNNER_TEMP/installed/usr/bin/vidcord" "native/target/${{ matrix.tauri-target }}/release/vidcord-native"
             cp "${debs[0]}" "artifacts/vidcord_${version}_${deb_arch}.deb"
             cp "${rpms[0]}" "artifacts/vidcord_${version}_${arch}.rpm"
           fi
@@ -411,7 +365,7 @@ jobs:
           # this matches executables directly inside the ...\bundle\nsis
           # output directory. (No trailing backslash: DirectoryName never
           # ends with a separator.)
-          Get-ChildItem -Path src-tauri\target -Recurse -Filter *.exe |
+          Get-ChildItem -Path native\target\installer -Recurse -Filter *.exe |
             Where-Object { $_.DirectoryName -like '*\bundle\nsis' } |
             ForEach-Object { Copy-Item $_.FullName -Destination artifacts\ }
 
@@ -457,12 +411,7 @@ jobs:
           "$appimage_abs" --appimage-extract >/dev/null
           chmod -R a+rX squashfs-root
 
-          # bundleMediaFramework sweeps the build machine's entire GStreamer
-          # installation into the payload. Prune it to the playback plugin
-          # set and its library closure (the script verifies nothing it
-          # still references was removed) before repacking.
-          node "$GITHUB_WORKSPACE/scripts/prune-appimage.mjs" squashfs-root
-
+          test -x squashfs-root/usr/bin/vidcord
           ./appimagetool.AppImage --appimage-extract-and-run squashfs-root \
             --updateinformation "gh-releases-zsync|cyroz1|vidcord|latest|vidcord_*_${arch_name}.AppImage.zsync" \
             "$asset_name" >/dev/null
@@ -510,7 +459,7 @@ jobs:
 
   arch-package-build:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 45
     permissions:
@@ -549,6 +498,7 @@ jobs:
           set -euo pipefail
           version="$(node -p 'require("./src-tauri/tauri.conf.json").version')"
           release_tag="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then release_tag="${version%.0}"; fi
           arch_input="$RUNNER_TEMP/vidcord-arch-package-input"
           arch_output="$RUNNER_TEMP/vidcord-arch-package-output"
           mkdir -p "$arch_input" "$arch_output"
@@ -593,7 +543,7 @@ jobs:
           retention-days: 7
 
   sign-release-artifacts:
-    needs: [build, arch-package-build, attest-platform-builds, rust-compile-checks]
+    needs: [native-checks, build, arch-package-build, attest-platform-builds, rust-compile-checks]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     if: startsWith(github.ref, 'refs/tags/')

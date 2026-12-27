@@ -47,7 +47,10 @@ pub fn register() -> std::io::Result<()> {
         .join("applications");
     std::fs::create_dir_all(&folder)?;
     let path = folder.join("com.cyroz1.vidcord-native.desktop");
-    let exe = std::env::current_exe()?;
+    let exe = std::env::var_os("APPIMAGE")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute() && p.is_file())
+        .map_or_else(std::env::current_exe, Ok)?;
     let exe = exe
         .to_str()
         .filter(|s| !s.chars().any(char::is_control))

@@ -10,18 +10,34 @@ use std::{
     time::Duration,
 };
 
+// The installed desktop file declares %U. Convert local file URLs on
+// both cold start and second-instance forwarding, preserving raw OS paths.
+pub fn launch_paths() -> Vec<PathBuf> {
+    std::env::args_os()
+        .skip(1)
+        .filter_map(launch_path)
+        .collect()
+}
+fn launch_path(arg: std::ffi::OsString) -> Option<PathBuf> {
+    if let Some(text) = arg.to_str().filter(|s| s.starts_with("file://")) {
+        return url::Url::parse(text).ok()?.to_file_path().ok();
+    }
+    std::path::absolute(arg).ok()
+}
+#[test]
+fn desktop_path_round_trips_escaped_characters() {
+    let path = std::env::temp_dir().join("clip #1 %.mp4");
+    let uri = url::Url::from_file_path(&path).unwrap();
+    assert_eq!(launch_path(uri.as_str().into()), Some(path.clone()));
+    assert_eq!(launch_path(path.clone().into()), Some(path));
+}
 pub struct Instance(File, TcpListener, [u8; 32]);
 impl Instance {
     pub fn acquire() -> io::Result<Option<Self>> {
         let folder = dirs::config_dir()
             .ok_or(io::ErrorKind::NotFound)?
             .join("vidcord-native");
-        Self::acquire_in(folder, || {
-            std::env::args_os()
-                .skip(1)
-                .filter_map(|p| std::path::absolute(p).ok())
-                .collect()
-        })
+        Self::acquire_in(folder, launch_paths)
     }
     fn acquire_in(
         folder: PathBuf,

@@ -247,10 +247,7 @@ impl Editor {
             });
         }
         editor.preview.sound = !cfg!(test);
-        let paths = std::env::args_os()
-            .skip(1)
-            .map(PathBuf::from)
-            .collect::<Vec<_>>();
+        let paths = crate::desktop::launch_paths();
         if !cfg!(test) && !paths.is_empty() {
             editor.load(paths, false)
         }

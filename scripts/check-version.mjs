@@ -43,6 +43,21 @@ expectMatch(
   expected
 );
 
+expectMatch(
+  "native/Cargo.toml version",
+  matchFile("native/Cargo.toml", /^version = "([^"]+)"/m, "package version"),
+  expected
+);
+expectMatch(
+  "native/Cargo.lock version",
+  matchFile(
+    "native/Cargo.lock",
+    /\[\[package\]\]\r?\nname = "vidcord-native"\r?\nversion = "([^"]+)"/,
+    "package version"
+  ),
+  expected
+);
+
 function softwareVersionIn(html, label) {
   const jsonLdBlocks = [
     ...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g),

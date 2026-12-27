@@ -1,15 +1,16 @@
-name: Native Rust prototype
+name: Native desktop checks
 on:
   push:
     branches: [native-rust]
   pull_request:
     paths: ["native/**", "src/feedback.ts", "src-tauri/src/**", "public/icon.png", ".github/workflows/native.yml"]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 concurrency:
-  group: native-${{ github.event_name }}-${{ github.ref }}
+  group: native-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -60,7 +61,7 @@ jobs:
         run: sh package-macos.sh
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: vidcord-native-${{ matrix.os }}
+          name: portable-native-${{ matrix.os }}
           path: |
             native/target/release/vidcord-native
             native/target/release/vidcord-native.exe

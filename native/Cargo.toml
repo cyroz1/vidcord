@@ -49,3 +49,6 @@ opt-level = 1
 objc2 = "0.6"
 objc2-foundation = {version="0.3",default-features=false,features=["NSString","NSData","NSURL","NSAppleEventManager","NSAppleEventDescriptor","objc2-core-services","std"]}
 objc2-app-kit = {version="0.3",default-features=false,features=["NSApplication","NSPasteboard","NSDockTile","NSResponder","std"]}
+
+[target.'cfg(windows)'.build-dependencies]
+tauri-winres = "0.3.5"

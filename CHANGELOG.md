@@ -5,14 +5,16 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ## WIP
 
-### Experimental native desktop
+## v8.0
+
+### Native desktop
 
 - Keep video frames on supported GPU devices during decode, resize and encode.
   Added faster Windows drag feedback, flat controls with clearer labels,
   batch file selection in the file manager, scheduled update checks and
   binary clipboard imports for macOS and Linux.
 
-- Added a standalone Rust editor with the five desktop export modes, shared
+- Switched desktop installers to the Rust editor with the five desktop export modes, shared
   FFmpeg jobs and a software-rendered interface. See the [Windows comparison](native/BENCHMARKS.md)
   and [screenshots and remaining differences](native/README.md).
 

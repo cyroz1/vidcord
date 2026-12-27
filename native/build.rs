@@ -1,4 +1,15 @@
 fn main() {
+    #[cfg(windows)]
+    {
+        println!("cargo:rerun-if-changed=../src-tauri/icons/icon.ico");
+        tauri_winres::WindowsResource::new()
+            .set_icon("../src-tauri/icons/icon.ico")
+            .set("ProductName", "vidcord")
+            .set("FileDescription", "vidcord video compressor")
+            .set("OriginalFilename", "vidcord.exe")
+            .compile()
+            .expect("embed vidcord Windows resources");
+    }
     println!("cargo:rustc-check-cfg=cfg(native_ui)");
     println!("cargo:rustc-cfg=native_ui");
     // Reuse the public anti-spam header from the web and desktop clients.
