@@ -35,14 +35,12 @@ publication are tag-only.
 
 | Format | Package metadata and runtime behavior |
 | --- | --- |
-| `.deb` | Declares `ffmpeg` and GStreamer base, good, bad, and libav plugins. Tauri adds GTK, WebKitGTK, and other desktop runtime dependencies. |
-| `.rpm` | Declares GStreamer base, good, and bad-free plugins plus Tauri's desktop runtime dependencies. It does not declare FFmpeg: Fedora users get FFmpeg from RPM Fusion. |
-| `vidcord-bin` | Declares `ffmpeg`, GTK/WebKitGTK, GStreamer base/good/bad/libav, and desktop integration dependencies. |
-| AppImage | Bundles GStreamer for WebKitGTK video playback. It still needs host `ffmpeg` and `ffprobe` for video probing and compression, plus FUSE support to run on systems that do not provide it already. |
+| `.deb` | FFmpeg, XKB, XCB, Wayland and desktop utilities |
+| `.rpm` | FFmpeg, XKB, XCB, Wayland and desktop utilities. Enable a repository that provides FFmpeg first. |
+| `vidcord-bin` | FFmpeg, XKB, XCB, Wayland and desktop integration dependencies |
+| AppImage | System FFmpeg and FFprobe, plus FUSE on systems that require it |
 
-All formats use the host's GTK/WebKitGTK desktop runtime where applicable.
-AppImages bundle the media plugins used for HTML video playback, but do not
-bundle FFmpeg. See the [FFmpeg setup guide](FFMPEG_SETUP.md) for manual setup.
+Install FFplay for preview sound. See the [FFmpeg setup guide](FFMPEG_SETUP.md).
 
 ## Open videos and folders from a Linux file manager
 
@@ -156,8 +154,7 @@ sudo dnf install vidcord
 Future releases arrive with `sudo dnf upgrade`. Remove vidcord with
 `sudo dnf remove vidcord`. Remove `/etc/yum.repos.d/vidcord.repo` to stop using
 the repository. RPM-MD metadata is signed and checked by DNF; individual RPM
-files are not GPG-signed. Other RPM distributions may use different GTK,
-WebKitGTK, and GStreamer package names.
+files are not GPG-signed. Other RPM distributions may use different package names.
 
 ## Arch Linux and Arch Linux ARM
 

@@ -3,6 +3,10 @@
 !macro NSIS_HOOK_POSTINSTALL
   IfSilent vidcord_ffmpeg_done 0
 
+!ifdef VIDCORD_ONE_CLICK
+  StrCmp $Interactive 1 0 vidcord_ffmpeg_done
+  StrCmp $InstallTools 1 0 vidcord_ffmpeg_done
+!else
   nsExec::ExecToStack '"$SYSDIR\where.exe" ffmpeg'
   Pop $0
   Pop $1
@@ -29,6 +33,7 @@
     "FFmpeg is required for vidcord compression.$\r$\n$\r$\nInstall FFmpeg now with winget? This requires an internet connection and installs the Gyan.FFmpeg system package." \
     /SD IDNO IDNO vidcord_ffmpeg_done
 
+!endif
   DetailPrint "Installing FFmpeg with winget"
   nsExec::ExecToLog '"$SYSDIR\cmd.exe" /C winget install --id Gyan.FFmpeg --exact --accept-package-agreements --accept-source-agreements --silent'
   Pop $0

@@ -33,7 +33,7 @@ impl Preferences {
     fn load() -> Self {
         if Self::path().is_some_and(|p| !p.exists()) {
             let v = crate::settings::SettingsManager::load();
-            if v.get("quality_index").is_some() {
+            if v.as_object().is_some_and(|settings| !settings.is_empty()) {
                 return Self::migrate(&v);
             }
         }

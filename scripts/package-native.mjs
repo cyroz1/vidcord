@@ -1,3 +1,4 @@
+import { oneClick } from "./one-click.mjs";
 // Use the locked CLI only as an installer generator. Keep its inputs isolated
 // from Tauri builds, including when both are built on a developer machine.
 import { execFileSync } from "node:child_process";
@@ -79,3 +80,5 @@ if (mac) {
 } else if (!existsSync(exe) || !readFileSync(exe).equals(readFileSync(inputs[0]))) {
   throw new Error("Unexpected changes to the native payload");
 }
+
+if (windows) oneClick(dir, target);

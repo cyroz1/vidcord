@@ -36,6 +36,8 @@ on:
       - "scripts/check-video-extensions.mjs"
       - "scripts/prune-desktop-dist.mjs"
       - "scripts/package-native.mjs"
+      - "scripts/one-click.mjs"
+      - "scripts/test-windows-upgrade.py"
       - "scripts/publish-linux-repositories.sh"
       - "scripts/render-arch-package.mjs"
       - "packaging/**"
@@ -67,6 +69,8 @@ on:
       - "scripts/check-video-extensions.mjs"
       - "scripts/prune-desktop-dist.mjs"
       - "scripts/package-native.mjs"
+      - "scripts/one-click.mjs"
+      - "scripts/test-windows-upgrade.py"
       - "scripts/publish-linux-repositories.sh"
       - "scripts/render-arch-package.mjs"
       - "packaging/**"
@@ -185,6 +189,9 @@ jobs:
       - name: Audit Rust dependencies
         run: cargo audit
         working-directory: src-tauri
+
+      - name: Audit native desktop dependencies
+        run: cargo audit --file native/Cargo.lock
 
       # Report-only (mirrors `npm run duplicates:report`): cargo audit above
       # is the gate for advisories; this just keeps duplicate crate majors
@@ -332,6 +339,16 @@ jobs:
               (Get-FileHash "native/target/$target/release/vidcord-native.exe").Hash) {
             throw "Incorrect installer payload"
           }
+
+      - name: Upgrade the released 7.9 Windows installation in place
+        if: matrix.rust-target == 'x86_64-pc-windows-msvc'
+        env:
+          VIDCORD_RUNNER: ${{ runner.environment }}
+        shell: pwsh
+        run: |
+          $target = '${{ matrix.tauri-target }}'
+          $installer = Get-ChildItem "native/target/installer/$target/release/bundle/nsis/*.exe"
+          python scripts/test-windows-upgrade.py $installer.FullName "native/target/$target/release/vidcord-native.exe"
 
       - name: Stage artifacts (Unix)
         if: ${{ matrix.platform != 'windows-latest' }}

@@ -2048,6 +2048,29 @@ mod tests {
     }
 
     #[test]
+    fn upgrade_from_79_selects_the_signed_native_package() {
+        assert!(release_tag_is_newer_than("v8.0", "7.9.0"));
+        assert!(!release_tag_is_newer_than("v8.0", "8.0.0"));
+        let suffix = platform_asset_suffixes().unwrap()[0];
+        let name = format!("vidcord_8.0.0{suffix}");
+        let release: GitHubRelease = serde_json::from_value(serde_json::json!({
+            "tag_name": "v8.0",
+            "assets": [
+                {"name": name, "size":4135734,"digest":format!("sha256:{}", "41".repeat(32))},
+                {"name": format!("{name}.sig"),"size":64}
+            ]
+        }))
+        .unwrap();
+        let asset = select_platform_asset(&release).unwrap();
+        assert_eq!(
+            asset.download_url,
+            format!("https://github.com/cyroz1/vidcord/releases/download/v8.0/{name}")
+        );
+        assert_eq!(asset.signature_url, format!("{}.sig", asset.download_url));
+        assert_eq!(asset.release_tag, "v8.0");
+    }
+
+    #[test]
     fn selects_current_platform_asset() {
         let suffix = platform_asset_suffixes().unwrap()[0];
         let installer_name = format!("vidcord_9.0.0{suffix}");

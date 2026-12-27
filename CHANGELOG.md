@@ -9,6 +9,11 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ### Native desktop
 
+- Windows setup uses one Install button for new installations and in-place
+  upgrades. FFmpeg setup remains optional. Close the old app before installing.
+- Existing users can upgrade through the same signed update channel. The
+  desktop app imports saved preferences and presets on first launch.
+
 - Keep video frames on supported GPU devices during decode, resize and encode.
   Added faster Windows drag feedback, flat controls with clearer labels,
   batch file selection in the file manager, scheduled update checks and

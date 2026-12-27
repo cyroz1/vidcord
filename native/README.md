@@ -1,4 +1,4 @@
-# vidcord native desktop prototype
+# vidcord native desktop 8.0
 
 This branch keeps the 8.0 Tauri app and hosted editor intact. The standalone Rust
 editor uses egui, winit and software rendering. It has no WebView, Node or browser
@@ -8,7 +8,7 @@ The native shell replaces Tauri command dispatch, asset scopes and progress even
 with [local calls and a channel](src/events.rs). Settings live separately in
 `vidcord-native/settings.json` under the OS configuration directory.
 
-**The prototype is substantially lighter at idle.** The 24-second sample finished
+**The native app is substantially lighter at idle.** The 24-second sample finished
 in about one second on both frontends. Tauri still seeks faster to distant positions. See [the measurements and reproduction steps](BENCHMARKS.md).
 
 ## Run
@@ -28,8 +28,7 @@ cargo run --release --locked --manifest-path native/Cargo.toml -- "/path/to/clip
 The [native workflow](https://github.com/cyroz1/vidcord/actions/workflows/native.yml?query=branch%3Anative-rust)
 builds standalone executables for the three runner operating systems.
 The macOS artifact includes an ad-hoc signed application bundle for Finder.
-Windows and Linux ship portable executables. These are evaluation builds.
-The official installer and update channel continue to use Tauri.
+The [packaging workflow](../.github/workflows/build.yml) produces Windows x64 and ARM64 installers, a universal Mac DMG and Linux x64 and ARM64 packages. On Windows, close any running copy after exports finish, review the per-user destination and click Install. The optional winget checkbox is off by default.
 
 ## What works
 
@@ -138,9 +137,7 @@ The software layout tests cover 100%, 125%, 150% and 200% scale factors.
   variable-frame-rate stepping need further work. Playback is capped at 60 fps.
   The portable path uses nominal frame rate. Hardware availability and timing
   on macOS and Linux have not been measured.
-- The editor checks for official releases after eight seconds at startup, with a six-hour cooldown and per-version dismissal. The verified installer installs the official
-  Tauri release. Native builds have no separate signed update feed. Settings
-  migration is one-way.
+- The editor checks for official releases after eight seconds at startup, with a six-hour cooldown and per-version dismissal. The 7.9 update channel and signature checks are retained. On first launch the editor imports compatible settings and presets into its own file, leaving the original intact.
 - The queue and dialogs use native widgets and differ visually from the React
   controls. OS permission prompts,
   notification activation, clipboard retention, Finder and Open With behavior

@@ -1,10 +1,8 @@
 # vidcord - Free Discord Video Compressor for Web, Windows, macOS, and Linux
 
-> **Experimental native Rust branch**
->
-> [Run the standalone editor and compare screenshots](native/README.md) or
-> [review the benchmark results](native/BENCHMARKS.md). This branch also contains
-> the original Tauri 8.0 application and browser editor described below.
+> **8.0 release candidate**
+> The new desktop editor is built in Rust. [See the controls and known differences](native/README.md)
+> or [review the benchmarks](native/BENCHMARKS.md). Public downloads remain on the current stable release until publication.
 
 <p>
   <img src="site/marketing-assets/icon.png" height="64" alt="vidcord app icon">
@@ -52,8 +50,7 @@ Linux VAAPI, Apple VideoToolbox), automatic bitrate calculation, strict output
 size checks, output FPS controls, and platform-native installers. Both editions
 process videos locally; neither requires an account and vidcord collects no
 automatic usage telemetry. User-submitted feedback goes to the developer. The
-desktop app is built with [Tauri 2](https://tauri.app) (Rust + React); the browser edition is
-the same React frontend paired with FFmpeg WebAssembly.
+desktop app uses Rust and egui. The browser editor uses React and FFmpeg WebAssembly.
 
 <p>
   <img alt="Platforms"    src="https://img.shields.io/badge/platforms-windows%20%7C%20macos%20%7C%20linux-3b82f6">
@@ -109,11 +106,7 @@ video encoders exposed by system FFmpeg, save to **Downloads** by default or
 another native destination, copy the finished file to the system clipboard,
 and retry oversized results with safer bitrates and CPU fallback.
 
-- **Platform-native packaging.** Tauri uses the system WebView (Edge on Windows,
-  WebKit on macOS/Linux) instead of bundling Chromium. Linux offers APT, RPM,
-  and pacman packages with system dependencies and desktop/file associations,
-  plus portable AppImages. Package size varies by platform: Windows installers
-  are the smallest and macOS ships a universal DMG.
+- **Platform-native packaging.** Windows has a per-user installer. On macOS the DMG contains a universal app. Linux offers APT, RPM, pacman and AppImage builds.
 - **Desktop-speed encoding.** The native app auto-detects hardware encoders:
   NVENC, AMF, QSV, VAAPI, and VideoToolbox.
 - **Local video processing.** Selected videos stay on your device. No account is required, and
@@ -228,12 +221,7 @@ and retry oversized results with safer bitrates and CPU fallback.
   to source keyframes; the desktop app prefers an MP4 stream-copy output, then
   the validated source container, and falls back to normal compression when
   neither is compatible.
-- **Desktop HTML video preview** — the Tauri controls seek, play, and pause the current video
-  on Windows, macOS, and Linux. Snapshots capture the displayed video frame. Format support depends
-  on the platform media engine; Linux packages install GStreamer plugins through the system package
-  manager, while AppImages bundle GStreamer for WebKitGTK playback. On macOS, Vidcord prepares
-  a temporary MP4 preview for compatible H.264 and HEVC MKV files. It copies the video
-  stream and converts the audio to AAC if MP4 cannot accept the original audio.
+- **Desktop video preview** uses a persistent hardware decoder on eligible Windows inputs and system FFmpeg for other clips. Install FFplay for preview audio. Snapshots read the original file.
 - **Desktop hardware acceleration**, auto-detected at startup:
   - NVIDIA NVENC (`h264_nvenc`, `hevc_nvenc`)
   - AMD AMF (`h264_amf`, `hevc_amf`)
@@ -677,32 +665,33 @@ right VAAPI device, and sets `LIBVA_DRIVER_NAME=radeonsi` for AMD systems.
 | [Rust](https://rustup.rs)                  | stable (2021 edition) | `rustup default stable`                                                                                    |
 | [Node.js](https://nodejs.org)              | `^20.19` or `>=22.13` | see `package.json` engines                                                                                 |
 | [FFmpeg](https://ffmpeg.org/download.html) | any recent            | required on `PATH` for the native desktop runtime; not needed for the browser build                        |
-| **Linux extras**                           | —                     | `libwebkit2gtk-4.1-dev`, `libappindicator3-dev`, `librsvg2-dev`, `patchelf`                                |
-| **Windows extras**                         | —                     | [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (pre-installed on Windows 11) |
+| **Linux extras** | — | See the dependencies in the [native workflow](.github/workflows/native.yml) |
+| **Windows extras** | — | MSVC C++ build tools and Windows SDK |
 
 ### Run the dev build
 
 ```sh
 git clone https://github.com/cyroz1/vidcord
 cd vidcord
-npm install
-npm run tauri dev
+git switch native-rust
+cargo run --manifest-path native/Cargo.toml --locked
 ```
 
-Vite serves the frontend on `:5173` and Tauri launches the window with
-hot-reload.
-
-To preview the browser edition through Vite, run `npm run dev` and open
-`http://localhost:5173/`; the entry point selects the browser UI outside the
-Tauri runtime. Use `npm run web:build` to produce the static root bundle.
+For the browser editor, install dependencies with `npm ci` and run `npm run dev`.
+The earlier Tauri implementation remains available with `npm run tauri dev`.
 
 ### Produce a release binary
 
 ```sh
-npm run tauri build
+cargo build --manifest-path native/Cargo.toml --release --locked
+npm ci --prefix tools/tauri-cli
+npm run native:package -- x86_64-pc-windows-msvc
 ```
 
-Installers / bundles land in `src-tauri/target/release/bundle/`.
+The example builds the Windows x64 installer on Windows. Use the matching
+target from the [build matrix](.github/workflows/build.yml) on other hosts.
+Installers land in `native/target/installer/<target>/release/bundle/`.
+The locked Tauri CLI supplies package templates. The executable runs without a WebView.
 
 ### Quality gates
 
@@ -822,10 +811,8 @@ resolution in Advanced mode, or on desktop pick `hevc_*` (H.265) if your
 recipient can decode it.
 
 **Desktop video preview on Linux.**
-Linux packages install GStreamer plugins through the package manager; the
-AppImage bundles GStreamer. Both use WebKitGTK for HTML video scrubbing and trim
-playback. Sources that the HTML player cannot decode show a preview error;
-compression remains available through system FFmpeg.
+Install FFmpeg, FFprobe and FFplay on PATH. Video playback and snapshots
+use FFmpeg. FFplay provides audio during playback.
 
 **Windows console flashes during a compress.**
 Shouldn't happen — every FFmpeg invocation sets `CREATE_NO_WINDOW`
@@ -1012,10 +999,7 @@ Yes. vidcord ships APT, RPM, and pacman packages for x86_64 and aarch64, and an
 `.AppImage` for both Linux architectures. It is
 tested on GNOME, KDE Plasma, LXQt, Sway, and Hyprland on both X11 and Wayland.
 Hardware-accelerated encoding uses VAAPI via
-`/dev/dri/renderD*`. Native packages install WebKitGTK and GStreamer runtime
-dependencies through the system package manager; AppImages bundle GStreamer
-for HTML video scrubbing and trim playback. Preview format support depends on
-WebKitGTK and GStreamer; unsupported sources show a preview error.
+`/dev/dri/renderD*`. Preview uses host FFmpeg. For preview sound, install FFplay too.
 
 ### Is there a CLI version?
 
