@@ -159,6 +159,43 @@ establish a speedup over 7.9 or predict macOS, Linux, battery-powered or
 4K performance. The executable includes WebDriver, so use a signed
 distribution build for installer size comparisons.
 
+## Import to finished video
+
+Using the same 24-second source and Windows hardware, the following comparison
+starts at an Open With invocation into an already running app. Each trial used
+a different input path. The driver clicked Compress on the first animation
+frame where the new filename was visible and export was enabled, then timed
+through the return of the idle button and checked the saved file. This
+includes FFprobe, path selection, any sample pass, encoding and publication.
+Preview decoding runs in parallel. There was no wait for playback, manual
+editing, clipboard copy or file picker. The previous build was b3df1f0.
+
+| 20 MB target                      | Previous times (ms)   | Revised times (ms)    | Median reduction |
+| --------------------------------- | --------------------- | --------------------- | ---------------: |
+| Compress, 480p, automatic encoder | 1,282 / 1,206 / 1,191 | 1,059 / 993 / 1,014   |              16% |
+| Advanced, 1080p, fixed h264_amf   | 1,880 / 1,855 / 1,859 | 1,544 / 1,500 / 1,499 |              19% |
+
+The revised median time to the export click was 77 ms at 480p and 73 ms
+at 1080p. Every revised result contained 720 H.264 frames and 24 seconds
+of AAC audio. All six fixed-encoder 1080p files had the same SHA-256
+digest and size of 20,054,557 bytes.
+
+Two changes explain the difference. The RX 7900 GRE failed both H.264 and
+HEVC initialization at 64×64 despite supporting normal video sizes. A
+320×240 single-frame validation correctly enabled automatic H.264 AMF
+selection. Previously the automatic test used libx264. Existing explicit
+encoder choices still take precedence. With AMF manually selected on the
+old build, the 480p median was 1,299 ms.
+
+Desktop video exports below 30 seconds now skip the sample encode. Each
+previous run encoded a three-second sample before the full output. The
+revised runs needed one FFmpeg pass each. Size checks still trigger retries
+on misses, which can cost more than a sample for some sources. The revised
+480p files used 18,951,873 bytes versus about 20,875,000 before. FFmpeg
+SSIM against the scaled input on the first 480p output went from 0.999916
+to 0.999818. This synthetic clip does not establish perceptual quality on
+gameplay, screen recordings or camera footage.
+
 ## CI and remaining verification
 
 Each workflow now watches its own definition. Desktop build and end-to-end jobs

@@ -1461,7 +1461,9 @@ const SIZE_TARGET_SAFETY: f64 = 0.95;
 /// best fit does not pay for a second encode.
 const UNDERFILL_RETRY_THRESHOLD: f64 = 0.85;
 const LOSSLESS_FASTSTART_MAX_INPUT_BYTES: u64 = 256 * 1024 * 1024;
-const SIZE_PREFLIGHT_MIN_DURATION_SECONDS: f64 = 8.0;
+// A second FFmpeg launch and encoder initialization can dominate short
+// clips. Go straight to the real output and keep the measured-size retries.
+const SIZE_PREFLIGHT_MIN_DURATION_SECONDS: f64 = 30.0;
 const SIZE_PREFLIGHT_SAMPLE_SECONDS: f64 = 4.0;
 /// A preflight sample only pays for itself when it is a small slice of the
 /// clip; at or below this share of the duration it replaces full re-encodes.
@@ -5358,9 +5360,9 @@ mod tests {
     }
 
     #[test]
-    fn short_target_size_clips_preflight_with_a_scaled_sample() {
+    fn target_size_preflight_skips_short_clips_and_scales_longer_samples() {
         let opts = retry_test_options("libx264", Some(8.0));
-        // A 30 s clip previously skipped the preflight entirely (120 s floor).
+        assert!(!should_preflight_standard_size(&opts, Some(1024), 29.99));
         assert!(should_preflight_standard_size(&opts, Some(1024), 30.0));
         assert_eq!(preflight_sample_seconds(30.0), 3.75);
         assert_eq!(

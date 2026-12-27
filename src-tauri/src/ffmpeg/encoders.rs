@@ -220,7 +220,9 @@ fn encoder_validation_args(encoder: &str, vaapi_device: Option<&str>) -> Vec<Str
         "-f".into(),
         "lavfi".into(),
         "-i".into(),
-        "color=c=black:s=64x64:d=0.1".into(),
+        // AMF rejects 64x64 on working Radeon devices. Use a small,
+        // macroblock-aligned frame and still validate a real encode.
+        "color=c=black:s=320x240:d=0.1".into(),
     ]);
     if vaapi_device.is_some() {
         args.extend(["-vf".into(), "format=nv12,hwupload".into()]);
@@ -482,6 +484,18 @@ pub fn invalidate_encoder_cache() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn amf_validation_uses_a_supported_frame_size() {
+        for encoder in ["h264_amf", "hevc_amf"] {
+            let args = encoder_validation_args(encoder, None);
+            assert!(args
+                .windows(2)
+                .any(|pair| pair == ["-i", "color=c=black:s=320x240:d=0.1"]));
+            assert!(args.windows(2).any(|pair| pair == ["-frames:v", "1"]));
+            assert!(args.windows(2).any(|pair| pair == ["-c:v", encoder]));
+        }
+    }
 
     #[test]
     fn vaapi_validation_uploads_software_frames() {

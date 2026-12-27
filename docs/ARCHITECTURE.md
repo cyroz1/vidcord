@@ -94,7 +94,11 @@ only the first selected track when the platform exposes track selection.
 a later track's estimated data score is at least 20% greater.
 
 Target-size exports measure results and use bounded oversize and underfill
-correction. Sampling, hardware-decode fallback, CPU fallback, and private
+correction. Desktop single and batch video encodes under 30 seconds skip
+the preliminary sample. The full-output checks and retry limits still apply.
+Animated exports have separate sampling rules. Hardware validation uses one
+320×240 frame because some AMF drivers reject 64×64 inputs.
+Sampling, hardware-decode fallback, CPU fallback, and private
 candidate outputs are implemented in `compression.rs`. Keep the best fitting
 result if refinement fails. Temporary candidates use private directories;
 Windows uses the per-user cache, and Unix validates ancestor ownership,

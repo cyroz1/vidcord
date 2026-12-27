@@ -7,6 +7,10 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ### Performance
 
+- Desktop video exports under 30 seconds go straight to encoding and check the
+  finished size before retrying if needed.
+- Fixed GPU detection on Radeon systems where the encoder rejected the tiny test
+  frame and vidcord fell back to CPU encoding.
 - The desktop window waits until a drag settles before recalculating its layout.
 - Browser scrubbing skips intermediate pointer positions and reuses a canvas for paused frames.
 - Browser exports limit FFmpeg thread counts to prevent stalls on high-core-count devices
