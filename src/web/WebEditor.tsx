@@ -2335,6 +2335,7 @@ export default function WebEditor({
                   onSeek={seekTo}
                   keysReady={losslessKeyframes.length > 0}
                   frameRate={metadata?.frameRate ?? 30}
+                  frameTimes={metadata?.frameTimes}
                   previewSound={activeMode === "gif" ? undefined : previewSound}
                   onPreviewSoundChange={setPreviewSound}
                   onSnapshot={handleSnapshot}

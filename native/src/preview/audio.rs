@@ -67,6 +67,9 @@ impl Clock {
 }
 
 fn output(clock: &Arc<Clock>, path: &std::path::Path, track: usize, duration: f64) -> Option<()> {
+    if clock.cancelled.load(Acquire) {
+        return None;
+    }
     let device = cpal::default_host().default_output_device()?;
     let config = device.default_output_config().ok()?;
     let rate = config.sample_rate().0;
@@ -74,7 +77,10 @@ fn output(clock: &Arc<Clock>, path: &std::path::Path, track: usize, duration: f6
     if !(1..=8).contains(&channels) || rate == 0 {
         return None;
     }
-    let mut child = Process(
+    if clock.cancelled.load(Acquire) {
+        return None;
+    }
+    let mut child = Process(Some(
         command("ffmpeg")
             .args(["-nostdin", "-ss", &clock.start.to_string(), "-i"])
             .arg(path)
@@ -97,8 +103,8 @@ fn output(clock: &Arc<Clock>, path: &std::path::Path, track: usize, duration: f6
             .stdout(Stdio::piped())
             .spawn()
             .ok()?,
-    );
-    let mut pipe = child.0.stdout.take()?;
+    ));
+    let mut pipe = child.0.as_mut()?.stdout.take()?;
     let (tx, rx) = mpsc::sync_channel(10);
     std::thread::spawn(move || loop {
         let mut data = [0f32; 1024];

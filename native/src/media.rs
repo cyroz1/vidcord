@@ -698,24 +698,70 @@ pub async fn export(
     }
 }
 
-/// Place the completed file beside the destination before publication. This
-/// avoids copying the entire encode on the common same-filesystem path.
-pub fn publish(source: &Path, dest: &Path, replace: bool) -> std::io::Result<()> {
+// Follow aliases as well as path spelling. Fail closed if identity is uncertain.
+pub fn protect_input(input: &Path, dest: &Path) -> std::io::Result<()> {
+    if dest.try_exists()? && same_file::is_same_file(input, dest)? {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Choose a different file from the source",
+        ));
+    }
+    Ok(())
+}
+
+fn copy_new(source: &Path, dest: &Path) -> std::io::Result<()> {
+    let mut input = std::fs::File::open(source)?;
+    let mut out = std::fs::File::create_new(dest)?;
+    let result = std::io::copy(&mut input, &mut out).and_then(|_| out.sync_all());
+    drop(out);
+    if result.is_err() {
+        let _ = std::fs::remove_file(dest);
+    }
+    result
+}
+
+pub fn publish(source: &Path, dest: &Path, original: Option<&Path>) -> std::io::Result<()> {
+    let Some(input) = original else {
+        // Batch outputs never replace existing files. FAT and many network
+        // shares lack links, so reserve the destination before copying.
+        return match std::fs::hard_link(source, dest) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+            Err(_) => copy_new(source, dest),
+        };
+    };
     let parent = dest.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     let dir = tempfile::Builder::new()
         .prefix(".vidcord-")
         .tempdir_in(parent)?;
     let tmp = dir.path().join("output");
     if std::fs::hard_link(source, &tmp).is_err() {
-        let mut out = std::fs::File::create_new(&tmp)?;
-        std::io::copy(&mut std::fs::File::open(source)?, &mut out)?;
-        out.sync_all()?;
+        copy_new(source, &tmp)?;
     }
-    if replace {
-        crate::settings::replace_file(&tmp, dest)
-    } else {
-        std::fs::hard_link(tmp, dest)
+    protect_input(input, dest)?;
+    crate::settings::replace_file(&tmp, dest)
+}
+
+#[test]
+fn no_link_copy_is_exclusive_and_protects_original_aliases() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input.mp4");
+    let alias = dir.path().join("alias.mp4");
+    let staged = dir.path().join("encoded.mp4");
+    let dest = dir.path().join("out.mp4");
+    std::fs::write(&input, b"original").unwrap();
+    std::fs::hard_link(&input, &alias).unwrap();
+    std::fs::write(&staged, b"encoded").unwrap();
+    for path in [&input, &alias] {
+        assert!(publish(&staged, path, Some(&input)).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), b"original");
     }
+    copy_new(&staged, &dest).unwrap();
+    assert_eq!(
+        copy_new(&input, &dest).unwrap_err().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(std::fs::read(dest).unwrap(), b"encoded");
 }
 
 pub fn size_summary(input: u64, output: u64) -> String {
@@ -741,12 +787,7 @@ pub fn save_snapshot(source: &Path, destination: &Path, bytes: &[u8]) -> std::io
             "Choose a PNG filename for the snapshot",
         ));
     }
-    if destination.exists() && source.canonicalize()? == destination.canonicalize()? {
-        return Err(Error::new(
-            ErrorKind::InvalidInput,
-            "Choose a different file from the source",
-        ));
-    }
+    protect_input(source, destination)?;
     let mut staged =
         tempfile::NamedTempFile::new_in(destination.parent().ok_or(ErrorKind::InvalidInput)?)?;
     staged.write_all(bytes)?;

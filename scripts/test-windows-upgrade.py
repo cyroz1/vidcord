@@ -46,7 +46,10 @@ def run(installer, payload):
         raise RuntimeError("Expected a clean Windows profile")
     arch = "arm64" if installer.name.endswith("_arm64-setup.exe") else "x64"
     old = fixture(f"vidcord_7.9.0_{arch}-setup.exe")
+    classes = r"Software\Classes"
+    winreg.SetValue(winreg.HKEY_CURRENT_USER, classes + r"\.mp4", winreg.REG_SZ, "Previous.Player")
     subprocess.run([old, "/S"], check=True, timeout=90)
+    winreg.SetValue(winreg.HKEY_CURRENT_USER, classes + r"\.mkv", winreg.REG_SZ, "New.Player")
     exe = folder / "vidcord.exe"
     assert exe.is_file() and digest(exe) != digest(payload)
     prefs = folder / "settings.json"
@@ -74,6 +77,11 @@ def run(installer, payload):
         raise RuntimeError("No Install button")
     assert process.wait(timeout=90) == 0
     assert digest(exe) == digest(payload)
+    for ext, expected in [("mp4", "Previous.Player"), ("mkv", "New.Player")]:
+        path = classes + "\\." + ext
+        assert winreg.QueryValue(winreg.HKEY_CURRENT_USER, path) == expected
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path + r"\OpenWithProgids") as key:
+            assert winreg.QueryValueEx(key, "vidcord.Native.Video")[0] == ""
     assert digest(prefs) == before
     assert not webview.exists()
     assert not shortcut.exists()

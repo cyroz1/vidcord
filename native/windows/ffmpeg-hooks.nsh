@@ -1,5 +1,31 @@
 !include LogicLib.nsh
 
+!macro VidcordOpenWith EXT
+  ; Restore only defaults owned by our old installer. Never touch UserChoice.
+  ReadRegStr $0 HKCU "Software\Classes\Video\shell\open\command" ""
+  ${If} $0 == "$INSTDIR\vidcord.exe $\"%1$\""
+  ${OrIf} $0 == "$\"$INSTDIR\vidcord.exe$\" $\"%1$\""
+    ReadRegStr $0 HKCU "Software\Classes\.${EXT}" ""
+    ${If} $0 == "Video"
+      ReadRegStr $0 HKCU "Software\Classes\.${EXT}" "Video_backup"
+      ${If} $0 == ""
+      ${OrIf} $0 == "Video"
+        DeleteRegValue HKCU "Software\Classes\.${EXT}" ""
+      ${Else}
+        WriteRegStr HKCU "Software\Classes\.${EXT}" "" "$0"
+      ${EndIf}
+    ${EndIf}
+    DeleteRegValue HKCU "Software\Classes\.${EXT}" "Video_backup"
+  ${EndIf}
+  WriteRegStr HKCU "Software\Classes\.${EXT}\OpenWithProgids" "vidcord.Native.Video" ""
+  ClearErrors
+!macroend
+
+!macro VidcordRemoveOpenWith EXT
+  DeleteRegValue HKCU "Software\Classes\.${EXT}\OpenWithProgids" "vidcord.Native.Video"
+  ClearErrors
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   ; Only discard vidcord's retired embedded browser profile, never the
   ; install directory (it can also contain settings, reports and user files).
@@ -25,11 +51,8 @@
   ${EndIf}
 prototype_done:
   DeleteRegKey HKCU "Software\Classes\Directory\shell\vidcord.Native"
-  ReadRegStr $0 HKCU "Software\Classes\vidcord.Native.Video\shell\open\command" ""
-  ${If} $0 != ""
-    WriteRegStr HKCU "Software\Classes\vidcord.Native.Video" "" "vidcord"
-    WriteRegStr HKCU "Software\Classes\vidcord.Native.Video\shell\open\command" "" "$\"$INSTDIR\vidcord.exe$\" $\"%1$\""
-  ${EndIf}
+  WriteRegStr HKCU "Software\Classes\vidcord.Native.Video" "" "vidcord"
+  WriteRegStr HKCU "Software\Classes\vidcord.Native.Video\shell\open\command" "" "$\"$INSTDIR\vidcord.exe$\" $\"%1$\""
   ClearErrors
 !endif
   IfSilent vidcord_ffmpeg_done 0
@@ -80,5 +103,6 @@ vidcord_ffmpeg_done:
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
+  DeleteRegKey HKCU "Software\Classes\vidcord.Native.Video"
   DeleteRegKey HKCU "Software\Classes\Directory\shell\vidcord"
 !macroend

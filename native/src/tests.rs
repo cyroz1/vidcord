@@ -182,6 +182,9 @@ fn native_round_trip() {
         wait(&mut e, |e| e.preview.last_frame == Some(position));
         assert!(!e.preview.hardware)
     }
+    assert!(!crate::preview::snapshot(&e.clips[0], e.clips[0].duration)
+        .unwrap()
+        .is_empty());
     let png = crate::preview::snapshot(&e.clips[0], 1.).unwrap();
     assert_eq!(image::load_from_memory(&png).unwrap().width(), 320);
     for (mode, x, ext) in [
@@ -560,12 +563,14 @@ fn publication_replaces_only_an_explicit_save_target() {
     let src = dir.path().join("video.mp4");
     let dst = dir.path().join("saved.mp4");
     std::fs::write(&src, b"first").unwrap();
-    media::publish(&src, &dst, false).unwrap();
+    media::publish(&src, &dst, None).unwrap();
     let other = dir.path().join("other.mp4");
     std::fs::write(&other, b"second").unwrap();
-    assert!(media::publish(&other, &dst, false).is_err());
+    assert!(media::publish(&other, &dst, None).is_err());
     assert_eq!(std::fs::read(&dst).unwrap(), b"first");
-    media::publish(&other, &dst, true).unwrap();
+    let original = dst.with_extension("original");
+    std::fs::write(&original, b"input").unwrap();
+    media::publish(&other, &dst, Some(&original)).unwrap();
     assert_eq!(std::fs::read(&dst).unwrap(), b"second");
 }
 
@@ -683,6 +688,9 @@ fn hdr_preview_and_snapshot() {
     wait(&mut e, |e| e.preview.rendered > 0 || e.preview.error);
     assert!(!e.preview.error);
     let c = &e.clips[0];
+    assert!(!crate::preview::snapshot(&e.clips[0], e.clips[0].duration)
+        .unwrap()
+        .is_empty());
     let png = crate::preview::snapshot(c, 0.).unwrap();
     let image = image::load_from_memory(&png).unwrap();
     assert_eq!(image.width() as u64, c.data["width"]);
@@ -893,4 +901,18 @@ fn advanced_mixer_opens_without_changing_the_encoder() {
     click(&mut e, close.x, close.y);
     assert!(e.panel.is_empty());
     assert_eq!(e.prefs.current.advanced_encoder, "hevc_amf");
+}
+
+#[test]
+fn failed_replacement_restarts_interrupted_lossless_probe() {
+    let mut e = Editor::new(Context::default());
+    e.clips.push(clip());
+    e.mode = 2;
+    e.loading_keys = true;
+    let folder = tempfile::tempdir().unwrap();
+    e.load(vec![folder.path().to_owned()], false);
+    let interrupted = e.key_request;
+    wait(&mut e, |e| !e.importing);
+    assert_eq!(e.clips.len(), 1);
+    assert!(e.key_request > interrupted);
 }

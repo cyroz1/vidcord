@@ -1,4 +1,4 @@
-"""Run the instrumented native window on a local 24s 1080p fixture. Requires psutil."""
+"""Run the instrumented native window on a local MP4 fixture with a known video frame count. Requires psutil."""
 import csv
 import json
 import os
@@ -20,6 +20,11 @@ def run(binary, fixture):
         preview_only = cold or "VIDCORD_BENCH_PREVIEW_ONLY" in os.environ
         if preview_only and "VIDCORD_BENCH_EXPORT_ONLY" in os.environ:
             raise ValueError("Choose either preview or export benchmarking")
+        if not preview_only:
+            frames = int(subprocess.check_output([
+                "ffprobe", "-v", "error", "-select_streams", "V:0",
+                "-show_entries", "stream=nb_frames", "-of", "csv=p=0", fixture
+            ]))
         for index in range(1 if preview_only else 4):
             shutil.copyfile(fixture, work / f"clip-{index}.mp4")
         env = dict(os.environ, VIDCORD_BENCH_DIR=root)
@@ -67,7 +72,7 @@ def run(binary, fixture):
             expected = 480
             if env.get("VIDCORD_BENCH_ORIGINAL"):
                 expected = int(subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=height", "-of", "csv=p=0", fixture]))
-            assert video["height"] == expected and int(video["nb_frames"]) == 720, video
+            assert video["height"] == expected and int(video["nb_frames"]) == frames, video
             print(output.name, output.stat().st_size, video["tags"].get("encoder"))
         assert len(list(work.glob("*-vidcord.mp4"))) == (0 if preview_only else 3)
         print("export graphs", list(graphs.values()))

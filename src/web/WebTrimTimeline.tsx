@@ -1,3 +1,4 @@
+import { stepFrame } from "./mp4Tracks";
 import { EditorPopup, EditorSwitch } from "./EditorPopup";
 import {
   memo,
@@ -35,6 +36,7 @@ type Props = {
   onRangeChange: (start: number, end: number, playheadTime?: number) => void;
   keysReady: boolean;
   frameRate: number;
+  frameTimes?: Float64Array;
   previewSound?: boolean;
   onPreviewSoundChange?: (enabled: boolean) => void;
   onSnapshot: () => void;
@@ -241,6 +243,7 @@ function WebTrimTimeline({
   onSeek,
   keysReady,
   frameRate,
+  frameTimes,
   previewSound,
   onPreviewSoundChange,
   onSnapshot,
@@ -680,8 +683,12 @@ function WebTrimTimeline({
             event.preventDefault();
             videoRef.current?.pause();
             onSeek(
-              (videoRef.current?.currentTime ?? 0) +
-                (key === "," || key === "arrowleft" ? -1 : 1) / (frameRate || 30)
+              stepFrame(
+                videoRef.current?.currentTime ?? 0,
+                key === "," || key === "arrowleft" ? -1 : 1,
+                frameRate,
+                frameTimes
+              )
             );
             return;
           }

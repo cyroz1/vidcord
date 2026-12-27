@@ -4132,6 +4132,7 @@ dependencies = [
  "rfd",
  "ring",
  "rustls",
+ "same-file",
  "semver",
  "serde",
  "serde_json",

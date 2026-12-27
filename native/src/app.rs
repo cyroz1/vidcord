@@ -265,7 +265,7 @@ pub struct Editor {
     pub auto: String,
     pub importing: bool,
     generation: u64,
-    key_request: u64,
+    pub(crate) key_request: u64,
     pub loading_keys: bool,
     pub busy: bool,
     pub capturing: bool,
@@ -733,6 +733,7 @@ impl Editor {
             self.cancelling = true;
             self.status = "Saving…".into();
             let rows = self.pending_rows.clone();
+            let original = (!batch).then(|| self.clips[self.index].path.clone());
             self.job = Some(self.runtime.spawn_blocking(move || {
                 let mut saved = vec![];
                 for src in paths {
@@ -746,11 +747,12 @@ impl Editor {
                     let mut out = if batch { dest.join(name) } else { dest.clone() };
                     let mut n = 1;
                     loop {
-                        match media::publish(&src, &out, !batch) {
+                        match media::publish(&src, &out, original.as_deref()) {
                             Ok(()) => {
                                 if let Some(&id) = rows.get(saved.len()) {
                                     app.send(Event::SavedRow(id));
                                 }
+                                let _ = std::fs::remove_file(&src);
                                 saved.push(out);
                                 break;
                             }
@@ -766,9 +768,11 @@ impl Editor {
                                 n += 1
                             }
                             Err(e) => {
+                                let recovery = staging.keep();
                                 app.send(Event::Published(Err(format!(
-                                    "{} saved. Save failed — {e}",
-                                    saved.len()
+                                    "{} saved. Save failed — {e}. Recover remaining files in {}",
+                                    saved.len(),
+                                    recovery.display()
                                 ))));
                                 return;
                             }
@@ -861,7 +865,7 @@ impl Editor {
             Some(path)
         };
         let app = self.app.clone();
-        let at = self.preview.at;
+        let at = self.preview.capture_time(&c);
         self.capturing = true;
         self.runtime.spawn_blocking(move || {
             let capture = || -> Result<Option<arboard::Clipboard>, String> {
@@ -1023,6 +1027,13 @@ impl Editor {
                             self.mode = 4
                         }
                         self.switch(0);
+                    } else if self.mode == 2
+                        && self
+                            .clips
+                            .get(self.index)
+                            .is_some_and(|clip| clip.keys.is_none())
+                    {
+                        self.check_keys();
                     }
                     self.pasted
                         .retain(|f| self.clips.iter().any(|c| c.path == f.path()));

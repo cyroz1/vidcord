@@ -37,11 +37,27 @@ fn command(tool: &str) -> Command {
         .stdout(Stdio::null());
     cmd
 }
-struct Process(Child);
+struct Process(Option<Child>);
 impl Drop for Process {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let Some(mut child) = self.0.take() else {
+            return;
+        };
+        let _ = child.kill();
+        // Don't stall the UI during decoder teardown on rapid seeks.
+        static REAPER: std::sync::OnceLock<mpsc::Sender<Child>> = std::sync::OnceLock::new();
+        let tx = REAPER.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<Child>();
+            std::thread::spawn(move || {
+                for mut child in rx {
+                    let _ = child.wait();
+                }
+            });
+            tx
+        });
+        if let Err(mut err) = tx.send(child) {
+            let _ = err.0.wait();
+        }
     }
 }
 struct Session {
@@ -121,6 +137,15 @@ pub struct Preview {
     loop_frame: Option<(f64, ColorImage)>,
 }
 impl Preview {
+    pub fn capture_time(&self, c: &Clip) -> f64 {
+        if self.at >= c.end {
+            self.last_frame
+                .filter(|&t| t >= c.start && t < c.end)
+                .unwrap_or(self.at)
+        } else {
+            self.at
+        }
+    }
     // Overlap creating the D3D device and opening a single local clip with
     // FFprobe. The worker cannot publish frames until the import is accepted.
     #[cfg(windows)]
@@ -577,7 +602,7 @@ impl Preview {
         };
         let mut pipe = child.stdout.take().unwrap();
         if advancing {
-            let decoder = Arc::new(Process(child));
+            let decoder = Arc::new(Process(Some(child)));
             let (requests, steps) = mpsc::sync_channel::<Advance>(1);
             let (send, frames) = mpsc::sync_channel(1);
             let _ = requests.send(Advance {
@@ -676,7 +701,7 @@ impl Preview {
             ctx.request_repaint();
         });
         self.session = Some(Session {
-            _decoder: Some(Arc::new(Process(child))),
+            _decoder: Some(Arc::new(Process(Some(child)))),
             audible,
             _audio: clock,
             frames: rx,
@@ -686,27 +711,40 @@ impl Preview {
     }
 }
 pub fn snapshot(c: &Clip, time: f64) -> Result<Vec<u8>, String> {
+    let time = if time >= c.duration {
+        steps::probe(
+            &c.path,
+            c.duration,
+            c.data["start_time"].as_f64().unwrap_or_default(),
+        )
+        .and_then(|times| times.into_iter().rev().find(|t| *t < c.duration))
+        .unwrap_or_else(|| (c.duration - 1. / c.fps()).max(0.))
+    } else {
+        time
+    };
     let mut cmd = command("ffmpeg");
     cmd.args(["-nostdin", "-ss", &time.to_string(), "-i"])
         .arg(&c.path);
     if c.data["tone_map_preview"] == true {
         cmd.args(["-vf", &crate::compression::hdr_filter(None, "yuv444p")]);
     }
-    let out = cmd
-        .args([
-            "-map",
-            "0:V:0",
-            "-frames:v",
-            "1",
-            "-c:v",
-            "png",
-            "-f",
-            "image2pipe",
-            "pipe:1",
-        ])
-        .stdout(Stdio::piped())
-        .output()
-        .map_err(|e| e.to_string())?;
+    cmd.args([
+        "-map",
+        "0:V:0",
+        "-frames:v",
+        "1",
+        "-c:v",
+        "png",
+        "-f",
+        "image2pipe",
+        "pipe:1",
+    ])
+    .stdout(Stdio::piped());
+    let out = crate::gpu::spawn_captured_command(&mut cmd)
+        .map_err(|e| e.to_string())?
+        .wait_for_output_with_limit(Duration::from_secs(30), 128 * 1024 * 1024)
+        .map_err(|e| e.to_string())?
+        .ok_or("Frame capture timed out")?;
     if out.status.success() && !out.stdout.is_empty() {
         Ok(out.stdout)
     } else {

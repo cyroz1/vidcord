@@ -7,6 +7,11 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ## v8.0
 
+- Preserve existing Windows video player defaults when upgrading and register vidcord under Open With.
+- Protect the source video when saving, support batch saves on drives without hard links and retain unsaved files after a save error.
+- Restore lossless trimming after failed imports, capture the last frame at playback end and avoid waiting on decoder shutdown while seeking.
+- Use MP4 video sample timing for browser frame rates and variable frame rate stepping.
+
 - Keep playback going through seeks, restart at the selection start, mute GIF
   previews and snap lossless handles while leaving the playhead free.
 - Added a frame capture button, a scrolling Batch queue, larger menus, trim reset,

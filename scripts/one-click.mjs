@@ -3,7 +3,7 @@ import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 // Keep the locked bundler's architecture, registry, associations, installer
-// hooks and uninstall sections. Only change the interactive installation flow.
+// hooks and uninstall sections. Register video formats for Open With only.
 // Fail closed if a CLI upgrade changes the generated NSIS structure.
 export function oneClick(dir, target) {
   const arch = target.startsWith("x86_64") ? "x64" : "arm64";
@@ -56,6 +56,22 @@ export function oneClick(dir, target) {
   );
   swap("Section WebView2", "Section Install", "");
   swap("Function SkipIfPassive", "Function un.SkipIfPassive", "");
+  const formats = JSON.parse(
+    readFileSync("native/tauri.conf.json", "utf8")
+  ).bundle.fileAssociations.find((a) => a.name === "Video").ext;
+  for (const ext of formats) {
+    for (const remove of [false, true]) {
+      const prefix = "!insertmacro APP_" + (remove ? "UN" : "") + 'ASSOCIATE "' + ext + '" "Video"';
+      const lines = source.split("\n").filter((line) => line.startsWith(prefix));
+      if (lines.length !== 1) throw new Error("Unexpected Windows registration for " + ext);
+      source = source.replace(
+        lines[0],
+        "!insertmacro Vidcord" + (remove ? "Remove" : "") + 'OpenWith "' + ext + '"'
+      );
+    }
+  }
+  if (/!insertmacro APP_(UN)?ASSOCIATE\b/.test(source))
+    throw new Error("Unexpected default association");
   writeFileSync(join(cwd, "one-click.nsi"), source);
   const nsis = join(process.env.LOCALAPPDATA, "tauri", "NSIS");
   execFileSync(

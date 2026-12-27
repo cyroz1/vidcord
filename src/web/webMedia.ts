@@ -9,6 +9,7 @@ export type BrowserVideoMetadata = {
   width: number;
   height: number;
   frameRate: number | null;
+  frameTimes?: Float64Array;
   bitrateKbps: number;
   sourceBitrateKbps?: number;
   codec: string;
@@ -302,7 +303,7 @@ export async function readVideoMetadata(
     const index = await mp4Tracks(file, signal).catch(() => undefined);
     signal?.throwIfAborted();
     if (index) {
-      const fps = index.frames / metadata.duration;
+      const fps = index.frameRate ?? 0;
       if (!metadata.frameRate && fps >= 1 && fps <= 500) metadata.frameRate = fps;
       if (
         index.sizes.length &&
@@ -326,6 +327,7 @@ export async function readVideoMetadata(
       width: metadata.width,
       height: metadata.height,
       frameRate: metadata.frameRate,
+      frameTimes: index?.frameTimes,
       bitrateKbps: estimateAverageBitrateKbps(file.size, metadata.duration),
       sourceBitrateKbps: estimateVideoBitrateKbps(
         file.size,

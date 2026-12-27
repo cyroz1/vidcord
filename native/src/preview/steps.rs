@@ -78,7 +78,7 @@ fn adjacent(times: &[f64], at: f64, delta: i32) -> Option<f64> {
     times.get(i).copied()
 }
 
-fn probe(path: &std::path::Path, at: f64, start: f64) -> Option<Vec<f64>> {
+pub(super) fn probe(path: &std::path::Path, at: f64, start: f64) -> Option<Vec<f64>> {
     // Absolute end, since the demuxer can seek to a much earlier keyframe.
     let interval = format!("{:.6}%{:.6}", (at - 3.).max(0.) + start, at + 5. + start);
     let mut cmd = command("ffprobe");
