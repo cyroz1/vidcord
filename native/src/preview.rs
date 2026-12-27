@@ -1,6 +1,8 @@
 //! One persistent reader per clip. Each request owns its frame receiver.
 mod audio;
 #[cfg(windows)]
+mod exact;
+#[cfg(windows)]
 mod mf;
 mod steps;
 use crate::{ffmpeg, media::Clip};
@@ -190,13 +192,16 @@ impl Preview {
         {
             return;
         }
+        let thumb = Self::thumbnail(image);
+        self.insert_thumbnail(t, thumb);
+    }
+    fn thumbnail(image: &ColorImage) -> ColorImage {
         let [w, h] = image.size;
         let mut pixels = Vec::with_capacity(w.div_ceil(3) * h.div_ceil(3));
         for row in image.pixels.chunks_exact(w).step_by(3) {
             pixels.extend(row.iter().step_by(3).copied());
         }
-        let thumb = ColorImage::new([w.div_ceil(3), h.div_ceil(3)], pixels);
-        self.insert_thumbnail(t, thumb);
+        ColorImage::new([w.div_ceil(3), h.div_ceil(3)], pixels)
     }
     fn insert_thumbnail(&mut self, t: f64, thumb: ColorImage) {
         self.thumbnails
@@ -283,10 +288,18 @@ impl Preview {
     pub fn release(&mut self, ctx: &Context, c: &Clip, time: f64) {
         self.decode(ctx, c, time, false, false, Seek::Release)
     }
+    fn indexed(&self, _t: f64) -> bool {
+        #[cfg(windows)]
+        if let Some(w) = &self.worker {
+            return w.coverage.offset(_t).is_some();
+        }
+        false
+    }
     pub fn drag(&mut self, ctx: &Context, c: &Clip, time: f64) {
         // Coalesce until the decoder has advanced beyond the keyframe, but
         // never let a pending seek block a locally available drag image.
         if self.pending()
+            && !self.indexed(time)
             && self
                 .hint_time
                 .is_none_or(|stamp| (self.at - time).abs() < 0.75 && (self.at - stamp).abs() > 0.75)
@@ -341,7 +354,7 @@ impl Preview {
         }
         // A drag hint is never an exact cache hit. Keep the decoder idle
         // during rapid movement, and always resolve the final frame on release.
-        if seek != Seek::Exact {
+        if seek != Seek::Exact && !self.indexed(t) {
             if let Some((stamp, image)) = self
                 .thumbnails
                 .iter()

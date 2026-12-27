@@ -14,6 +14,11 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ### Native desktop
 
+- On Windows, short hardware-decoded clips can now reuse exact preview frames
+  while scrubbing. The cache uses source timestamps and clears on clip change.
+- The Mac editor uses regular and medium system fonts. The macOS CI download
+  is a disk image with a shortcut to Applications.
+
 - Windows hardware preview now shows progressively closer frames while
   scrubbing a newly imported clip. Short clips also build thumbnails while idle.
 

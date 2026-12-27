@@ -22,6 +22,9 @@ impl Drop for Runtime {
     }
 }
 struct Reader {
+    exact: Option<exact::Frames>,
+    coverage: exact::Coverage,
+    scan_left: Duration,
     source: IMFSourceReader,
     pixels: Vec<u8>,
     columns: Vec<usize>,
@@ -97,6 +100,9 @@ impl Reader {
             // For an unspecified matrix match the FFmpeg snapshot path (BT.601).
             let hd = fmt.GetUINT32(&MF_MT_YUV_MATRIX).is_ok_and(|v| v == 1);
             Ok(Self {
+                exact: None,
+                coverage: exact::Coverage::default(),
+                scan_left: Duration::from_secs(4),
                 source,
                 pixels: vec![],
                 columns: vec![],
@@ -121,22 +127,39 @@ impl Reader {
     }
     fn stream(&mut self, job: &Job, current: &AtomicU64, ctx: &Context) -> Result<()> {
         self.resize(job.size);
+        let mut scan = None;
+        if job.clock.is_none() {
+            if let Some(image) = self.lookup(job.t, job.size) {
+                let _ = job.frames.try_send((job.t, image));
+                ctx.request_repaint();
+                // A hit leaves the native reader at its previous cursor. Resume
+                // an interrupted scan there only when the user has stopped moving.
+                if let (Some(tx), Some(_)) = (&job.index, self.cursor) {
+                    std::thread::park_timeout(Duration::from_millis(100));
+                    scan = Some((Instant::now() + self.scan_left, tx));
+                } else {
+                    return Ok(());
+                }
+            }
+        }
         // SAFETY: ReadSample writes only to the supplied out variables. The
         // contiguous copy API checks slice length, including padded DXGI surfaces.
         unsafe {
             // Adjacent drag samples and forward frame steps can reuse the
             // decoded GOP. Backward or distant requests must flush it.
-            if !self
-                .cursor
-                .is_some_and(|pos| job.t > pos + 0.00001 && job.t - pos <= 0.45)
+            if scan.is_none()
+                && !self
+                    .cursor
+                    .is_some_and(|pos| job.t > pos + 0.00001 && job.t - pos <= 0.45)
             {
                 self.cursor = None;
                 self.source
                     .SetCurrentPosition(&GUID::zeroed(), &((job.t * SECOND) as i64).into())?;
             }
             let mut last = -1.;
+            let mut queue: VecDeque<(i64, i64, IMFSample)> = VecDeque::new();
+            let mut prior = self.cursor.map(|t| (t * SECOND).round() as i64);
             let mut last_hint = f64::NEG_INFINITY;
-            let mut scan: Option<(Instant, &FrameSender)> = None;
             while current.load(Ordering::Acquire) == job.id {
                 let (mut flags, mut stamp, mut sample) = (0, 0, None);
                 self.source.ReadSample(
@@ -168,6 +191,8 @@ impl Reader {
                     }
                     self.stride = stride;
                     self.rows = rows;
+                    queue.clear();
+                    prior = None;
                 }
                 let offset = *self.offset.get_or_insert(
                     if job.t == 0. && (0..=2_000_000).contains(&stamp) {
@@ -176,22 +201,49 @@ impl Reader {
                         0
                     },
                 );
-                let t = stamp.saturating_sub(offset) as f64 / SECOND;
+                let pts = stamp.saturating_sub(offset);
+                let t = pts as f64 / SECOND;
+                let previous = prior.replace(pts);
                 self.cursor = Some(t);
-                if let Some((deadline, tx)) = scan {
+                if let Some((deadline, _)) = scan {
                     if t >= job.end || Instant::now() >= deadline {
                         break;
                     }
-                    if t - last < 0.25 - 0.00001 {
-                        continue;
+                }
+                // Map older samples while the GPU decodes later frames. Mapping the
+                // newest sample on every iteration serializes decode and readback.
+                if let Some(prev) = previous.filter(|_| {
+                    job.clock.is_none() && self.exact.as_ref().is_some_and(|c| c.needs(pts))
+                }) {
+                    queue.push_back((prev, pts, sample.clone()));
+                    if queue.len() > 3 {
+                        let (before, stamp, frame) = queue.pop_front().unwrap();
+                        self.store_sample(before, stamp, frame)?;
+                        if let Some((_, tx)) = scan {
+                            let time = stamp as f64 / SECOND;
+                            if time - last >= 0.25 - 0.00001 {
+                                if let Some(img) = self.lookup(time, job.size) {
+                                    if tx.try_send((time, Preview::thumbnail(&img))).is_err() {
+                                        break;
+                                    }
+                                    last = time;
+                                }
+                            }
+                        }
                     }
-                    let buffer = sample.GetBufferByIndex(0)?;
-                    buffer.cast::<IMFDXGIBuffer>()?;
-                    let thumb = self.image(&buffer)?;
-                    if tx.try_send((t, thumb)).is_err() {
-                        break;
+                }
+                if let Some((_, tx)) = scan {
+                    if self.exact.is_none() && t - last >= 0.25 - 0.00001 {
+                        let buffer = sample.GetBufferByIndex(0)?;
+                        buffer.cast::<IMFDXGIBuffer>()?;
+                        if tx
+                            .try_send((t, Preview::thumbnail(&self.image(&buffer)?)))
+                            .is_err()
+                        {
+                            break;
+                        }
+                        last = t;
                     }
-                    last = t;
                     continue;
                 }
                 // Surface the first usable random-access sample and refine it as
@@ -206,7 +258,6 @@ impl Reader {
                     break;
                 }
                 let buffer = sample.GetBufferByIndex(0)?;
-                // Require a DXGI surface, not just a successful device request.
                 buffer.cast::<IMFDXGIBuffer>()?;
                 let img = self.image(&buffer)?;
                 if early {
@@ -236,17 +287,54 @@ impl Reader {
                     // First frame is already delivered. Only scan on idle, using
                     // the same reader. Any foreground request wakes and cancels us.
                     std::thread::park_timeout(Duration::from_millis(100));
-                    self.resize(job.size.map(|n| n.div_ceil(3)));
-                    scan = Some((Instant::now() + Duration::from_secs(3), tx));
+                    if self.exact.is_none() {
+                        self.exact = exact::Frames::new(job.size, self.coverage.clone());
+                    }
+                    scan = Some((Instant::now() + self.scan_left, tx));
                 } else if job.clock.is_none() {
                     break;
                 }
                 last = t;
             }
+            if let Some((deadline, _)) = scan {
+                self.scan_left = deadline.saturating_duration_since(Instant::now());
+            }
+            if current.load(Ordering::Acquire) == job.id {
+                for (prev, stamp, frame) in queue {
+                    self.store_sample(prev, stamp, frame)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    fn lookup(&mut self, t: f64, size: [usize; 2]) -> Option<ColorImage> {
+        let yuv = self.exact.as_mut()?.get(t, size)?;
+        let color = Self::color(self.hd);
+        Some(ColorImage::new(
+            size,
+            yuv.as_chunks::<3>().0.iter().map(|&px| color(px)).collect(),
+        ))
+    }
+    fn store_sample(&mut self, previous: i64, pts: i64, sample: IMFSample) -> Result<()> {
+        // SAFETY: A decoded sample on the owning Media Foundation thread.
+        let buffer = unsafe { sample.GetBufferByIndex(0)? };
+        buffer.cast::<IMFDXGIBuffer>()?;
+        let data = self.map(&buffer, |reader, pixels| reader.sample(pixels, |px| px))?;
+        if let Some(cache) = &mut self.exact {
+            cache.put(previous, pts, data.as_flattened());
         }
         Ok(())
     }
     fn image(&mut self, buffer: &IMFMediaBuffer) -> Result<ColorImage> {
+        self.map(buffer, |reader, pixels| {
+            ColorImage::new(reader.size, reader.sample(pixels, Self::color(reader.hd)))
+        })
+    }
+    fn map<T>(
+        &mut self,
+        buffer: &IMFMediaBuffer,
+        convert: impl FnOnce(&Self, &[u8]) -> T,
+    ) -> Result<T> {
         let len = self.stride * self.rows * 3 / 2;
         // Some DXGI surfaces can be read in place. Only sample visible NV12
         // bytes. Never read row padding or keep a mapping past Unlock2D.
@@ -282,7 +370,9 @@ impl Reader {
                 {
                     // SAFETY: a contiguous read-only NV12 mapping of exactly len
                     // bytes. convert returns owned pixels before the guard drops.
-                    return Ok(self.convert(unsafe { std::slice::from_raw_parts(top, len) }));
+                    return Ok(convert(self, unsafe {
+                        std::slice::from_raw_parts(top, len)
+                    }));
                 }
             }
         }
@@ -295,36 +385,40 @@ impl Reader {
             self.pixels.resize(len, 0);
             plane.ContiguousCopyTo(&mut self.pixels)?;
         }
-        Ok(self.convert(&self.pixels))
+        Ok(convert(self, &self.pixels))
     }
-    fn convert(&self, pixels: &[u8]) -> ColorImage {
-        // Sample directly at display size instead of expanding an entire 4K frame.
-        let [w, h] = self.size;
-        let (rv, gu, gv, bu) = if self.hd {
+    fn color(hd: bool) -> impl Fn([u8; 3]) -> egui::Color32 {
+        let (rv, gu, gv, bu) = if hd {
             (459, 55, 136, 541)
         } else {
             (409, 100, 208, 516)
         };
+        move |[y, u, v]| {
+            let byte = |v: i32| (v >> 8).clamp(0, 255) as u8;
+            let l = 298 * (y as i32 - 16) + 128;
+            let u = u as i32 - 128;
+            let v = v as i32 - 128;
+            egui::Color32::from_rgb(
+                byte(l + rv * v),
+                byte(l - gu * u - gv * v),
+                byte(l + bu * u),
+            )
+        }
+    }
+    fn sample<T>(&self, pixels: &[u8], convert: impl Fn([u8; 3]) -> T) -> Vec<T> {
+        let [w, h] = self.size;
         let (y, uv) = pixels.split_at(self.rows * self.stride);
         let mut out = Vec::with_capacity(w * h);
-        let byte = |v: i32| (v >> 8).clamp(0, 255) as u8;
         for row in 0..h {
             let j = (2 * row + 1) * self.height / (2 * h);
             let y = &y[j * self.stride..][..self.width];
             let uv = &uv[(j / 2) * self.stride..][..self.width];
             for &i in &self.columns {
-                let l = 298 * (y[i] as i32 - 16) + 128;
                 let k = i & !1;
-                let u = uv[k] as i32 - 128;
-                let v = uv[k + 1] as i32 - 128;
-                out.push(egui::Color32::from_rgb(
-                    byte(l + rv * v),
-                    byte(l - gu * u - gv * v),
-                    byte(l + bu * u),
-                ));
+                out.push(convert([y[i], uv[k], uv[k + 1]]));
             }
         }
-        ColorImage::new(self.size, out)
+        out
     }
 }
 fn hint_due(target: f64, t: f64, last: f64) -> bool {
@@ -360,6 +454,7 @@ struct Job {
 }
 pub(super) struct Worker {
     tx: mpsc::Sender<Job>,
+    pub(super) coverage: exact::Coverage,
     pub(super) thumbnails: Receiver<(f64, ColorImage)>,
     current: Arc<AtomicU64>,
     thread: std::thread::Thread,
@@ -368,24 +463,26 @@ impl Worker {
     pub fn new(ctx: Context, path: std::path::PathBuf) -> Self {
         let (tx, rx) = mpsc::channel::<Job>();
         let (index, thumbnails) = mpsc::sync_channel(128);
+        let coverage = exact::Coverage::default();
+        let shared = coverage.clone();
         let current = Arc::new(AtomicU64::new(0));
         let id = current.clone();
         let thread = std::thread::spawn(move || {
             if let Ok(mut reader) = Reader::open(&path, [1, 1]) {
-                let mut index = Some(index);
+                reader.coverage = shared;
+                let mut first = true;
                 while let Ok(mut job) = rx.recv() {
                     if job.id != id.load(Ordering::Acquire) {
                         continue;
                     }
-                    if let Some(tx) = index.take() {
-                        if job.t == 0.
-                            && job.clock.is_none()
-                            && job.hint.is_none()
-                            && job.end <= 30.
-                        {
-                            job.index = Some(tx);
-                        }
+                    if job.clock.is_none()
+                        && job.end <= 30.
+                        && !reader.scan_left.is_zero()
+                        && ((first && job.t == 0. && job.hint.is_none()) || reader.exact.is_some())
+                    {
+                        job.index = Some(index.clone());
                     }
+                    first = false;
                     let result = reader.stream(&job, &id, &ctx);
                     drop(job);
                     ctx.request_repaint();
@@ -401,6 +498,7 @@ impl Worker {
         .clone();
         Self {
             tx,
+            coverage,
             thumbnails,
             current,
             thread,
@@ -476,6 +574,31 @@ fn hardware_fixture() {
         }
         if let Ok((stamp, _)) = interim.try_recv() {
             assert!((0.12..=4.25).contains(&(t - stamp)));
+        }
+        if t == 0.5 && reader.exact.is_some() {
+            let indexed = reader.lookup(t, [540, 304]).expect("missing indexed frame");
+            // Compare with a new seek through the decoder, bypassing both caches.
+            reader.exact = None;
+            reader.cursor = None;
+            let (frames, fresh) = mpsc::sync_channel(1);
+            reader
+                .stream(
+                    &Job {
+                        index: None,
+                        size: [540, 304],
+                        hint: None,
+                        id: 2,
+                        t,
+                        end: 24.,
+                        clock: None,
+                        frames,
+                    },
+                    &AtomicU64::new(2),
+                    &Context::default(),
+                )
+                .unwrap();
+            let decoded = fresh.try_recv().unwrap().1;
+            assert!(indexed.pixels == decoded.pixels);
         }
         let reference = command("ffmpeg")
             .args(["-ss", &t.to_string(), "-i"])

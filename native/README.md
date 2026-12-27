@@ -20,8 +20,11 @@ cargo run --release --locked --manifest-path native/Cargo.toml -- "/path/to/clip
 ```
 
 The [native workflow](https://github.com/cyroz1/vidcord/actions/workflows/native.yml?query=branch%3Anative-rust)
-builds standalone executables for the three runner operating systems.
-The macOS artifact includes an ad-hoc signed application bundle for Finder.
+builds standalone executables for Windows and Linux. On macOS download
+`vidcord.dmg`, open it and drag vidcord to Applications. The native CI disk
+image contains an ad-hoc signed app for the runner architecture. CI mounts
+the image and checks the app signature, executable and Applications link.
+It is not notarized.
 The [packaging workflow](../.github/workflows/build.yml) produces Windows x64 and ARM64 installers, a universal Mac DMG and Linux x64 and ARM64 packages. On Windows, close any running copy after exports finish, review the per-user destination and click Install. The optional winget checkbox is off by default.
 
 ## What works
@@ -102,10 +105,16 @@ with at most one queued frame per request. Replacing a clip clears the cache.
 Windows hardware preview can show a coarse frame up to 4.25 seconds
 before a distant target and refine it as the decoder advances. The overlay
 shows the interim frame's time. Only final images enter the exact frame cache.
-For clips up to 30 seconds, the same reader can fill a 128-thumbnail cache
-after 100 ms idle at import. This takes at most three seconds of scanning
-between sample reads. Foreground requests cancel the scan. Longer clips
-collect thumbnails during playback and scrubbing without an import scan.
+For clips up to 30 seconds the same Windows reader can index exact preview
+frames and up to 128 thumbnails. It starts after 100 ms idle, yields to
+foreground requests and has a four-second total scan budget between sample
+reads. It can also reuse samples decoded on the way to a requested frame.
+The index uses consecutive presentation timestamps and stores the same
+display-sized YUV samples as direct decoding. A gap triggers a real seek.
+The cache uses a delete-on-close temporary file capped at 768 MiB per active
+reader. Below 3 GiB free on the temp volume it falls back to thumbnails.
+Longer clips collect thumbnails during playback and scrubbing without an
+import scan.
 Release preserves a matching in-flight seek or requests the final position.
 Full-resolution PNG capture and exports always read the source video.
 
