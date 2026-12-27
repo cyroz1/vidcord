@@ -6,6 +6,8 @@ use std::{
 
 pub enum Event {
     Open(Vec<PathBuf>),
+    #[cfg(windows)]
+    Pasted(u64, Result<tempfile::NamedTempFile, String>),
     Setup,
     Installed(crate::encoders::FfmpegInstallResult),
     Sent(Result<(), String>),

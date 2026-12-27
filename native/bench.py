@@ -61,7 +61,7 @@ def run(binary, fixture):
         print("startup_ms", int(rows[0][0]) - started)
         print("D3D11 preview/play", [r[3] for r in rows if r[1] in ("preview", "hardware_play")])
         print("frames", next(r[3] for r in rows if r[1] == "pause"))
-        for phase in ("preview", "first_frame", "repeat_seek", "fresh_seek", "export", "finished"):
+        for phase in ("preview", "first_frame", "repeat_seek", "fresh_seek", "forward_seek", "export", "finished"):
             values = [float(row[2]) for row in rows if row[1] == phase]
             print(phase, "median_ms", statistics.median(values), "samples", values)
         def stamp(name):

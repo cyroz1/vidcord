@@ -435,6 +435,7 @@ fn metadata(c: &Clip) -> String {
 impl Editor {
     pub fn draw(&mut self, ui: &mut Ui) {
         self.tick();
+        let audible = self.preview.sound && !self.prefs.current.mute;
         let ctx = ui.ctx().clone();
         if !self.busy {
             if !ctx.egui_wants_keyboard_input()
@@ -499,6 +500,10 @@ impl Editor {
         });
         self.action(ui, offset);
         self.dialog(ui);
+        self.autosave();
+        if self.preview.playing && audible != (self.preview.sound && !self.prefs.current.mute) {
+            self.seek(self.preview.at, true)
+        }
         if let Some((s, started)) = &self.notice {
             if started.elapsed() < Duration::from_secs(4) {
                 let rect = r(34., 585. + offset, 510., 49.);
@@ -1000,7 +1005,7 @@ impl Editor {
                 ui.close()
             }
             ui.label("Space   Play / pause     I / O   In / out");
-            ui.label(", / .   Step one frame     J / K / L   Transport");
+            ui.label(", / .   Step 1/30 s     J / K   Go to In / Out");
         });
         if let Some(c) = self.clips.get_mut(self.index) {
             if set_in {

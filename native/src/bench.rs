@@ -58,6 +58,8 @@ impl Bench {
             } else {
                 0.72
             }
+        } else if self.n >= 40 {
+            0.51 + (self.n - 40) as f64 / 240.
         } else {
             0.03 + ((self.n * 37) % 97) as f64 / 105.
         };
@@ -112,10 +114,10 @@ impl Bench {
             }
             5 if e.preview.rendered > self.frames => {
                 self.log(
-                    if self.n < 20 {
-                        "repeat_seek"
-                    } else {
-                        "fresh_seek"
+                    match self.n {
+                        0..20 => "repeat_seek",
+                        20..40 => "fresh_seek",
+                        _ => "forward_seek",
                     },
                     self.n,
                 );
@@ -125,7 +127,7 @@ impl Bench {
                 self.delay(e, 120);
             }
             6 if self.started.elapsed().as_millis() >= 100 => {
-                if self.n < 40 {
+                if self.n < 60 {
                     self.seek(e)
                 } else {
                     self.n = 1;

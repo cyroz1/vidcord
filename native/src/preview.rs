@@ -49,6 +49,8 @@ pub struct Preview {
     session: Option<Session>,
     #[cfg(windows)]
     worker: Option<mf::Worker>,
+    #[cfg(windows)]
+    warm: Option<(std::path::PathBuf, mf::Worker)>,
     pub hardware: bool,
     #[cfg(windows)]
     fallback: bool,
@@ -62,6 +64,27 @@ pub struct Preview {
     pub sound: bool,
 }
 impl Preview {
+    // Overlap creating the D3D device and opening a single local clip with
+    // FFprobe. The worker cannot publish frames until the import is accepted.
+    #[cfg(windows)]
+    pub fn prepare(&mut self, ctx: &Context, paths: &[std::path::PathBuf]) {
+        self.warm = None;
+        if let [path] = paths {
+            if self.worker.is_none()
+                && std::env::var_os("VIDCORD_SOFTWARE_PREVIEW").is_none()
+                && path.extension().is_some_and(|e| {
+                    ["mp4", "mov", "m4v"]
+                        .iter()
+                        .any(|ext| e.eq_ignore_ascii_case(ext))
+                })
+                && path.is_absolute()
+                && path.is_file()
+                && !path.is_symlink()
+            {
+                self.warm = Some((path.clone(), mf::Worker::new(ctx.clone(), path.clone())));
+            }
+        }
+    }
     pub fn pending(&self) -> bool {
         self.session.is_some() && !self.playing
     }
@@ -75,6 +98,8 @@ impl Preview {
     }
     pub fn reset(&mut self) {
         *self = Self {
+            #[cfg(windows)]
+            warm: self.warm.take(),
             sound: self.sound,
             ..Self::default()
         }
@@ -170,14 +195,18 @@ impl Preview {
             }
         };
         #[cfg(windows)]
+        let warm = self.warm.take();
+        #[cfg(windows)]
         if !self.fallback
             && std::env::var_os("VIDCORD_SOFTWARE_PREVIEW").is_none()
             && c.data["pix_fmt"].as_str() == Some("yuv420p")
         {
-            let worker = self
-                .worker
-                .get_or_insert_with(|| mf::Worker::new(ctx.clone(), c.path.clone(), size));
-            let frames = worker.request(t, c.end, play);
+            let worker = self.worker.get_or_insert_with(|| {
+                warm.filter(|(p, _)| p == &c.path)
+                    .map(|(_, w)| w)
+                    .unwrap_or_else(|| mf::Worker::new(ctx.clone(), c.path.clone()))
+            });
+            let frames = worker.request(t, c.end, play, size);
             self.session = Some(Session {
                 _decoder: None,
                 _audio: audio(),
@@ -190,6 +219,10 @@ impl Preview {
             return;
         }
         let mut decoder = command("ffmpeg");
+        #[cfg(not(windows))]
+        if play && std::env::var_os("VIDCORD_SOFTWARE_PREVIEW").is_none() {
+            decoder.args(["-hwaccel", "auto"]);
+        }
         decoder
             .args([
                 "-nostdin",

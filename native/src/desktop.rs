@@ -16,6 +16,17 @@ impl Instance {
         let folder = dirs::config_dir()
             .ok_or(io::ErrorKind::NotFound)?
             .join("vidcord-native");
+        Self::acquire_in(folder, || {
+            std::env::args_os()
+                .skip(1)
+                .filter_map(|p| std::path::absolute(p).ok())
+                .collect()
+        })
+    }
+    fn acquire_in(
+        folder: PathBuf,
+        paths: impl FnOnce() -> Vec<PathBuf>,
+    ) -> io::Result<Option<Self>> {
         std::fs::create_dir_all(&folder)?;
         let mut file = File::options();
         file.create(true).truncate(false).read(true).write(true);
@@ -30,10 +41,7 @@ impl Instance {
             Ok(()) => {}
             Err(std::fs::TryLockError::Error(err)) => return Err(err),
             Err(std::fs::TryLockError::WouldBlock) => {
-                let paths: Vec<_> = std::env::args_os()
-                    .skip(1)
-                    .filter_map(|p| std::path::absolute(p).ok())
-                    .collect();
+                let paths = paths();
                 for _ in 0..15 {
                     if let Ok((port, key)) = serde_json::from_slice::<(u16, [u8; 32])>(
                         &std::fs::read(&endpoint).unwrap_or_default(),
@@ -104,22 +112,7 @@ pub fn reveal(path: &std::path::Path) {
         .arg(path)
         .spawn();
     #[cfg(target_os = "linux")]
-    let result = std::process::Command::new("dbus-send")
-        .args([
-            "--session",
-            "--dest=org.freedesktop.FileManager1",
-            "--type=method_call",
-            "/org/freedesktop/FileManager1",
-            "org.freedesktop.FileManager1.ShowItems",
-        ])
-        .arg(format!(
-            "array:string:{}",
-            url::Url::from_file_path(path)
-                .map(|u| u.to_string())
-                .unwrap_or_default()
-        ))
-        .arg("string:")
-        .spawn();
+    let result = show_files_in_file_explorer_linux(&[path.to_owned()]);
     if result.is_err() {
         if let Some(dir) = path.parent() {
             let _ = open::that_detached(dir);
@@ -198,3 +191,121 @@ pub fn progress(percent: Option<u64>) {
 }
 #[cfg(not(windows))]
 pub fn progress(_: Option<u64>) {}
+
+#[cfg(target_os = "linux")]
+pub fn show_files_in_file_explorer_linux(files: &[PathBuf]) -> Result<(), String> {
+    let urls = files
+        .iter()
+        .map(|path| {
+            url::Url::from_file_path(path)
+                .map(|u| u.to_string().replace(',', "%2C"))
+                .map_err(|_| "Invalid file path")
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let ok = std::process::Command::new("dbus-send")
+        .args([
+            "--session",
+            "--print-reply",
+            "--reply-timeout=2000",
+            "--dest=org.freedesktop.FileManager1",
+            "/org/freedesktop/FileManager1",
+            "org.freedesktop.FileManager1.ShowItems",
+        ])
+        .arg(format!("array:string:{}", urls.join(",")))
+        .arg("string:")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if ok {
+        return Ok(());
+    }
+    open::that_detached(
+        files
+            .first()
+            .and_then(|p| p.parent())
+            .ok_or("Missing parent")?,
+    )
+    .map_err(|e| e.to_string())
+}
+#[cfg(windows)]
+pub fn pasted_video() -> Result<tempfile::NamedTempFile, String> {
+    use windows::{
+        core::HSTRING,
+        Win32::{
+            Foundation::HGLOBAL,
+            System::{DataExchange::*, Memory::*},
+        },
+    };
+    struct Clipboard;
+    impl Drop for Clipboard {
+        fn drop(&mut self) {
+            // SAFETY: the guard is created only on a successful OpenClipboard.
+            unsafe {
+                let _ = CloseClipboard();
+            }
+        }
+    }
+    let missing = "Copy a video file first";
+    // SAFETY: only registered binary formats are read. Keep the clipboard
+    // open and the system handle locked for the lifetime of the byte slice.
+    unsafe {
+        OpenClipboard(None).map_err(|_| "Clipboard busy")?;
+        let _clipboard = Clipboard;
+        for (mime, ext) in [
+            ("video/mp4", "mp4"),
+            ("video/webm", "webm"),
+            ("video/quicktime", "mov"),
+            ("video/x-matroska", "mkv"),
+            ("video/x-msvideo", "avi"),
+            ("video/x-ms-wmv", "wmv"),
+            ("video/x-flv", "flv"),
+        ] {
+            let fmt = RegisterClipboardFormatW(&HSTRING::from(mime));
+            if fmt == 0 || IsClipboardFormatAvailable(fmt).is_err() {
+                continue;
+            }
+            let raw = GetClipboardData(fmt).map_err(|_| missing)?;
+            let h = HGLOBAL(raw.0);
+            let len = GlobalSize(h);
+            if len == 0 || len > 512 * 1024 * 1024 {
+                return Err("Clipboard video must be between 1 byte and 512 MB".into());
+            }
+            let mut file = tempfile::Builder::new()
+                .prefix("vidcord-paste-")
+                .suffix(&format!(".{ext}"))
+                .tempfile()
+                .map_err(|e| e.to_string())?;
+            let bytes = GlobalLock(h);
+            if bytes.is_null() {
+                return Err(missing.into());
+            }
+            let result = file.write_all(std::slice::from_raw_parts(bytes.cast(), len));
+            let _ = GlobalUnlock(h);
+            result.map_err(|e| e.to_string())?;
+            return Ok(file);
+        }
+    }
+    Err(missing.into())
+}
+
+#[test]
+fn second_instance_forwards_to_first() {
+    let d = tempfile::tempdir().unwrap();
+    let first = Instance::acquire_in(d.path().into(), Vec::new)
+        .unwrap()
+        .unwrap();
+    let path = d.path().join("clip with spaces 🎞.mp4");
+    let second = Instance::acquire_in(d.path().into(), || vec![path.clone()]).unwrap();
+    assert!(second.is_none());
+    let (mut client, _) = first.1.accept().unwrap();
+    let mut key = [0; 32];
+    client.read_exact(&mut key).unwrap();
+    assert_eq!(key, first.2);
+    assert_eq!(
+        serde_json::from_reader::<_, Vec<PathBuf>>(client).unwrap(),
+        vec![path]
+    );
+    drop(first);
+    assert!(Instance::acquire_in(d.path().into(), Vec::new)
+        .unwrap()
+        .is_some());
+}

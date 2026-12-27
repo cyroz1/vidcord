@@ -393,16 +393,13 @@ fn store_avail_result(
 }
 
 fn ffmpeg_probe() -> bool {
-    if ffmpeg_tool_probe("ffmpeg") && ffmpeg_tool_probe("ffprobe") {
-        return true;
-    }
-
+    let available = || ffmpeg_tool_probe("ffmpeg") && ffmpeg_tool_probe("ffprobe");
     #[cfg(target_os = "windows")]
-    if recover_windows_ffmpeg_path() {
-        return ffmpeg_tool_probe("ffmpeg") && ffmpeg_tool_probe("ffprobe");
+    {
+        available() || (recover_windows_ffmpeg_path() && available())
     }
-
-    false
+    #[cfg(not(target_os = "windows"))]
+    available()
 }
 
 fn ffmpeg_available() -> bool {

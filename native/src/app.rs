@@ -71,6 +71,8 @@ pub struct Editor {
     pub active_end: bool,
     pub prefs: Preferences,
     saved: Preferences,
+    save_thread: Option<std::thread::JoinHandle<()>>,
+    save_tx: Option<mpsc::Sender<Preferences>>,
     pub clips: Vec<Clip>,
     pub index: usize,
     pub mode: usize,
@@ -99,6 +101,8 @@ pub struct Editor {
     pub drag_start: f64,
 
     pub dialog_info: String,
+    #[cfg(windows)]
+    pasted: Vec<tempfile::NamedTempFile>,
     pub clipboard: Option<arboard::Clipboard>,
     pub staging: Option<tempfile::TempDir>,
     #[cfg(feature = "e2e")]
@@ -132,7 +136,22 @@ impl Editor {
             instance.listen(app.clone());
         }
         let prefs = Preferences::load();
+        let (save_tx, save_rx) = mpsc::channel::<Preferences>();
+        let save_thread = Preferences::path().map(|_| {
+            std::thread::spawn(move || {
+                while let Ok(mut latest) = save_rx.recv() {
+                    while let Ok(next) = save_rx.recv_timeout(Duration::from_millis(350)) {
+                        latest = next
+                    }
+                    if let Err(e) = latest.save() {
+                        crate::log::vidcord_log(&format!("Settings save failed: {e}"))
+                    }
+                }
+            })
+        });
         let mut editor = Self {
+            save_tx: save_thread.as_ref().map(|_| save_tx),
+            save_thread,
             app,
             rx,
             runtime,
@@ -181,6 +200,8 @@ impl Editor {
             drag_start: 0.,
 
             dialog_info: String::new(),
+            #[cfg(windows)]
+            pasted: vec![],
             clipboard: None,
             staging: None,
             #[cfg(feature = "e2e")]
@@ -230,6 +251,15 @@ impl Editor {
         self.cancel_keys();
         self.notice = None;
         self.panel.clear();
+        #[cfg(windows)]
+        self.preview.prepare(
+            &self.app.1,
+            if self.mode == 4 || latest {
+                &[]
+            } else {
+                &paths
+            },
+        );
         self.generation = media::import(self.app.clone(), paths, latest);
         self.importing = true;
         self.scan_progress = "Reading video…".into();
@@ -443,7 +473,9 @@ impl Editor {
         }
         let action = self.prefs.current.action;
         if action == 1 || (action == 0 && self.copy_files(&paths).is_err()) {
-            crate::desktop::reveal(&paths[0]);
+            let path = paths[0].clone();
+            self.runtime
+                .spawn_blocking(move || crate::desktop::reveal(&path));
         }
         self.message(format!(
             "Saved {}",
@@ -474,6 +506,15 @@ impl Editor {
     pub fn paste(&mut self) {
         match arboard::Clipboard::new().and_then(|mut cb| cb.get().file_list()) {
             Ok(paths) => self.load(paths, false),
+            #[cfg(windows)]
+            Err(_) => {
+                let app = self.app.clone();
+                let generation = self.generation;
+                self.runtime.spawn_blocking(move || {
+                    app.send(Event::Pasted(generation, crate::desktop::pasted_video()))
+                });
+            }
+            #[cfg(not(windows))]
             Err(_) => self.message("Copy a video file first"),
         }
     }
@@ -516,6 +557,14 @@ impl Editor {
             };
             app.send(Event::Snapshot(capture()))
         });
+    }
+    pub fn autosave(&mut self) {
+        if let Some(tx) = &self.save_tx {
+            if self.saved != self.prefs {
+                self.saved = self.prefs.clone();
+                let _ = tx.send(self.saved.clone());
+            }
+        }
     }
     pub fn tick(&mut self) {
         while let Ok(event) = self.rx.try_recv() {
@@ -575,6 +624,14 @@ impl Editor {
                     }
                 }
                 Event::Setup => self.panel = "FFmpeg setup".into(),
+                #[cfg(windows)]
+                Event::Pasted(id, result) if id == self.generation && !self.busy => match result {
+                    Ok(file) => {
+                        self.load(vec![file.path().to_owned()], false);
+                        self.pasted.push(file)
+                    }
+                    Err(e) => self.message(e),
+                },
                 Event::Open(paths) => {
                     crate::desktop::focus(&self.app.1);
                     self.pending_open.extend(paths)
@@ -601,7 +658,13 @@ impl Editor {
                         }
                         for (path, data) in items {
                             if !self.clips.iter().any(|c| c.path == path) {
-                                self.clips.push(Clip::new(path, data))
+                                #[cfg_attr(not(windows), allow(unused_mut))]
+                                let mut c = Clip::new(path, data);
+                                #[cfg(windows)]
+                                {
+                                    c.pasted = self.pasted.iter().any(|f| f.path() == c.path);
+                                }
+                                self.clips.push(c)
                             }
                         }
                         if self.clips.len() > 1 {
@@ -609,6 +672,11 @@ impl Editor {
                         }
                         self.switch(0);
                     }
+                    #[cfg(windows)]
+                    self.pasted
+                        .retain(|f| self.clips.iter().any(|c| c.path == f.path()));
+                    #[cfg(windows)]
+                    self.preview.prepare(&self.app.1, &[]);
                     if !msg.is_empty() {
                         self.message(msg)
                     }
@@ -679,10 +747,10 @@ impl Drop for Editor {
                 let _ = self.runtime.block_on(job);
             }
         }
-        if self.saved != self.prefs {
-            if let Err(e) = self.prefs.save() {
-                crate::log::vidcord_log(&format!("Settings save failed: {e}"))
-            }
+        self.autosave();
+        self.save_tx.take();
+        if let Some(handle) = self.save_thread.take() {
+            let _ = handle.join();
         }
         crate::log::flush_log();
     }

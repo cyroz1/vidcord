@@ -7,6 +7,8 @@ mod bench;
 #[path = "../../src-tauri/src/commands/compression.rs"]
 mod compression;
 mod desktop;
+#[cfg(target_os = "linux")]
+use desktop as files;
 mod events;
 static INSTANCE: std::sync::Mutex<Option<desktop::Instance>> = std::sync::Mutex::new(None);
 mod commands {

@@ -243,6 +243,7 @@ impl Reader {
     }
 }
 struct Job {
+    size: [usize; 2],
     id: u64,
     t: f64,
     end: f64,
@@ -255,16 +256,17 @@ pub(super) struct Worker {
     thread: std::thread::Thread,
 }
 impl Worker {
-    pub fn new(ctx: Context, path: std::path::PathBuf, size: [usize; 2]) -> Self {
+    pub fn new(ctx: Context, path: std::path::PathBuf) -> Self {
         let (tx, rx) = mpsc::channel::<Job>();
         let current = Arc::new(AtomicU64::new(0));
         let id = current.clone();
         let thread = std::thread::spawn(move || {
-            if let Ok(mut reader) = Reader::open(&path, size) {
+            if let Ok(mut reader) = Reader::open(&path, [1, 1]) {
                 while let Ok(job) = rx.recv() {
                     if job.id != id.load(Ordering::Acquire) {
                         continue;
                     }
+                    reader.size = job.size;
                     let result = reader.stream(&job, &id, &ctx);
                     drop(job);
                     ctx.request_repaint();
@@ -288,10 +290,17 @@ impl Worker {
         self.current.fetch_add(1, Ordering::AcqRel);
         self.thread.unpark();
     }
-    pub fn request(&self, t: f64, end: f64, play: bool) -> Receiver<(f64, ColorImage)> {
+    pub fn request(
+        &self,
+        t: f64,
+        end: f64,
+        play: bool,
+        size: [usize; 2],
+    ) -> Receiver<(f64, ColorImage)> {
         let (frames, rx) = mpsc::sync_channel(1);
         let id = self.current.fetch_add(1, Ordering::AcqRel) + 1;
         let _ = self.tx.send(Job {
+            size,
             id,
             t,
             end,
@@ -319,6 +328,7 @@ fn hardware_fixture() {
         reader
             .stream(
                 &Job {
+                    size: [540, 304],
                     id: 1,
                     t,
                     end: 24.,

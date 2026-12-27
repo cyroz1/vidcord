@@ -101,6 +101,7 @@ impl Profile {
 }
 #[derive(Clone)]
 pub struct Clip {
+    pub pasted: bool,
     pub path: PathBuf,
     pub data: Arc<Value>,
     pub duration: f64,
@@ -119,6 +120,7 @@ impl Clip {
         let duration = data["duration"].as_f64().unwrap_or_default();
         let tracks = (0..data["audio_tracks"].as_array().map_or(0, Vec::len)).collect();
         Self {
+            pasted: false,
             path,
             data,
             duration,
@@ -513,7 +515,12 @@ pub async fn export(
             .enumerate()
             .filter(|(_, c)| mode != 4 || c.phase != "completed")
             .map(|(id, c)| {
-                let dir = p.folder_for(&c.path).ok_or("Choose an output folder")?;
+                let dir = if c.pasted && p.destination == 1 {
+                    dirs::download_dir().or_else(dirs::home_dir)
+                } else {
+                    p.folder_for(&c.path)
+                }
+                .ok_or("Choose an output folder")?;
                 let out = unique(&c.path, &dir, p.extension(mode), &mut reserved);
                 Ok(BatchCompressItem {
                     id,
