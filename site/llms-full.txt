@@ -14,7 +14,7 @@ This file gives web crawlers and AI agents a more complete grounding source than
 - License: MIT
 - Current website-referenced app version: 8.0.0
 - Browser runtime: React and TypeScript with FFmpeg WebAssembly loaded after import metadata is ready or when media work requires it
-- Desktop runtime: Tauri 2 with a React and TypeScript frontend plus Rust backend
+- Desktop runtime: Rust with egui, winit and system FFmpeg
 - Desktop dependency: system `ffmpeg` and `ffprobe` available on PATH; system FFmpeg is not bundled
 - Browser dependency: a modern browser with WebAssembly, local file access, and support for the selected video's container and codec
 - Website deployment: Cloudflare Worker `vidcord-site` serves generated `site/` assets; the desktop-first product home and browser editor are at `/`
@@ -50,7 +50,7 @@ The desktop app compresses local video files under Discord upload limits with sy
 
 ### Desktop batch processing
 
-Selecting two or more supported videos through Browse, drag-and-drop, Open With, command-line file arguments, or a second-instance launch automatically switches the desktop app into Batch mode. One selected video keeps the normal single-video workflow. Folders can be dropped, selected in the native folder picker, or opened from a file-manager context menu; folder imports scan subfolders with progress up to a safety limit, queue supported video files, report skipped non-video files, linked folders, or unreadable items, and warn when results may be incomplete. Linux native packages register supported-video and folder Open With associations at install; AppImages add the same entry for the current user on first launch. This does not change the default application. Desktop Batch uses shared standard Compress settings, supports separate start and end trim seconds for every source, runs up to two native encodes concurrently by default, and falls back to one at a time when device/session/resource contention is detected.
+Selecting two or more supported videos through Browse, drag-and-drop, Open With, command-line file arguments, or a second-instance launch automatically switches the desktop app into Batch mode. One selected video keeps the normal single-video workflow. Folders can be dropped, selected in the native folder picker, or opened from a file-manager context menu; folder imports scan subfolders with progress up to a safety limit, queue supported video files, report skipped non-video files, linked folders, or unreadable items, and warn when results may be incomplete. Linux native packages register supported-video and folder Open With associations at install; AppImages refresh existing vidcord entries and offer per-user registration in setup. This does not change the default application. Desktop Batch uses shared standard Compress settings, supports separate start and end trim seconds for every source, runs up to two native encodes concurrently by default, and falls back to one at a time when device/session/resource contention is detected.
 
 The desktop queue probes each file and displays filename, resolution, frame rate, codec, average bitrate, duration, and status. Statuses include queued, reading details, encoding, complete, failed, and cancelled. Users can reorder the queue with drag-and-drop or keyboard arrow controls, remove queued items before export, use Clear queue to remove all queued videos at once, and retry failed or cancelled items individually or together. Saved presets are disabled while Batch is active so every queued video keeps the shared Compress profile. Individual probe or encode failures do not stop the queue. Aggregate progress and ETA cover the remaining batch, and cancellation terminates active children while skipping queued items.
 
@@ -82,7 +82,8 @@ PNG snapshots are available from the preview. Desktop snapshots capture the curr
 
 ## Desktop integrations and reliability
 
-- Desktop preview: the Tauri controls seek, play, and pause the HTML video player on Windows, macOS, and Linux. PNG snapshots capture the current video frame at full resolution. Linux packages install GStreamer plugins through the system package manager; AppImages bundle GStreamer for WebKitGTK playback. Unsupported sources show a preview error.
+- Upgrading from 7.9: run the Windows installer in place, replace vidcord.app in Applications, update with the existing Linux package manager or replace the previous AppImage at its original path. For a standalone 7.9 Linux package, manually install the same package format. Compatible preferences and presets are imported on first launch.
+- Desktop preview: native Rust playback with a frame cache, frame stepping, trim controls and PNG snapshots. Linux uses system FFmpeg. Eligible Windows clips can use hardware decoding.
 - Desktop layout: Compress uses a scrollable window fitted to the display; other modes measure their controls and can switch to a compact layout on short screens. Long Batch, audio-track, and encoder lists use pages.
 - Desktop encoder behavior: vidcord detects CPU and GPU encoders exposed by FFmpeg, prefers a validated H.264 hardware encoder on first run, preserves saved choices including CPU, and falls back to CPU when hardware encoding fails. Supported families include NVENC, AMF, QSV, VAAPI, and VideoToolbox.
 - Desktop output: Downloads by default, the imported clip's folder, a remembered custom folder, or an Ask when done save prompt. For pasted video without a file path, Clip folder saves to Downloads. Auto-named outputs are collision-safe and never replace an unrelated existing file.
@@ -106,10 +107,7 @@ and installer downloads inside Flatpak. The release workflow does not build Flat
 
 ## Platform and download behavior
 
-vidcord's native installers support Windows, macOS, and Linux. The Linux
-packages declare WebKitGTK and GStreamer runtime dependencies; APT packages
-cover x86_64 and aarch64, RPM packages cover x86_64 and aarch64, and the pacman
-repository covers x86_64 and aarch64 (Arch Linux and Arch Linux ARM). APT and pacman also install FFmpeg.
+Linux packages for x86_64 and aarch64 declare system FFmpeg and native audio and windowing dependencies. AppImages use the host FFmpeg and FFprobe.
 Fedora's FFmpeg is separately installed from RPM Fusion.
 
 - Windows: NSIS `.exe` installers for x86_64 and ARM64
@@ -159,7 +157,7 @@ The root download section detects the operating system and links to the matching
 
 ### How do desktop updates work?
 
-Linux packages use APT, DNF, or pacman updates when both the package and vidcord repository are configured. One-off packages without that repository keep GitHub checks, whose Linux download is an AppImage rather than a native-package upgrade. For Windows, macOS, and AppImage installs, after approval vidcord fetches the exact selected release tag, rejects versions that are not newer than the installed app, streams the matching installer, validates its size and completeness, checks GitHub's SHA-256 digest and the independent Ed25519 release signature, saves it under an unused name, and opens it on Windows/macOS. Linux makes the verified AppImage executable and reveals it for manual replacement and relaunch. This does not claim platform code signing or notarization.
+Linux packages use APT, DNF, or pacman updates when both the package and vidcord repository are configured. Standalone 8.0 packages without that repository offer matching signed packages through GitHub. For Windows, macOS, and AppImage installs, after approval vidcord fetches the exact selected release tag, rejects versions that are not newer than the installed app, streams the matching installer, validates its size and completeness, checks GitHub's SHA-256 digest and the independent Ed25519 release signature, saves it under an unused name, and opens it on Windows/macOS. Linux makes the verified AppImage executable and reveals it for manual replacement and relaunch. This does not claim platform code signing or notarization.
 
 ### Does vidcord work offline?
 

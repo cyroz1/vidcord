@@ -2,10 +2,8 @@ name: Site Browser Build
 
 on:
   push:
-    branches: [main, "[0-9]+.[0-9]+"]
+    branches: [main, "[0-9]+.[0-9]+", native-rust]
     paths:
-      # The browser build shares helpers and components with the desktop app,
-      # and the shared entry also bundles the lazy desktop application.
       - "src/**"
       - "index.html"
       - "public/**"
@@ -17,7 +15,7 @@ on:
       - "site/**"
       - ".github/workflows/site-build.yml"
   pull_request:
-    branches: [main, "[0-9]+.[0-9]+"]
+    branches: [main, "[0-9]+.[0-9]+", native-rust]
     paths:
       - "src/**"
       - "index.html"
@@ -62,7 +60,7 @@ jobs:
           # version branches (X.Y) src iterates faster than site/ is
           # regenerated, so there the check still runs and reports, but a
           # stale bundle does not fail the run.
-          PARITY_BLOCKING: ${{ github.ref == 'refs/heads/main' || github.base_ref == 'main' }}
+          PARITY_BLOCKING: ${{ github.ref == 'refs/heads/main' || github.base_ref == 'main' || github.ref == 'refs/heads/native-rust' || github.base_ref == 'native-rust' }}
         run: |
           status=0
           git diff --exit-code -- site ':(exclude)site/assets/ffmpeg-core-*.wasm.gz' || status=1

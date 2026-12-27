@@ -62,6 +62,10 @@ pub fn register() -> std::io::Result<()> {
         .to_str()
         .filter(|s| !s.chars().any(char::is_control))
         .ok_or(io::ErrorKind::InvalidInput)?;
+    // Reuse a 7.9 AppImage registration instead of adding a second menu item.
+    if std::env::var_os("APPIMAGE").is_some() && refresh_launcher(&folder, exe)? {
+        return Ok(());
+    }
     let escaped = escape_path(exe);
     let mut file = tempfile::NamedTempFile::new_in(&folder)?;
     writeln!(file,"[Desktop Entry]\nType=Application\nName=vidcord\nExec=\"{escaped}\" %F\nIcon=video-x-generic\nTerminal=false\nCategories=AudioVideo;Video;\nMimeType=inode/directory;video/mp4;video/x-msvideo;video/quicktime;video/x-matroska;video/x-flv;video/x-ms-wmv;video/webm;\nX-Vidcord-Native=true")?;
@@ -132,11 +136,12 @@ pub fn refresh_appimage() {
 // Keep the desktop ID selected by the file manager. Do not create an
 // association at startup or touch desktop entries managed by another app.
 #[cfg(target_os = "linux")]
-fn refresh_launcher(folder: &std::path::Path, exe: &str) -> std::io::Result<()> {
+fn refresh_launcher(folder: &std::path::Path, exe: &str) -> std::io::Result<bool> {
     use std::io::Write;
     if exe.chars().any(char::is_control) {
-        return Ok(());
+        return Ok(false);
     }
+    let mut owned = false;
     for (name, marker) in [
         (
             "com.cyroz1.vidcord.desktop",
@@ -158,6 +163,7 @@ fn refresh_launcher(folder: &std::path::Path, exe: &str) -> std::io::Result<()> 
         let Some(old) = text.lines().find(|s| s.starts_with("Exec=")) else {
             continue;
         };
+        owned = true;
         let command = format!("Exec=\"{}\" %F", escape_path(exe));
         if old != command {
             let mut file = tempfile::NamedTempFile::new_in(folder)?;
@@ -167,7 +173,7 @@ fn refresh_launcher(folder: &std::path::Path, exe: &str) -> std::io::Result<()> 
             file.persist(path)?;
         }
     }
-    Ok(())
+    Ok(owned)
 }
 
 #[cfg(target_os = "linux")]
@@ -184,7 +190,10 @@ fn appimage_upgrade_preserves_desktop_id_and_unowned_entries() {
     ] {
         let content = format!("[Desktop Entry]\nExec=old %U\n{marker}\n");
         std::fs::write(&path, &content).unwrap();
-        refresh_launcher(root.path(), exe).unwrap();
+        assert_eq!(
+            refresh_launcher(root.path(), exe).unwrap(),
+            !marker.starts_with('#')
+        );
         let result = std::fs::read_to_string(&path).unwrap();
         if marker.starts_with('#') {
             assert_eq!(result, content)

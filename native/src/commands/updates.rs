@@ -688,6 +688,60 @@ fn canonical_release_asset_url(tag: &str, name: &str) -> Result<String, String> 
     ))
 }
 
+// A locally installed package without a configured repository still needs
+// an update in its original format. Never switch it to a portable AppImage.
+async fn select_installed_asset(release: &GitHubRelease) -> Result<SelectedAsset, String> {
+    if cfg!(target_os = "linux")
+        && !cfg!(feature = "e2e")
+        && std::env::var_os("APPIMAGE").is_none()
+        && std::env::current_exe().is_ok_and(|p| p == Path::new("/usr/bin/vidcord"))
+    {
+        let manager = tokio::task::spawn_blocking(|| {
+            if dpkg_package_installed("vidcord") {
+                Some(LinuxPackageManager::Apt)
+            } else if rpm_package_installed("vidcord") {
+                Some(LinuxPackageManager::Dnf)
+            } else if pacman_package_installed("vidcord-bin") {
+                Some(LinuxPackageManager::Pacman)
+            } else {
+                None
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        if let Some(manager) = manager {
+            return select_linux_package(release, manager, std::env::consts::ARCH);
+        }
+        return Err("Check your distribution for updates to /usr/bin/vidcord.".into());
+    }
+    select_platform_asset(release)
+}
+
+fn select_linux_package(
+    release: &GitHubRelease,
+    manager: LinuxPackageManager,
+    arch: &str,
+) -> Result<SelectedAsset, String> {
+    let tag = release_tag(release)?;
+    let version = normalize_semver(tag);
+    let deb = match arch {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        _ => return Err("Unsupported Linux architecture.".into()),
+    };
+    let name = match manager {
+        LinuxPackageManager::Apt => format!("vidcord_{version}_{deb}.deb"),
+        LinuxPackageManager::Dnf => format!("vidcord_{version}_{arch}.rpm"),
+        LinuxPackageManager::Pacman => format!("vidcord-bin-{version}-1-{arch}.pkg.tar.zst"),
+    };
+    let asset = release
+        .assets
+        .iter()
+        .find(|a| a.name == name)
+        .ok_or_else(|| format!("Release is missing {name}."))?;
+    validate_selected_asset(release, asset, tag)
+}
+
 fn select_platform_asset(release: &GitHubRelease) -> Result<SelectedAsset, String> {
     let suffixes = platform_asset_suffixes()?;
     let release_tag = release_tag(release)?.to_string();
@@ -941,10 +995,16 @@ fn update_temp_owner_pid(file_name: &str) -> Option<u32> {
                 "_universal.dmg",
                 "_amd64.appimage",
                 "_aarch64.appimage",
+                "_amd64.deb",
+                "_arm64.deb",
+                "_aarch64.rpm",
+                "_x86_64.rpm",
             ]
             .iter()
             .any(|suffix| asset.ends_with(suffix)));
-    if !installable_asset {
+    let arch_package = asset.starts_with("vidcord-bin-")
+        && (asset.ends_with("-aarch64.pkg.tar.zst") || asset.ends_with("-x86_64.pkg.tar.zst"));
+    if !installable_asset && !arch_package {
         return None;
     }
     pid.parse().ok()
@@ -1087,6 +1147,13 @@ fn collision_safe_download_path(path: &Path, collision_index: usize) -> Result<P
     let parent = path
         .parent()
         .ok_or_else(|| "Update download path has no parent directory.".to_string())?;
+    if let Some(base) = path
+        .file_name()
+        .and_then(|v| v.to_str())
+        .and_then(|v| v.strip_suffix(".pkg.tar.zst"))
+    {
+        return Ok(parent.join(format!("{base} ({collision_index}).pkg.tar.zst")));
+    }
     let stem = path
         .file_stem()
         .and_then(|stem| stem.to_str())
@@ -1415,10 +1482,7 @@ fn open_installer(path: &Path) -> Result<(), String> {
             perms.set_mode(perms.mode() | 0o755);
             std::fs::set_permissions(path, perms).map_err(|e| e.to_string())?;
         }
-        // Do not xdg-open the AppImage: the single-instance plugin kills any
-        // second copy, so the freshly downloaded AppImage would die instantly
-        // while the old version just gets focused. Reveal it in the file
-        // manager instead so the user can quit, swap the AppImage, and relaunch.
+        // Reveal the verified file for replacement or package-manager installation.
         super::files::show_files_in_file_explorer_linux(&[path.to_path_buf()])?;
     }
 
@@ -1485,7 +1549,7 @@ pub async fn check_for_updates(current_version: String) -> Result<serde_json::Va
         // `tag` already passed release_tag() validation above, which is
         // the same gate the install path applies, so any update offered
         // here is one the installer can accept.
-        let installer_asset = select_platform_asset(&release).ok();
+        let installer_asset = select_installed_asset(&release).await.ok();
         Ok(serde_json::json!({
             "update_available": true,
             "latest_version": tag,
@@ -1545,7 +1609,7 @@ pub async fn download_and_open_update_installer(
     if !release_tag_is_newer_than(actual_release_tag, env!("CARGO_PKG_VERSION")) {
         return Err("The requested update is not newer than the installed version.".to_string());
     }
-    let asset = select_platform_asset(&release)?;
+    let asset = select_installed_asset(&release).await?;
     let signature = download_release_signature(&asset.signature_url).await?;
     // The signature verdict depends only on the tag, the filename, and
     // the digest GitHub published, all known now: verify before
@@ -1607,6 +1671,34 @@ pub async fn download_and_open_update_installer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_linux_packages_keep_their_format_and_require_signatures() {
+        use LinuxPackageManager::*;
+        for (manager, arch, name) in [
+            (Apt, "x86_64", "vidcord_8.0.0_amd64.deb"),
+            (Apt, "aarch64", "vidcord_8.0.0_arm64.deb"),
+            (Dnf, "x86_64", "vidcord_8.0.0_x86_64.rpm"),
+            (Dnf, "aarch64", "vidcord_8.0.0_aarch64.rpm"),
+            (Pacman, "x86_64", "vidcord-bin-8.0.0-1-x86_64.pkg.tar.zst"),
+            (Pacman, "aarch64", "vidcord-bin-8.0.0-1-aarch64.pkg.tar.zst"),
+        ] {
+            let mut release: GitHubRelease = serde_json::from_value(serde_json::json!({
+                "tag_name":"v8.0", "assets":[
+                    {"name":"vidcord_8.0.0_amd64.AppImage"},
+                    {"name":name,"digest":format!("sha256:{}", "aa".repeat(32))},
+                    {"name":format!("{name}.sig")}
+                ]
+            }))
+            .unwrap();
+            assert_eq!(
+                select_linux_package(&release, manager, arch).unwrap().name,
+                name
+            );
+            release.assets.pop();
+            assert!(select_linux_package(&release, manager, arch).is_err());
+        }
+    }
 
     static TEST_DIRECTORY_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -2235,6 +2327,10 @@ mod tests {
 
     #[test]
     fn collision_names_preserve_the_installer_extension() {
+        assert_eq!(
+            collision_safe_download_path(Path::new("vidcord-bin.pkg.tar.zst"), 2).unwrap(),
+            PathBuf::from("vidcord-bin (2).pkg.tar.zst")
+        );
         let path = PathBuf::from("vidcord_7.0.0_x64-setup.exe");
         assert_eq!(
             collision_safe_download_path(&path, 1).unwrap(),

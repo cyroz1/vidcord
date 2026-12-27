@@ -1915,7 +1915,7 @@ impl Editor {
                 "Updates"=>{
                     ui.label(&self.update_message);
                     ui.label("Updates use the verified installer for your platform.");
-                    if self.update.is_some() && ui.button("Download and open verified installer").clicked(){self.install_release()}
+                    if self.update.is_some() && ui.button("Download verified update").clicked(){self.install_release()}
                     if self.release_version.is_some() && ui.button("Skip this release").clicked(){
                         self.prefs.update_dismissed_version=self.release_version.clone();
                         self.panel.clear();

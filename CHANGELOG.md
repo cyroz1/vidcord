@@ -14,6 +14,10 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ### Native desktop
 
+- Linux packages and AppImages now ship the Rust editor without the old web
+  runtime. Standalone DEB, RPM and Arch installations offer matching signed
+  packages for future updates. Repository installs keep using the system updater.
+
 - Upgrading from 7.9 preserves encoder choices in saved presets when the
   encoder cache is available. Moving to a new AppImage updates existing
   vidcord-managed Open With entries on launch.

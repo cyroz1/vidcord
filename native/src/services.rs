@@ -180,9 +180,22 @@ impl Editor {
         self.update_message = "Downloading and verifying installer…".into();
         self.runtime.spawn(async move {
             let result = updates::download_and_open_update_installer(tag).await;
-            app.send(Event::Message(
-                result.map_or_else(|e| e, |_| "Verified installer ready".into()),
-            ))
+            app.send(Event::Message(result.map_or_else(
+                |e| e,
+                |v| {
+                    let name = v["installer_name"].as_str().unwrap_or_default();
+                    if name.ends_with(".AppImage") {
+                        "Verified AppImage ready. Quit vidcord and replace your previous AppImage."
+                            .into()
+                    } else if cfg!(target_os = "linux") {
+                        format!("Install {name} with your package manager to upgrade vidcord.")
+                    } else if cfg!(target_os = "macos") {
+                        "Quit vidcord and replace the app in Applications.".into()
+                    } else {
+                        "Quit vidcord, then click Install in the verified installer.".into()
+                    }
+                },
+            )))
         });
         self.panel.clear();
     }

@@ -846,8 +846,8 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
 
           <dl className="hero-facts" aria-label="Project facts">
             <div>
-              <dt>Tauri 2</dt>
-              <dd>Small native desktop app</dd>
+              <dt>Rust + egui</dt>
+              <dd>Native desktop interface</dd>
             </div>
             <div>
               <dt>Local</dt>
@@ -871,12 +871,10 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
               fallback="window.png"
               variants={[
                 { file: "window-480.webp", width: 480 },
-                { file: "window-720.webp", width: 720 },
-                { file: "window-960.webp", width: 960 },
-                { file: "window-1144.webp", width: 1144 },
+                { file: "window-578.webp", width: 578 },
               ]}
-              width={1144}
-              height={1642}
+              width={578}
+              height={869}
               loading="lazy"
               alt="vidcord desktop app with Compress mode, video preview, trim timeline, and Discord target controls"
               sizes="(max-width: 760px) calc(100vw - 36px), (max-width: 1040px) 560px, 500px"
@@ -910,8 +908,8 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
           </svg>
           <h2>Trim and preview</h2>
           <p>
-            Scrub and trim to the moment you need. Lossless Trim snaps to keyframes; desktop Linux
-            uses the HTML video player, with format support provided by WebKitGTK and GStreamer.
+            Scrub through cached frames, step to the exact moment and save a full-resolution PNG.
+            Lossless Trim snaps to keyframes so you can cut without re-encoding.
           </p>
         </article>
         <article>
@@ -1050,12 +1048,10 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
           fallback: "advancedmode.png",
           variants: [
             { file: "advancedmode-480.webp", width: 480 },
-            { file: "advancedmode-720.webp", width: 720 },
-            { file: "advancedmode-960.webp", width: 960 },
-            { file: "advancedmode-1144.webp", width: 1144 },
+            { file: "advancedmode-578.webp", width: 578 },
           ],
-          width: 1144,
-          height: 1665,
+          width: 578,
+          height: 869,
           alt: "vidcord advanced mode with target size, resolution, and encoder controls",
         }}
       />
@@ -1071,12 +1067,10 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
           fallback: "losslesstrim.png",
           variants: [
             { file: "losslesstrim-480.webp", width: 480 },
-            { file: "losslesstrim-720.webp", width: 720 },
-            { file: "losslesstrim-960.webp", width: 960 },
-            { file: "losslesstrim-1144.webp", width: 1144 },
+            { file: "losslesstrim-578.webp", width: 578 },
           ],
-          width: 1144,
-          height: 1665,
+          width: 578,
+          height: 869,
           alt: "vidcord Lossless Trim mode with keyframe-aligned trim controls and no video re-encoding",
         }}
       />
@@ -1093,12 +1087,10 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
           fallback: "gifmode.png",
           variants: [
             { file: "gifmode-480.webp", width: 480 },
-            { file: "gifmode-720.webp", width: 720 },
-            { file: "gifmode-960.webp", width: 960 },
-            { file: "gifmode-1144.webp", width: 1144 },
+            { file: "gifmode-578.webp", width: 578 },
           ],
-          width: 1144,
-          height: 1665,
+          width: 578,
+          height: 869,
           alt: "vidcord GIF mode with Discord size targets, frame-rate control, trim timeline, and animated image export controls",
         }}
       />
@@ -1116,12 +1108,10 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
           fallback: "batchmode.png",
           variants: [
             { file: "batchmode-480.webp", width: 480 },
-            { file: "batchmode-720.webp", width: 720 },
-            { file: "batchmode-960.webp", width: 960 },
-            { file: "batchmode-1144.webp", width: 1144 },
+            { file: "batchmode-578.webp", width: 578 },
           ],
-          width: 1144,
-          height: 1625,
+          width: 578,
+          height: 769,
           alt: "vidcord Batch mode with a multi-video queue, per-file status, and aggregate compression progress",
         }}
       />
@@ -1137,10 +1127,10 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
             <p>
               Open video files from Explorer, Finder, or a Linux file manager, or use the folder
               picker and drag-and-drop. Linux packages register Open With for supported videos and
-              folders when installed; AppImages add the same options for the current user on first
-              launch. Folder imports scan subfolders and report skipped items. Paste Video opens a
-              copied file in place or accepts up to 512 MiB of video data from the clipboard.
-              Latest Recording searches local capture folders.
+              folders when installed. AppImage users can enable Open With in the setup panel. Folder
+              imports scan subfolders and report skipped items. Paste Video opens a copied file in
+              place or accepts up to 512 MiB of video data from the clipboard. Latest Recording
+              searches local capture folders.
             </p>
           </div>
         </div>
@@ -1187,8 +1177,8 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
               <h3>Linux Dolphin</h3>
               <p>
                 Right-click a supported video, open Open With, and choose vidcord. Native packages
-                register video and folder entries at install; AppImages add them for your user on
-                first launch.
+                register videos and folders during installation. AppImages refresh existing vidcord
+                shortcuts when launched.
               </p>
             </div>
             <Screenshot
@@ -1299,8 +1289,8 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
           <article>
             <h3>Are scrubbing and playback previews available on Linux?</h3>
             <p>
-              Yes. Desktop Linux uses the HTML video player through WebKitGTK and GStreamer; the
-              browser uses local video playback.
+              Yes. The native Linux editor uses your installed FFmpeg for playback and scrubbing.
+              The web editor uses your browser’s video player.
             </p>
           </article>
           <article>
@@ -1342,12 +1332,22 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
             </p>
           </article>
           <article>
+            <h3>How do I upgrade from 7.9 to 8.0?</h3>
+            <p>
+              Finish any exports and quit vidcord. Run the Windows installer in place, or drag
+              vidcord from the Mac disk image into Applications and choose Replace. On Linux, update
+              through your existing repository or install the same package format again. For an
+              AppImage, replace the old file at the same path and launch it. The native app imports
+              compatible settings and presets on first launch.
+            </p>
+          </article>
+          <article>
             <h3>How do desktop updates work?</h3>
             <p>
-              Linux packages update through APT, DNF, or pacman along with normal system updates.
-              Windows, macOS, and AppImage updates are offered in the app after approval; vidcord
-              verifies the release installer against GitHub&apos;s SHA-256 digest and its
-              independent Ed25519 signature before opening it.
+              Configured Linux repositories deliver updates through APT, DNF or pacman. For direct
+              downloads, the app verifies GitHub’s SHA-256 digest and an independent Ed25519
+              signature. Windows and macOS open the installer. Linux reveals the matching file so
+              you can install it or replace your AppImage.
             </p>
           </article>
         </div>
