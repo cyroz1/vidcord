@@ -5,7 +5,30 @@ latency for varied seeks from 75.8 to 53.0 ms.** The native median was 1.38 ms f
 and 3.00 ms for short forward steps. Tauri still handled distant jumps
 faster. Changing the frontend did not speed up the measured export.
 
-## Random scrubbing immediately after import
+## Windows hardware seek regression check
+
+For short clips (up to 30 seconds), the Media Foundation worker uses a bounded
+FFprobe packet scan to estimate when continuing a previous decoder position
+costs less than seeking from the last keyframe. The packet times only guide
+reuse. The requested image still comes from decoded presentation timestamps
+or a pair of timestamps observed during continuous decoding. A miss in a
+previously untouched region still requires decoding from a random access point.
+
+Only one decoder runs at a time. Up to five additional positions can be held
+during scrubbing, with fewer for larger frames. Playback, input replacement
+or an idle worker releases the extra positions. A single D3D11 staging
+texture is reused across positions. On drivers that require the older CPU
+mapping fallback, the worker skips creating additional positions.
+
+Set VIDCORD_GPU_FIXTURE to the local clip and run the following on Windows
+to compare the initial frame and the 20 cold seek targets against a
+continuous forward decode, pixel for pixel.
+
+```powershell
+cargo test --manifest-path native/Cargo.toml --release --locked --features e2e cold_seeks_match_continuous_decode -- --ignored
+```
+
+## Earlier random scrubbing measurements after import
 
 Measured on Windows x64 with a Ryzen 7 7800X3D and Radeon RX 7900 GRE.
 The local OBS replay was 26.03 seconds of 2560 × 1440 AV1 at 60 fps with

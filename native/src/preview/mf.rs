@@ -21,11 +21,24 @@ impl Drop for Runtime {
         }
     }
 }
+struct Readback {
+    context: ID3D11DeviceContext,
+    stage: ID3D11Texture2D,
+    mapped: D3D11_MAPPED_SUBRESOURCE,
+    rows: usize,
+}
+impl Drop for Readback {
+    fn drop(&mut self) {
+        // SAFETY: constructed only after a successful Map of subresource zero.
+        unsafe { self.context.Unmap(&self.stage, 0) }
+    }
+}
 struct Reader {
     exact: Option<exact::Frames>,
     coverage: exact::Coverage,
     scan_left: Duration,
     source: IMFSourceReader,
+    staging: Option<ID3D11Texture2D>,
     pixels: Vec<u8>,
     columns: Vec<usize>,
     rows: usize,
@@ -33,10 +46,12 @@ struct Reader {
     stride: usize,
     offset: Option<i64>,
     cursor: Option<f64>,
+    resume: bool,
     height: usize,
     size: [usize; 2],
     hd: bool,
-    _runtime: Runtime,
+    attrs: IMFAttributes,
+    runtime: std::rc::Rc<Runtime>,
 }
 impl Reader {
     fn open(path: &std::path::Path, size: [usize; 2]) -> Result<Self> {
@@ -78,6 +93,17 @@ impl Reader {
             // Reduce decoder buffering after a flush. Older transforms may ignore this.
             let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
 
+            Self::with_device(path, size, attrs, std::rc::Rc::new(runtime))
+        }
+    }
+    fn with_device(
+        path: &std::path::Path,
+        size: [usize; 2],
+        attrs: IMFAttributes,
+        runtime: std::rc::Rc<Runtime>,
+    ) -> Result<Self> {
+        // SAFETY: all readers use the same device manager on its owning COM thread.
+        unsafe {
             let source = MFCreateSourceReaderFromURL(&HSTRING::from(path), &attrs)?;
             source.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
             source.SetStreamSelection(VIDEO, true)?;
@@ -104,6 +130,7 @@ impl Reader {
                 coverage: exact::Coverage::default(),
                 scan_left: Duration::from_secs(4),
                 source,
+                staging: None,
                 pixels: vec![],
                 columns: vec![],
                 rows: height,
@@ -111,10 +138,12 @@ impl Reader {
                 stride: width,
                 offset: None,
                 cursor: None,
+                resume: false,
                 height,
                 size,
                 hd,
-                _runtime: runtime,
+                attrs,
+                runtime,
             })
         }
     }
@@ -148,9 +177,9 @@ impl Reader {
             // Adjacent drag samples and forward frame steps can reuse the
             // decoded GOP. Backward or distant requests must flush it.
             if scan.is_none()
-                && !self
-                    .cursor
-                    .is_some_and(|pos| job.t > pos + 0.00001 && job.t - pos <= 0.45)
+                && !self.cursor.is_some_and(|pos| {
+                    job.t > pos + 0.00001 && (self.resume || job.t - pos <= 0.45)
+                })
             {
                 self.cursor = None;
                 self.source
@@ -319,22 +348,99 @@ impl Reader {
         // SAFETY: A decoded sample on the owning Media Foundation thread.
         let buffer = unsafe { sample.GetBufferByIndex(0)? };
         buffer.cast::<IMFDXGIBuffer>()?;
-        let data = self.map(&buffer, |reader, pixels| reader.sample(pixels, |px| px))?;
+        let data = self.map(&buffer, |reader, pixels, stride, rows| {
+            reader.sample(pixels, stride, rows, |px| px)
+        })?;
         if let Some(cache) = &mut self.exact {
             cache.put(previous, pts, data.as_flattened());
         }
         Ok(())
     }
     fn image(&mut self, buffer: &IMFMediaBuffer) -> Result<ColorImage> {
-        self.map(buffer, |reader, pixels| {
-            ColorImage::new(reader.size, reader.sample(pixels, Self::color(reader.hd)))
+        self.map(buffer, |reader, pixels, stride, rows| {
+            ColorImage::new(
+                reader.size,
+                reader.sample(pixels, stride, rows, Self::color(reader.hd)),
+            )
         })
+    }
+    // One reusable staging surface across all cursors. Lock2D on every decoder
+    // surface can retain a full-resolution CPU copy for each slot in every pool.
+    fn readback(&mut self, buffer: &IMFMediaBuffer) -> Option<Readback> {
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12;
+        let dx = buffer.cast::<IMFDXGIBuffer>().ok()?;
+        // SAFETY: GetResource returns an owned reference to the requested interface.
+        unsafe {
+            let mut ptr = std::ptr::null_mut();
+            dx.GetResource(&ID3D11Texture2D::IID, &mut ptr).ok()?;
+            if ptr.is_null() {
+                return None;
+            }
+            let tex = ID3D11Texture2D::from_raw(ptr);
+            let device = tex.GetDevice().ok()?;
+            let context = device.GetImmediateContext().ok()?;
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            tex.GetDesc(&mut desc);
+            let sub = dx.GetSubresourceIndex().ok()?;
+            if desc.Format != DXGI_FORMAT_NV12
+                || desc.MipLevels != 1
+                || sub >= desc.ArraySize
+                || desc.SampleDesc.Count != 1
+                || !(self.width..=self.width + 128).contains(&(desc.Width as usize))
+                || !(self.height..=self.height + 128).contains(&(desc.Height as usize))
+            {
+                return None;
+            }
+            if self.staging.as_ref().is_none_or(|old| {
+                let mut prev = D3D11_TEXTURE2D_DESC::default();
+                old.GetDesc(&mut prev);
+                prev.Width != desc.Width
+                    || prev.Height != desc.Height
+                    || old.GetDevice().ok().as_ref() != Some(&device)
+            }) {
+                desc.ArraySize = 1;
+                desc.Usage = D3D11_USAGE_STAGING;
+                desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+                desc.BindFlags = 0;
+                desc.MiscFlags = 0;
+                let mut stage = None;
+                device.CreateTexture2D(&desc, None, Some(&mut stage)).ok()?;
+                self.staging = stage;
+            }
+            let stage = self.staging.as_ref()?.clone();
+            context.CopySubresourceRegion(&stage, 0, 0, 0, 0, &tex, sub, None);
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            context
+                .Map(&stage, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                .ok()?;
+            Some(Readback {
+                context,
+                stage,
+                mapped,
+                rows: desc.Height as usize,
+            })
+        }
     }
     fn map<T>(
         &mut self,
         buffer: &IMFMediaBuffer,
-        convert: impl FnOnce(&Self, &[u8]) -> T,
+        convert: impl FnOnce(&Self, &[u8], usize, usize) -> T,
     ) -> Result<T> {
+        if let Some(surface) = self.readback(buffer) {
+            let stride = surface.mapped.RowPitch as usize;
+            let rows = surface.rows;
+            if !surface.mapped.pData.is_null()
+                && (self.width..=16384).contains(&stride)
+                && rows.is_multiple_of(2)
+            {
+                // SAFETY: NV12 has rows of Y followed by rows/2 of interleaved
+                // UV at the same pitch. The guard remains live through conversion.
+                let pixels = unsafe {
+                    std::slice::from_raw_parts(surface.mapped.pData.cast(), rows * stride * 3 / 2)
+                };
+                return Ok(convert(self, pixels, stride, rows));
+            }
+        }
         let len = self.stride * self.rows * 3 / 2;
         // Some DXGI surfaces can be read in place. Only sample visible NV12
         // bytes. Never read row padding or keep a mapping past Unlock2D.
@@ -370,9 +476,12 @@ impl Reader {
                 {
                     // SAFETY: a contiguous read-only NV12 mapping of exactly len
                     // bytes. convert returns owned pixels before the guard drops.
-                    return Ok(convert(self, unsafe {
-                        std::slice::from_raw_parts(top, len)
-                    }));
+                    return Ok(convert(
+                        self,
+                        unsafe { std::slice::from_raw_parts(top, len) },
+                        self.stride,
+                        self.rows,
+                    ));
                 }
             }
         }
@@ -385,7 +494,7 @@ impl Reader {
             self.pixels.resize(len, 0);
             plane.ContiguousCopyTo(&mut self.pixels)?;
         }
-        Ok(convert(self, &self.pixels))
+        Ok(convert(self, &self.pixels, self.stride, self.rows))
     }
     fn color(hd: bool) -> impl Fn([u8; 3]) -> egui::Color32 {
         let (rv, gu, gv, bu) = if hd {
@@ -405,14 +514,20 @@ impl Reader {
             )
         }
     }
-    fn sample<T>(&self, pixels: &[u8], convert: impl Fn([u8; 3]) -> T) -> Vec<T> {
+    fn sample<T>(
+        &self,
+        pixels: &[u8],
+        stride: usize,
+        rows: usize,
+        convert: impl Fn([u8; 3]) -> T,
+    ) -> Vec<T> {
         let [w, h] = self.size;
-        let (y, uv) = pixels.split_at(self.rows * self.stride);
+        let (y, uv) = pixels.split_at(rows * stride);
         let mut out = Vec::with_capacity(w * h);
         for row in 0..h {
             let j = (2 * row + 1) * self.height / (2 * h);
-            let y = &y[j * self.stride..][..self.width];
-            let uv = &uv[(j / 2) * self.stride..][..self.width];
+            let y = &y[j * stride..][..self.width];
+            let uv = &uv[(j / 2) * stride..][..self.width];
             for &i in &self.columns {
                 let k = i & !1;
                 out.push(convert([y[i], uv[k], uv[k + 1]]));
@@ -452,6 +567,103 @@ struct Job {
     hint: Option<FrameSender>,
     frames: mpsc::SyncSender<(f64, ColorImage)>,
 }
+// These times are cost hints only. They never determine the displayed frame.
+// Limit packet scanning even when the requested trim is shorter than the file.
+fn keyframes(path: &std::path::Path) -> Option<Vec<f64>> {
+    let mut cmd = command("ffprobe");
+    cmd.args([
+        "-select_streams",
+        "V:0",
+        "-show_entries",
+        "packet=pts_time,flags",
+        "-read_intervals",
+        "%+31",
+        "-of",
+        "csv=p=0",
+    ])
+    .arg(path);
+    let out = crate::gpu::spawn_captured_command(&mut cmd)
+        .ok()?
+        .wait_for_output_with_limit(Duration::from_secs(2), 524288)
+        .ok()??;
+    if !out.status.success() {
+        return None;
+    }
+    let mut keys: Vec<f64> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let (time, flags) = l.split_once(',')?;
+            if !flags.starts_with('K') {
+                return None;
+            }
+            time.parse::<f64>().ok().filter(|t| t.is_finite())
+        })
+        .collect();
+    keys.sort_unstable_by(f64::total_cmp);
+    Some(keys)
+}
+fn resume_from(keys: &[f64], target: f64, cursor: Option<f64>) -> bool {
+    let Some(pos) = cursor else { return false };
+    let i = keys.partition_point(|&k| k <= target);
+    i > 0 && pos >= keys[i - 1] - 0.00001 && pos + 0.00001 < target
+}
+
+// Park only decoder state. File, preview geometry and exact cache all belong
+// to this single clip. Only one reader ever decodes on the worker thread.
+fn select_reader(
+    reader: &mut Reader,
+    spare: &mut Vec<Reader>,
+    keys: &[f64],
+    job: &Job,
+    path: &std::path::Path,
+) {
+    reader.resume = false;
+    if job.clock.is_some() {
+        spare.clear();
+        return;
+    }
+    if keys.is_empty() || reader.coverage.offset(job.t).is_some() {
+        return;
+    }
+    let usable = |r: &Reader| resume_from(keys, job.t, r.cursor);
+    if usable(reader) {
+        reader.resume = true;
+        return;
+    }
+    // At most six 1440p cursors or two at UHD. Avoid pooling on the
+    // Lock2D fallback, which can retain per-surface CPU allocations.
+    let mut next = if let Some(i) = spare.iter().position(usable) {
+        let mut next = spare.remove(i);
+        next.resume = true;
+        next
+    } else if reader
+        .cursor
+        .is_some_and(|t| t > 0.45 && !resume_from(keys, t, Some(job.t)))
+        && spare.len() < 5
+        && (spare.len() + 2) * reader.width * reader.height <= 6 * 2560 * 1440
+        && reader.staging.is_some()
+        && keys.windows(2).any(|k| k[1] - k[0] > 0.75)
+    {
+        let Ok(next) =
+            Reader::with_device(path, job.size, reader.attrs.clone(), reader.runtime.clone())
+        else {
+            return;
+        };
+        if (next.width, next.height, next.hd) != (reader.width, reader.height, reader.hd) {
+            return;
+        }
+        next
+    } else {
+        return;
+    };
+    std::mem::swap(&mut reader.staging, &mut next.staging);
+    next.offset = reader.offset;
+    std::mem::swap(&mut reader.columns, &mut next.columns);
+    std::mem::swap(&mut reader.exact, &mut next.exact);
+    std::mem::swap(&mut reader.coverage, &mut next.coverage);
+    std::mem::swap(&mut reader.scan_left, &mut next.scan_left);
+    spare.push(std::mem::replace(reader, next));
+}
 pub(super) struct Worker {
     tx: mpsc::Sender<Job>,
     pub(super) coverage: exact::Coverage,
@@ -471,8 +683,44 @@ impl Worker {
             if let Ok(mut reader) = Reader::open(&path, [1, 1]) {
                 reader.coverage = shared;
                 let mut first = true;
-                while let Ok(mut job) = rx.recv() {
+                let mut spare = Vec::new();
+                let (keys_tx, keys_rx) = mpsc::channel();
+
+                let mut keys = vec![];
+                loop {
+                    let incoming = if spare.is_empty() {
+                        rx.recv().ok()
+                    } else {
+                        match rx.recv_timeout(Duration::from_millis(900)) {
+                            Ok(job) => Some(job),
+                            Err(mpsc::RecvTimeoutError::Timeout) => {
+                                spare.clear();
+                                continue;
+                            }
+                            Err(_) => None,
+                        }
+                    };
+                    let Some(mut job) = incoming else { break };
                     if job.id != id.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    if first
+                        && job.clock.is_none()
+                        && job.end <= 30.
+                        && reader.width * reader.height <= 3 * 2560 * 1440
+                    {
+                        let path = path.clone();
+                        let tx = keys_tx.clone();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(keyframes(&path).unwrap_or_default());
+                        });
+                    }
+                    if let Ok(k) = keys_rx.try_recv() {
+                        keys = k;
+                    }
+                    select_reader(&mut reader, &mut spare, &keys, &job, &path);
+                    if job.id != id.load(Ordering::Acquire) {
+                        first = false;
                         continue;
                     }
                     if job.clock.is_none()
@@ -484,6 +732,9 @@ impl Worker {
                     }
                     first = false;
                     let result = reader.stream(&job, &id, &ctx);
+                    if reader.cursor.is_none() {
+                        spare.clear();
+                    }
                     drop(job);
                     ctx.request_repaint();
                     if result.is_err() {
@@ -637,5 +888,68 @@ fn hardware_fixture() {
             diff < 5.,
             "GPU preview differs from FFmpeg at {time} seconds"
         );
+    }
+}
+
+#[test]
+fn only_resume_before_target_within_keyframe_interval() {
+    let keys = [0., 4.166667, 8.333333];
+    assert!(resume_from(&keys, 7.99, Some(4.1666667)));
+    assert!(resume_from(&keys, 4.15, Some(1.2)));
+    assert!(!resume_from(&keys, 4.17, Some(4.15)));
+    assert!(!resume_from(&keys, 4.17, Some(4.17)));
+    assert!(!resume_from(&keys, 4.17, Some(4.18)));
+    assert!(!resume_from(&keys, 4.17, None));
+    assert!(!resume_from(&[], 4.17, Some(4.)));
+}
+
+#[test]
+#[ignore = "Requires hardware decoding and a 24s or longer VIDCORD_GPU_FIXTURE"]
+fn cold_seeks_match_continuous_decode() {
+    let Some(path) = std::env::var_os("VIDCORD_GPU_FIXTURE") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(path);
+    let meta =
+        ffmpeg::probe_video(&path.to_string_lossy(), ffmpeg::start_probe_generation()).unwrap();
+    let duration = meta["duration"].as_f64().unwrap();
+    let size = [540, 304];
+    let ctx = Context::default();
+    let worker = Worker::new(ctx.clone(), path.clone());
+    let mut received = Vec::new();
+    for t in std::iter::once(0.)
+        .chain((0..20).map(|n| duration * (0.03 + ((n * 37 + 38) % 97) as f64 / 105.)))
+    {
+        worker.cancel();
+        let rx = worker.request(t, duration, None, size, None);
+        let (stamp, img) = rx.recv_timeout(Duration::from_secs(8)).unwrap();
+        assert_eq!(stamp, t);
+        received.push((t, img));
+    }
+    drop(worker);
+    // Force a single forward decode, never seeking or consulting either cache.
+    received.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut reference = Reader::open(&path, size).unwrap();
+    reference.resume = true;
+    for (t, image) in received {
+        let (frames, rx) = mpsc::sync_channel(1);
+        reference
+            .stream(
+                &Job {
+                    index: None,
+                    size,
+                    id: 1,
+                    t,
+                    end: duration,
+                    clock: None,
+                    hint: None,
+                    frames,
+                },
+                &AtomicU64::new(1),
+                &ctx,
+            )
+            .unwrap();
+        let (_, expected) = rx.try_recv().unwrap();
+        assert!(image.pixels == expected.pixels, "frame mismatch at {t} s");
     }
 }

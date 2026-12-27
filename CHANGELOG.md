@@ -7,6 +7,8 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ## v8.0
 
+- Speed up repeated jumps across short Windows videos by keeping recent hardware decoder positions during scrubbing and reusing one GPU readback surface.
+
 - Preserve existing Windows video player defaults when upgrading and register vidcord under Open With.
 - Protect the source video when saving, support batch saves on drives without hard links and retain unsaved files after a save error.
 - Restore lossless trimming after failed imports, capture the last frame at playback end and avoid waiting on decoder shutdown while seeking.
