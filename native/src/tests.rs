@@ -869,3 +869,28 @@ fn timeline_options_stay_open_and_route_shortcuts() {
     );
     assert!(e.panel.is_empty());
 }
+
+#[test]
+fn advanced_mixer_opens_without_changing_the_encoder() {
+    let mut e = Editor::new(Context::default());
+    e.mode = 1;
+    e.prefs.current.advanced_encoder = "hevc_amf".into();
+    for _ in 0..3 {
+        frame(&mut e, vec![]);
+    }
+    click(&mut e, 493., 203.);
+    assert_eq!(e.panel, "Audio mixer");
+    for _ in 0..4 {
+        frame(&mut e, vec![]);
+    }
+    let close = e
+        .app
+        .1
+        .read_response(egui::Id::new("dialog close"))
+        .unwrap()
+        .rect
+        .center();
+    click(&mut e, close.x, close.y);
+    assert!(e.panel.is_empty());
+    assert_eq!(e.prefs.current.advanced_encoder, "hevc_amf");
+}

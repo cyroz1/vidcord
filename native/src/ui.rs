@@ -427,7 +427,7 @@ fn option_switch(ui: &mut Ui, name: &str, enabled: &mut bool) {
     });
     label(
         ui,
-        row,
+        Rect::from_min_max(row.min, row.max - vec2(50., 0.)),
         name,
         14.,
         if response.hovered() { blue(ui) } else { fg(ui) },
@@ -465,7 +465,7 @@ fn hit(ui: &mut Ui, rect: Rect, name: &str) -> Response {
 }
 fn button(ui: &mut Ui, rect: Rect, text: &str, active: bool) -> Response {
     let name = match text {
-        "☷" => "Audio and encoder options",
+        "☷" => "Audio mixer",
         "ℹ" => "Available encoders",
         "◁" => "Remove audio",
         "×" if rect.width() > 32. => "Restore audio",
@@ -925,10 +925,10 @@ impl Editor {
                 input(ui, fps, "FPS", &mut p.advanced_fps, "Off");
                 input(ui, encoder, "Encoder", &mut p.advanced_encoder, "libx264");
                 if button(ui, audio, "☷", false)
-                    .on_hover_text("Audio and encoder options")
+                    .on_hover_text("Audio mixer")
                     .clicked()
                 {
-                    self.panel = "Audio & encoder".into()
+                    self.panel = "Audio mixer".into()
                 }
                 if button(ui, info, "ℹ", false).clicked() {
                     self.encoder_info()
@@ -2129,6 +2129,78 @@ impl Editor {
             }
         }
     }
+    fn audio_mixer(&mut self, ui: &mut Ui) {
+        let prefs = &mut self.prefs.current;
+        option_switch(ui, "Mute audio", &mut prefs.mute);
+        let Some(clip) = self.clips.get_mut(self.index) else {
+            ui.label(
+                RichText::new("Open a video to choose and mix its audio tracks.").color(dim(ui)),
+            );
+            return;
+        };
+        let tracks = clip.data["audio_tracks"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        if tracks.is_empty() {
+            ui.label("This video has no audio tracks.");
+            return;
+        }
+        ui.add_enabled_ui(!prefs.mute, |ui| {
+            option_switch(ui, "Normalize volume", &mut prefs.normalize);
+            if tracks.len() > 1 {
+                ui.add_enabled_ui(clip.tracks.len() > 1, |ui| {
+                    option_switch(ui, "Mix selected tracks into one", &mut prefs.merge);
+                });
+            }
+            ui.separator();
+            ui.label(RichText::new("Audio tracks").strong());
+            ui.label(
+                RichText::new(if prefs.mute {
+                    "Muted in Compress and Advanced. Your selection is saved."
+                } else {
+                    "Preview plays the first selected track."
+                })
+                .color(dim(ui))
+                .size(14.),
+            );
+            for (i, track) in tracks.iter().enumerate() {
+                let mut checked = clip.tracks.contains(&i);
+                let fallback = format!("Track {}", i + 1);
+                let name = track["name"]
+                    .as_str()
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or(&fallback);
+                let codec = track["codec"].as_str().unwrap_or("Audio").to_uppercase();
+                let channels = track["channels"].as_u64().unwrap_or(2);
+                let rate = track["bitrate_kbps"].as_f64().unwrap_or_default();
+                Frame::new()
+                    .fill(bg(ui))
+                    .inner_margin(Margin::symmetric(12, 8))
+                    .corner_radius(8)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = 2.;
+                        option_switch(ui, name, &mut checked);
+                        let mut detail = format!("{codec}  ·  {channels} ch");
+                        if rate > 0. {
+                            detail.push_str(&format!("  ·  {rate:.0} kbps"));
+                        }
+                        ui.label(RichText::new(detail).color(dim(ui)).size(13.));
+                    });
+                if checked != clip.tracks.contains(&i) {
+                    if checked {
+                        clip.tracks.push(i);
+                        clip.tracks.sort_unstable();
+                    } else if clip.tracks.len() == 1 {
+                        prefs.mute = true;
+                    } else {
+                        clip.tracks.retain(|v| *v != i)
+                    }
+                }
+            }
+        });
+    }
     fn encoder_browser(&mut self, ui: &mut Ui, height: f32) {
         let tabs = control_row(ui, 36.);
         for (i, text) in ["In vidcord", "All FFmpeg encoders"].iter().enumerate() {
@@ -2169,7 +2241,10 @@ impl Editor {
                 || name.to_lowercase().contains(&query)
                 || desc.to_lowercase().contains(&query)
         });
-        let hint = if self.all_encoders {
+        let selectable = !self.all_encoders && self.mode == 1;
+        let hint = if selectable {
+            "Select an encoder to use for Advanced export."
+        } else if self.all_encoders {
             "Includes encoders unavailable for export in vidcord."
         } else {
             "Available for video export on this computer."
@@ -2200,7 +2275,9 @@ impl Editor {
                         .strip_prefix(name)
                         .and_then(|s| s.strip_prefix(' '))
                         .unwrap_or(desc);
-                    Frame::new()
+                    let selected = selectable && self.prefs.current.advanced_encoder == name;
+                    let card = Frame::new()
+                        .stroke((1., if selected { blue(ui) } else { bg(ui) }))
                         .fill(bg(ui))
                         .inner_margin(Margin::symmetric(12, 9))
                         .corner_radius(8)
@@ -2210,6 +2287,21 @@ impl Editor {
                             ui.label(RichText::new(name).strong().color(fg(ui)).size(15.));
                             ui.add(Label::new(RichText::new(desc).size(14.).color(dim(ui))).wrap());
                         });
+                    if selectable {
+                        let select = hit(ui, card.response.rect, name);
+                        if select.hovered() {
+                            ui.painter().rect_stroke(
+                                select.rect,
+                                8,
+                                (1., blue(ui)),
+                                StrokeKind::Inside,
+                            );
+                        }
+                        if select.clicked() {
+                            self.prefs.current.advanced_encoder = name.into();
+                            self.panel.clear();
+                        }
+                    }
                 }
             });
     }
@@ -2332,51 +2424,8 @@ impl Editor {
                         .inner
                     });
                 }
-                _ => {
-                    let p = &mut self.prefs.current;
-                    ui.label(RichText::new("Video encoder").strong());
-                    ComboBox::from_id_salt("advanced encoder").width(395.).selected_text(&p.advanced_encoder).show_ui(ui,|ui|{
-                        for (k,title) in &self.encoders {ui.selectable_value(&mut p.advanced_encoder,k.clone(),title);}
-                    });
-                    ui.separator();
-                    ui.horizontal(|ui|{
-                        ui.label(RichText::new("Audio mixer").strong());
-                        ui.with_layout(Layout::right_to_left(Align::Center),|ui|{ui.checkbox(&mut p.mute,"Mute audio");});
-                    });
-                    if let Some(c)=self.clips.get_mut(self.index){
-                        let tracks=c.data["audio_tracks"].as_array().map(Vec::as_slice).unwrap_or_default();
-                        if tracks.is_empty(){ui.label("No audio in this video.");}
-                        else {
-                            if p.mute {ui.label("Muted in Compress and Advanced. Your track choices are saved.");}
-                            else {ui.label("Preview plays the first selected track.");}
-                            ui.add_enabled_ui(!p.mute,|ui|{
-                                ui.horizontal(|ui|{
-                                    ui.checkbox(&mut p.normalize,"Normalize volume");
-                                    ui.add_enabled(c.tracks.len()>1,Checkbox::new(&mut p.merge,"Mix into one track"));
-                                });
-                                for (i,track) in tracks.iter().enumerate(){
-                                    let mut checked=c.tracks.contains(&i);
-                                    let fallback=format!("Track {}",i+1);
-                                    let name=track["name"].as_str().filter(|n|!n.is_empty()).unwrap_or(&fallback);
-                                    let codec=track["codec"].as_str().unwrap_or("Audio").to_uppercase();
-                                    let channels=track["channels"].as_u64().unwrap_or(2);
-                                    let rate=track["bitrate_kbps"].as_f64().unwrap_or_default();
-                                    Frame::new().fill(bg(ui)).inner_margin(9).corner_radius(8).show(ui,|ui|{
-                                        ui.set_min_width(377.);
-                                        if ui.checkbox(&mut checked,name).changed(){
-                                            if checked {c.tracks.push(i);c.tracks.sort_unstable();}
-                                            else if c.tracks.len()==1 {p.mute=true;}
-                                            else {c.tracks.retain(|v| *v!=i)}
-                                        }
-                                        let mut detail=format!("{codec}  ·  {channels} ch");
-                                        if rate>0. {detail.push_str(&format!("  ·  {rate:.0} kbps"));}
-                                        ui.label(RichText::new(detail).color(dim(ui)).size(13.));
-                                    });
-                                }
-                            });
-                        }
-                    }
-                }
+                "Audio mixer" => self.audio_mixer(ui),
+                _ => {}
                 });
             });
         if self.panel == title && modal.should_close() {
