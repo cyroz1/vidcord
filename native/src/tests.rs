@@ -172,6 +172,16 @@ fn native_round_trip() {
     e.seek(1., false);
     e.seek(2., false);
     wait(&mut e, |e| e.preview.last_frame == Some(2.));
+    // Force the portable route, including reuse of its forward-only pipe.
+    let mut portable = e.clips[0].clone();
+    std::sync::Arc::make_mut(&mut portable.data)["pix_fmt"] = json!("unknown");
+    e.preview.reset();
+    for position in [0., 0.1, 0.2, 0.3, 0.4] {
+        e.preview
+            .request(&e.app.1, &portable, position, false, false);
+        wait(&mut e, |e| e.preview.last_frame == Some(position));
+        assert!(!e.preview.hardware)
+    }
     let png = crate::preview::snapshot(&e.clips[0], 1.).unwrap();
     assert_eq!(image::load_from_memory(&png).unwrap().width(), 320);
     for (mode, x, ext) in [

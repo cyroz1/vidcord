@@ -1,8 +1,6 @@
 //! macOS Finder sends an Open Documents Apple event, including on cold starts.
 use crate::events::{AppHandle, Event};
-use objc2::{
-    define_class, msg_send, rc::Retained, sel, DefinedClass, MainThreadMarker, MainThreadOnly,
-};
+use objc2::{define_class, msg_send, rc::Retained, sel, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::NSApplication;
 use objc2_foundation::{NSAppleEventDescriptor, NSAppleEventManager, NSObject, NSString};
 use std::{cell::RefCell, path::PathBuf};

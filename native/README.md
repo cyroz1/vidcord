@@ -3,14 +3,13 @@
 This branch keeps the 8.0 Tauri app and hosted editor intact. The standalone Rust
 editor uses egui, winit and software rendering. It has no WebView, Node or browser
 runtime. Both desktop apps compile the same [probe and encoder discovery](../src-tauri/src/ffmpeg.rs),
-[compression jobs](../src-tauri/src/commands/compression.rs) and GPU detection code.
+[compression jobs](../src-tauri/src/commands/compression.rs) and GPU detection code. They share FFmpeg setup, private report handling and signed release verification too.
 The native shell replaces Tauri command dispatch, asset scopes and progress events
 with [local calls and a channel](src/events.rs). Settings live separately in
 `vidcord-native/settings.json` under the OS configuration directory.
 
 **The prototype is substantially lighter at idle.** The 24-second sample finished
-in about one second on both frontends. Tauri still had lower playback CPU and
-faster seeks to new positions. See [the measurements and reproduction steps](BENCHMARKS.md).
+in about one second on both frontends. Tauri still seeks faster to distant positions. See [the measurements and reproduction steps](BENCHMARKS.md).
 
 ## Run
 
@@ -28,27 +27,67 @@ cargo run --release --locked --manifest-path native/Cargo.toml -- "/path/to/clip
 
 The [native workflow](https://github.com/cyroz1/vidcord/actions/workflows/native.yml?query=branch%3Anative-rust)
 builds standalone executables for the three runner operating systems.
-These are unsigned evaluation binaries. The regular installer and update channel
-continue to use Tauri.
+The macOS artifact includes an ad-hoc signed application bundle for Finder.
+Windows and Linux ship portable executables. These are evaluation builds.
+The official installer and update channel continue to use Tauri.
 
 ## What works
 
 - Drop files or folders, browse, paste file paths, choose the latest recording in
-  Videos, or pass paths on the command line.
+  Videos, or pass paths on the command line. Another launch forwards files
+  to the running editor. A local-only socket authenticates requests using a
+  random key from the per-user configuration directory. Folder imports show
+  scan counts and incomplete results. Up to three probes run concurrently.
 - Compress to one of five size targets. Advanced accepts custom bitrate targets
   through size and duration, resolution, crop, frame rate, encoder, audio track
   selection, merge and normalization.
 - Trim without re-encoding, including keyframe discovery, outward snapping, a
   fit-to-target offer and the existing container fallback. Export GIF or WebP.
-- Reorder a batch by dragging rows or using arrows. Select a row for start/end
-  trims. Monitor progress, cancel and retry failed items.
+- Reorder a batch by dragging rows or using arrows. Start and end trims apply
+  across the queue, scaling proportionally to retain at least one second on
+  clips that long. Monitor progress, cancel and retry failed items. Ask when
+  done uses one folder prompt and preserves existing files.
 - Click the preview to play or pause. Drag the preview or timeline to seek. Use
   **I** and **O** for cut points, **Space** for playback, **,** and **.** for
-  frame steps. Right-click to copy or save a full-resolution PNG. The timeline
+  1/30 s steps. **J** and **K** go to In and Out. **[** and **]** extend
+  the range, **Shift + Left/Right** adjusts the active handle, and **R** or
+  **U** resets the trim. Right-click to copy or save a full-resolution PNG. The timeline
   menu includes snap intervals, zoom and audio. Use the loop button for repeats.
 - Choose Downloads, the source folder, a custom directory or a save dialog after
   encoding. Copy outputs, show the folder or do nothing. Enable close after
   success, save named presets and restore settings across launches.
+- On the first run without a native preferences file the editor reads compatible
+  8.0 settings and presets. Native changes are debounced and flushed on exit.
+- Click the version to check official releases, run system FFmpeg setup, list
+  encoders or register the current executable with Open With on Windows and
+  Linux. Registration is optional and leaves the default player unchanged.
+  The envelope opens the feedback form. Reports include recent log lines,
+  and submission requires an explicit click.
+- The editor sends background notifications and shows Windows taskbar or macOS
+  Dock progress. Windows can stage supported binary video clipboard formats
+  up to 512 MiB. Linux file copies use a separate clipboard-owner process.
+
+## Preview
+
+The [Windows worker](src/preview/mf.rs) opens a Media Foundation source reader
+with a D3D11 device manager. For eligible single-file imports, device creation
+overlaps probing. It verifies DXGI surfaces, handles padded NV12 rows, uses
+sample timestamps for playback and keeps the reader alive across seeks. Short
+forward movements continue decoding the current group of pictures. The editor
+reads back pixels and converts them at preview resolution on the CPU.
+
+The [portable path](src/preview.rs) handles unavailable devices and unsupported
+sources. macOS and Linux ask FFmpeg to select hardware automatically for
+playback and forward scrubs. A forward drag can reuse its rawvideo pipe until
+750 ms of inactivity. Long or backward misses start a new FFmpeg process.
+Set `VIDCORD_SOFTWARE_PREVIEW=1` before launch to disable accelerated preview.
+This leaves export encoder selection unchanged.
+
+Both paths cache up to 24 preview frames, including samples from playback,
+with at most one queued frame per request. Replacing a clip clears the cache.
+During a drag, the UI lets the current decode finish before asking for the
+latest position. Releasing the pointer supersedes any outstanding request.
+Full-resolution PNG capture and exports always read the source video.
 
 ## Side-by-side Windows screenshots
 
@@ -78,21 +117,18 @@ The software layout tests cover 100%, 125%, 150% and 200% scale factors.
   unit. Tauri reflows individual controls. Only Windows screenshots were
   compared. The native focus order, screen-reader support and monitor changes
   need a separate accessibility and scaling pass.
-- [Preview](src/preview.rs) requests bounded RGBA frames from system FFmpeg.
-  The player uses elapsed time and nominal FPS, capped at 60. FFplay audio runs
-  independently. Audio synchronization, variable-frame-rate stepping, reverse
-  shuttle and color management do not have HTML-player parity. J jumps back
-  one second. K pauses and L resumes. There is no hardware preview guarantee.
-- The native queue scrolls instead of paging. Import probes are sequential,
-  and folder scans lack the Tauri progress and partial-result summary.
-  Clipboard import supports file lists. Binary clipboard staging, platform
-  clipboard persistence after exit and selecting an individual file in the
-  OS file manager are incomplete.
-- Presets use an independent schema. Native settings save on normal exit.
-  Feedback opens email. The update client, installer flows, OS associations,
-  single-instance forwarding, notifications, taskbar/Dock progress, in-app
-  report collection and FFmpeg installer are still Tauri-only. Do not treat
-  this as a drop-in production replacement.
+- Persistent D3D11 decoding targets Windows 8-bit 4:2:0 clips. FFplay runs
+  independently. Precise A/V synchronization, HDR color management and
+  variable-frame-rate stepping need further work. Playback is capped at 60 fps.
+  The portable path uses nominal frame rate. Hardware availability and timing
+  on macOS and Linux have not been measured.
+- Updates are checked manually. The verified installer installs the official
+  Tauri release. Native builds have no separate signed update feed. Settings
+  migration is one-way. Clipboard binary staging is Windows-only.
+- The queue and dialogs use native widgets and differ visually from the React
+  controls. File reveal selects the first saved item. OS permission prompts,
+  notification activation, clipboard retention, Finder and Open With behavior
+  require interactive verification on each desktop.
 
 ## Verify
 

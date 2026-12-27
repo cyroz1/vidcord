@@ -7,7 +7,10 @@ use std::{
     collections::VecDeque,
     io::Read,
     process::{Child, Command, Stdio},
-    sync::mpsc::{self, Receiver},
+    sync::{
+        mpsc::{self, Receiver},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 
@@ -38,15 +41,29 @@ impl Drop for Process {
     }
 }
 struct Session {
-    _decoder: Option<Process>,
+    _decoder: Option<Arc<Process>>,
     audible: bool,
     _audio: Option<Process>,
     frames: Receiver<(f64, ColorImage)>,
     received: bool,
 }
+type FrameSender = mpsc::SyncSender<(f64, ColorImage)>;
+struct Advance {
+    skip: usize,
+    time: f64,
+    send: FrameSender,
+}
+struct Forward {
+    decoder: Arc<Process>,
+    requests: mpsc::SyncSender<Advance>,
+    frame: i64,
+    expires: Instant,
+}
+const KEEP_ALIVE: Duration = Duration::from_millis(750);
 #[derive(Default)]
 pub struct Preview {
     session: Option<Session>,
+    forward: Option<Forward>,
     #[cfg(windows)]
     worker: Option<mf::Worker>,
     #[cfg(windows)]
@@ -90,6 +107,7 @@ impl Preview {
     }
     pub fn stop(&mut self) {
         self.session = None;
+        self.forward = None;
         #[cfg(windows)]
         if let Some(w) = &self.worker {
             w.cancel()
@@ -115,6 +133,13 @@ impl Preview {
         }
     }
     pub fn poll(&mut self, ctx: &Context, clip: &Clip) {
+        if self
+            .forward
+            .as_ref()
+            .is_some_and(|f| Instant::now() >= f.expires)
+        {
+            self.forward = None;
+        }
         let Some(s) = &mut self.session else { return };
         match s.frames.try_recv() {
             Ok((t, image)) => {
@@ -152,6 +177,8 @@ impl Preview {
         }
     }
     pub fn request(&mut self, ctx: &Context, c: &Clip, time: f64, play: bool, audible: bool) {
+        let forward = self.forward.take();
+        let previous = self.at;
         self.stop();
         self.error = false;
         let t = time.clamp(0., (c.duration - 1. / c.fps()).max(0.));
@@ -162,6 +189,7 @@ impl Preview {
                 let entry = self.cache.remove(i).unwrap();
                 self.show(ctx, t, entry.1.clone());
                 self.cache.push_back(entry);
+                self.forward = forward;
                 return;
             }
         }
@@ -218,9 +246,38 @@ impl Preview {
             ctx.request_repaint();
             return;
         }
+        // On non-MF clips retain the rawvideo pipe during a forward drag.
+        // Backpressure stops decoding between requests. A short idle timeout
+        // releases FFmpeg even if the pointer never sends another event.
+        let advancing =
+            !play && t > previous && t - previous <= 0.45 && (1.0..=60.).contains(&c.fps());
+        let key = frame_key(t, fps);
+        if let Some(mut f) = forward.filter(|f| {
+            advancing && f.frame < key && key - f.frame <= 28 && f.expires > Instant::now()
+        }) {
+            let (send, frames) = mpsc::sync_channel(1);
+            let step = Advance {
+                skip: (key - f.frame) as usize,
+                time: t,
+                send,
+            };
+            if f.requests.try_send(step).is_ok() {
+                f.frame = key;
+                f.expires = Instant::now() + KEEP_ALIVE;
+                self.session = Some(Session {
+                    _decoder: Some(f.decoder.clone()),
+                    _audio: None,
+                    frames,
+                    audible,
+                    received: false,
+                });
+                self.forward = Some(f);
+                return;
+            }
+        }
         let mut decoder = command("ffmpeg");
         #[cfg(not(windows))]
-        if play && std::env::var_os("VIDCORD_SOFTWARE_PREVIEW").is_none() {
+        if (play || advancing) && std::env::var_os("VIDCORD_SOFTWARE_PREVIEW").is_none() {
             decoder.args(["-hwaccel", "auto"]);
         }
         decoder
@@ -245,6 +302,8 @@ impl Preview {
             ]);
         if play {
             decoder.args(["-t", &duration.to_string(), "-r", &fps.to_string()]);
+        } else if advancing {
+            decoder.args(["-r", &fps.to_string()]);
         } else {
             decoder.args(["-frames:v", "1"]);
         }
@@ -259,6 +318,47 @@ impl Preview {
             return;
         };
         let mut pipe = child.stdout.take().unwrap();
+        if advancing {
+            let decoder = Arc::new(Process(child));
+            let (requests, steps) = mpsc::sync_channel::<Advance>(1);
+            let (send, frames) = mpsc::sync_channel(1);
+            let _ = requests.send(Advance {
+                skip: 1,
+                time: t,
+                send,
+            });
+            let wake = ctx.clone();
+            std::thread::spawn(move || {
+                let mut bytes = vec![0; size[0] * size[1] * 4];
+                'next: while let Ok(step) = steps.recv_timeout(KEEP_ALIVE) {
+                    for _ in 0..step.skip {
+                        if pipe.read_exact(&mut bytes).is_err() {
+                            break 'next;
+                        }
+                    }
+                    let _ = step
+                        .send
+                        .send((step.time, ColorImage::from_rgba_premultiplied(size, &bytes)));
+                    wake.request_repaint();
+                }
+                drop(steps);
+                wake.request_repaint();
+            });
+            self.forward = Some(Forward {
+                requests,
+                frame: key,
+                decoder: decoder.clone(),
+                expires: Instant::now() + KEEP_ALIVE,
+            });
+            self.session = Some(Session {
+                _decoder: Some(decoder),
+                _audio: None,
+                frames,
+                audible,
+                received: false,
+            });
+            return;
+        }
 
         let (tx, rx) = mpsc::sync_channel(1);
         let ctx = ctx.clone();
@@ -286,7 +386,7 @@ impl Preview {
             ctx.request_repaint();
         });
         self.session = Some(Session {
-            _decoder: Some(Process(child)),
+            _decoder: Some(Arc::new(Process(child))),
             audible,
             _audio: audio(),
             frames: rx,

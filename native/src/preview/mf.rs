@@ -1,9 +1,6 @@
 //! All COM objects live on the decoder thread. The UI only exchanges owned frames.
 use super::*;
-use std::sync::{
-    atomic::{AtomicU64, Ordering},
-    Arc,
-};
+use std::sync::atomic::{AtomicU64, Ordering};
 use windows::{
     core::{Interface, Result, GUID, HSTRING},
     Win32::{
@@ -93,9 +90,8 @@ impl Reader {
             {
                 return Err(windows::Win32::Foundation::E_FAIL.into());
             }
-            let hd = fmt
-                .GetUINT32(&MF_MT_YUV_MATRIX)
-                .map_or(height >= 720, |v| v == 1);
+            // For an unspecified matrix match the FFmpeg snapshot path (BT.601).
+            let hd = fmt.GetUINT32(&MF_MT_YUV_MATRIX).is_ok_and(|v| v == 1);
             Ok(Self {
                 source,
                 pixels: vec![0; width * height * 3 / 2],
@@ -339,6 +335,44 @@ fn hardware_fixture() {
                 &Context::default(),
             )
             .unwrap();
-        assert_eq!(rx.try_recv().unwrap().0, t);
+        let (time, image) = rx.try_recv().unwrap();
+        assert_eq!(time, t);
+        let reference = command("ffmpeg")
+            .args(["-ss", &t.to_string(), "-i"])
+            .arg(&path)
+            .args([
+                "-map",
+                "0:V:0",
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale=540:304:flags=neighbor",
+                "-pix_fmt",
+                "rgb24",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            ])
+            .stdout(Stdio::piped())
+            .output()
+            .unwrap();
+        assert!(reference.status.success());
+        assert_eq!(reference.stdout.len(), image.pixels.len() * 3);
+        let diff = image
+            .pixels
+            .iter()
+            .zip(reference.stdout.as_chunks::<3>().0)
+            .map(|(pixel, rgb)| {
+                pixel.r().abs_diff(rgb[0]) as u64
+                    + pixel.g().abs_diff(rgb[1]) as u64
+                    + pixel.b().abs_diff(rgb[2]) as u64
+            })
+            .sum::<u64>() as f64
+            / reference.stdout.len() as f64;
+        eprintln!("frame {time}, mean absolute channel difference {diff:.2}");
+        assert!(
+            diff < 5.,
+            "GPU preview differs from FFmpeg at {time} seconds"
+        );
     }
 }

@@ -1,77 +1,85 @@
 # Windows comparison with Tauri 8.0
 
-**Switching frontends saved about 360 MiB at idle on this PC. It did not
-shorten the measured export workflow.** For an app already running, the
-three-trial median was 1.009 s for Tauri and 1.041 s for Rust. The native
-frontend reached the export request sooner. Most elapsed time went to the
-same external encoder.
+**The persistent decoder reduced native playback CPU by 48% and cut median
+latency for varied seeks from 75.8 to 53.0 ms.** The native median was 1.38 ms for cached targets
+and 3.00 ms for short forward steps. Tauri still handled distant jumps
+faster. Changing the frontend did not speed up the measured export.
 
 ## Measurements
 
 Windows 11 Pro, Ryzen 7 7800X3D, 16 logical processors, Radeon RX 7900 GRE,
-125% display scaling, FFmpeg 9.0.2. The comparison uses instrumented release
-builds from Tauri `9eb0f6b` and native `aaeff6b`. The source is a generated
-24-second 1920 × 1080 H.264 clip at 30 fps with a two-second GOP and AAC.
-All results are local observations. The numbers do not predict other GPUs,
-4K recordings, battery use or other operating systems.
+125% scaling, FFmpeg 9.0.2. All three runs used instrumented release builds
+on the same PC. The Tauri client is the 8.0 app on this branch. The two Rust
+runs used the same executable with D3D11 enabled or disabled. Both used egui
+software rendering. The source was a synthetic 24-second 1080p30 H.264 clip
+with a two-second GOP and AAC. Other codecs, frame rates, hardware and OSes
+can behave differently.
 
-| Observation                               |                    Tauri 8.0 |     Rust software renderer |
-| ----------------------------------------- | ---------------------------: | -------------------------: |
-| Launch to frontend readiness, median of 5 |                       309 ms |                      35 ms |
-| Settled idle working set                  |                    391.5 MiB |                   30.7 MiB |
-| Idle CPU, sampled                         |                        0.00% |                      0.00% |
-| Import to first preview frame available   |                       161 ms |                      97 ms |
-| Paused after first preview                |                    512.1 MiB |                   33.8 MiB |
-| Play to first frame                       |                        91 ms |                      53 ms |
-| Playback working set                      |                      504 MiB |                  156.5 MiB |
-| Playback CPU, share of all cores          |                        0.17% |                      1.18% |
-| 8 seconds of playback                     | 239 frames, 0 reported drops | 240 frames delivered to UI |
-| Repeated seek, 20 alternating positions   |                      12.7 ms |                     1.3 ms |
-| Fresh seek, 20 distinct positions         |                       8.0 ms |                    76.9 ms |
-| Import to encode request, median of 3     |                        71 ms |                      51 ms |
-| First export peak sampled working set     |                    737.9 MiB |                  249.8 MiB |
-| First export CPU, share of all cores      |                        42.2% |                      48.1% |
-| Import to finished video, median of 3     |                     1,009 ms |                   1,041 ms |
+| Measurement | Tauri 8.0 | Native software decode | Native D3D11 |
+| --- | ---: | ---: | ---: |
+| Startup readiness, median of five | 346 ms | Same executable | 37 ms |
+| Idle working set | 391.4 MiB | 33.1 MiB | 33.0 MiB |
+| Idle CPU, sampled | 0.00% | 0.00% | 0.00% |
+| Import to first preview | 282 ms | 96.4 ms | 98.0 ms |
+| Paused after import | 507.9 MiB | 35.5 MiB | 83.2 MiB |
+| Play to first frame | 80.9 ms | 54.7 ms | 8.5 ms |
+| Playback working set | 503.6 MiB | 172.1 MiB | 163.6 MiB |
+| Playback CPU, share of all cores | 0.529% | 1.354% | 0.702% |
+| Eight seconds of playback | 239 frames, 0 reported drops | 240 delivered | 241 delivered |
+| Repeated seeks, median of 20 | 14.45 ms | 1.34 ms | 1.38 ms |
+| Varied positions, median of 20 | 8.5 ms | 75.8 ms | 53.0 ms |
+| Forward steps, median of 20 | Unmeasured | 1.47 ms | 3.00 ms |
+| Import to encode request, median of three | 73 ms | 51.5 ms | 47.3 ms |
+| Import to saved file, median of three | 1.002 s | 1.040 s | 1.046 s |
 
-### What the timers count
+### Workflow and output verification
 
-- Startup uses fresh test profiles on a running OS. Tauri times from launch
-  to an external driver finding the export button (334, 344, 307, 308, 309 ms).
-  Rust times from launch to the first egui callback (36, 35, 30, 29, 35 ms).
-  These are readiness proxies with different instrumentation and polling costs.
-  Neither measures the exact moment pixels reached the display. Other Tauri
-  launches during screenshot collection exceeded 1.4 seconds.
-- Working set includes child processes, including WebView2, FFmpeg, FFprobe
-  and FFplay when active. Shared pages can be counted more than once. CPU uses
-  process CPU-time deltas divided by elapsed time and 16 processors. Sampling
-  every 80–100 ms misses some short-lived processes and peaks. Idle values can
-  round to zero. The Tauri idle window began 6.5 seconds after readiness to
-  exclude encoder discovery. Native used the interval from 2.2 to 4 seconds.
-- Tauri measures HTML video readiness and the first video frame callback.
-  Native measures a decoded frame arriving at the UI texture. The native count
-  cannot establish compositor drops. FFplay ran with an SDL dummy audio sink
-  during the timed native run. This comparison does not establish A/V sync.
-- The seek test requests single positions, alternating 28% and 72%, then 20
-  varied positions. It excludes pointer travel. Tauri waits for a non-seeking
-  video with current data within 150 ms of the requested media time on an
-  animation frame. Native waits for the requested texture update. These differ
-  from the continuous drag procedure in [the 8.0 audit](../docs/PERFORMANCE-8.0.md).
-  Native keeps up to 16 frames per selected clip. Its first two requests took
-  71 and 84 ms. Uncached requests launch a decoder and seek from an earlier
-  keyframe. Six decoder threads on fresh seeks reduced the earlier three-thread
-  median of 89 ms. Playback still uses three threads.
-- The workflow starts at an Open With launch into the running Tauri app, or
-  direct import dispatch in the running native process. Native does not have
-  second-instance forwarding. Both begin exporting as soon as the new file can
-  be exported and stop at UI completion. No manual editing, file picker,
-  clipboard action or explicit wait for playback is included. Launch time is
-  excluded. Each trial uses a new local input path.
-- Compress used the 20 MB / 480p preset, automatic H.264 AMF, no crop, source
-  FPS and no normalization. Tauri took 1,021 / 1,009 / 996 ms. Native took
-  1,041 / 1,029 / 1,052 ms. All six files were 18,951,873 bytes and FFprobe
-  found 720 video frames at 854 × 480 and AAC audio. Matching size and stream
-  properties do not establish byte identity. Three runs are insufficient to
-  attribute a 32 ms difference to either UI.
+With the app already running, the harness imported a new local path and
+requested the 20 MB / 480p preset as soon as the editor allowed export. Tauri
+used a second Open With launch. The native harness dispatched import directly.
+The timer ended at UI completion. Picker interaction, manual editing, clipboard
+actions and startup are excluded. All runs used automatic H.264 AMF, original
+frame rate, no crop and no normalization.
+
+| Import to finished, ms | Run 1 | Run 2 | Run 3 |
+| --- | ---: | ---: | ---: |
+| Tauri | 1086 | 981 | 1002 |
+| Native software decode | 1040 | 1046 | 1036 |
+| Native D3D11 | 1049 | 1032 | 1046 |
+
+All nine files were 18,951,873 bytes. FFprobe reported 720 frames at 854 × 480
+and AAC audio. This verifies stream properties and size. Three trials are too
+few to attribute a 44 ms gap to either UI. The same external encoder accounts
+for most elapsed time.
+
+### Interpretation
+
+- Startup uses fresh profiles on a running OS. Tauri times until Selenium finds
+  the export control (346, 346, 347, 347, 310 ms). Native times until the
+  initial UI callback (40, 37, 37, 37, 32 ms). Neither is a display paint timer.
+- Working set includes child processes and can count shared pages twice.
+  CPU sampling divides process CPU-time deltas by elapsed time and 16 processors.
+  Sampling at roughly 80–100 ms can miss peaks and short-lived processes.
+  Tauri idle sampling starts after discovery at 6.5 seconds. Native uses 2.2–4 s.
+- Preview, playback and resource figures use one timed sequence per configuration.
+  The previous [pre-decoder comparison](https://github.com/cyroz1/vidcord/blob/1119d73/native/BENCHMARKS.md)
+  measured Tauri preview at 161 ms and playback CPU at 0.17%. Individual runs
+  vary. The native timing uses texture delivery, which can include the initial
+  frame at time zero. Tauri uses HTML readiness and the first frame callback.
+  Delivery counts cannot detect compositor drops. FFplay used an SDL dummy sink.
+  These tests do not measure audible synchronization.
+- The repeated series alternates 28% and 72% of the clip. The varied series uses
+  20 distinct positions, including a possible cached playback sample. These
+  are discrete seeks spaced by 120 ms, excluding pointer travel. Tauri waits
+  for non-seeking current data within 150 ms of target on an animation frame.
+  Native waits for the requested texture. Individual D3D11 jumps reached 119 ms.
+  A third series advances 100 ms per request. The portable path can read ahead
+  in the rawvideo pipe. The earlier per-request FFmpeg implementation took
+  77.2 ms on the same forward sequence.
+- The D3D11 run verified DXGI surfaces for preview and playback. A separate
+  hardware test compared frames at 0, 6.72, 17.28 and 0.5 seconds with FFmpeg
+  RGB samples. Mean absolute channel differences ranged from 2.22 to 2.39
+  out of 255. The GPU reader holds extra memory while paused to support reuse.
 
 ## Renderer decision
 
@@ -85,7 +93,7 @@ covers these two implementations only.
 | egui software + softbuffer |   43 ms |         31.5 MiB |            122.3 MiB |        1.18% |       1.35 ms |
 | eframe + OpenGL            |  164 ms |        143.7 MiB |            254.4 MiB |        1.41% |       0.77 ms |
 
-The uninstrumented Windows native executable is about 7.4 MiB. The earlier
+The uninstrumented Windows native executable is 11,888,128 bytes (11.3 MiB). The earlier
 Tauri 8.0 executable was 5,948,928 bytes and uses a separately installed
 WebView2 runtime. Neither binary includes FFmpeg.
 
@@ -109,6 +117,12 @@ cargo build --manifest-path native/Cargo.toml --release --locked --features e2e
 python native/startup.py native/target/release/vidcord-native.exe
 $env:SDL_AUDIODRIVER = "dummy"
 python native/bench.py native/target/release/vidcord-native.exe audit1080.mp4
+$env:VIDCORD_SOFTWARE_PREVIEW = "1"
+python native/bench.py native/target/release/vidcord-native.exe audit1080.mp4
+Remove-Item Env:VIDCORD_SOFTWARE_PREVIEW
+$env:VIDCORD_GPU_FIXTURE = (Resolve-Path audit1080.mp4).Path
+cargo test --manifest-path native/Cargo.toml --release --locked --features e2e hardware_fixture -- --ignored --nocapture
+# Optional OpenGL renderer comparison
 cargo build --manifest-path native/Cargo.toml --release --locked --features e2e,glow
 python native/bench.py native/target/release/vidcord-native.exe audit1080.mp4
 ```
