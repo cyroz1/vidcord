@@ -4143,10 +4143,20 @@ dependencies = [
  "tokio",
  "ttf-parser",
  "url",
+ "vidcord-renderer",
  "windows 0.62.2",
  "windows-sys 0.61.2",
  "winit",
  "zbus",
+]
+
+[[package]]
+name = "vidcord-renderer"
+version = "0.0.3"
+dependencies = [
+ "constify",
+ "egui",
+ "strength_reduce",
 ]
 
 [[package]]

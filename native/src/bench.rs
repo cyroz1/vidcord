@@ -82,7 +82,51 @@ impl Bench {
         self.stage = 5;
         e.app.1.request_repaint()
     }
+    #[cfg(not(feature = "glow"))]
+    pub fn presented(&mut self, e: &mut Editor) {
+        if self.stage == 20 {
+            self.log("window", 0);
+            self.stage = 21;
+        }
+        if self.stage == 21 && e.preview.texture.is_some() && e.ready() {
+            let encoder = &e.prefs.current.encoder;
+            let hardware = if encoder.is_empty() {
+                e.auto != "libx264"
+            } else {
+                encoder != "libx264"
+            };
+            self.log("first_frame", usize::from(hardware));
+            self.stage = 22;
+            e.export();
+            e.app.1.request_repaint();
+        }
+    }
+
     pub fn tick(&mut self, e: &mut Editor) {
+        #[cfg(not(feature = "glow"))]
+        if self.stage == 0 && std::env::var_os("VIDCORD_BENCH_FLOW").is_some() {
+            e.prefs.current = crate::media::Profile {
+                destination: 3,
+                action: 2,
+                folder: self.dir.clone(),
+                encoder: std::env::var("VIDCORD_BENCH_ENCODER").unwrap_or_default(),
+                ..Default::default()
+            };
+            e.mode = 0;
+            self.stage = 20;
+        }
+        if self.stage == 22 && !e.busy {
+            assert!(
+                e.notice
+                    .as_ref()
+                    .is_some_and(|(s, _)| s.starts_with("Saved ")),
+                "export failed: {:?}",
+                e.notice
+            );
+            self.log("finished", 0);
+            self.stage = 23;
+            e.app.1.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         match self.stage {
             0 => {
                 self.log("ready", 0);

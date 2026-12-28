@@ -1873,12 +1873,62 @@ fn should_preflight_standard_size(
     target_bytes: Option<u64>,
     clip_duration: f64,
 ) -> bool {
-    target_bytes.is_some()
-        && !opts.gif_mode
+    let Some(target) = target_bytes else {
+        return false;
+    };
+    // When already capped at source rate, a sample cannot increase quality.
+    // Skip the extra encode if even the full video budget plus a two-second
+    // VBV burst and all AAC tracks leave at least a quarter of the target free.
+    // The real output still goes through all size checks and adaptive retries.
+    if opts.source_video_bitrate_k == Some(opts.video_bitrate_k) {
+        let tracks = if opts.remove_audio {
+            0
+        } else if should_merge_audio(opts) {
+            1
+        } else {
+            opts.audio_track_indices.as_ref().map_or(1, Vec::len)
+        };
+        let video = opts.video_bitrate_k as f64 * (clip_duration + 2.);
+        let audio = tracks as f64 * 128. * clip_duration;
+        if (video + audio) * 125. <= target as f64 * 0.75 {
+            return false;
+        }
+    }
+    !opts.gif_mode
         && !opts.lossless_trim
-        && clip_duration >= SIZE_PREFLIGHT_MIN_DURATION_SECONDS
+        && (clip_duration >= SIZE_PREFLIGHT_MIN_DURATION_SECONDS
+            || short_high_rate_sample(opts, clip_duration))
         && preflight_sample_seconds(clip_duration)
             <= clip_duration * SIZE_PREFLIGHT_MAX_SAMPLE_SHARE
+}
+
+// Only pay for a short sample on expensive, highly compressed x264 jobs.
+// A source at least eight times the requested video rate has as many bits
+// in the sample window as the entire output budget. Ordinary short clips
+// keep their single-pass path.
+fn short_high_rate_sample(opts: &CompressOptions, duration: f64) -> bool {
+    opts.encoder == "libx264"
+        && duration >= 8.
+        && opts
+            .output_fps
+            .or(opts.source_fps)
+            .is_some_and(|fps| fps * duration >= 600.)
+        && opts
+            .source_video_bitrate_k
+            .is_some_and(|source| u64::from(source) >= 8 * u64::from(opts.video_bitrate_k))
+}
+
+// A short x264 sample includes the startup burst. Extrapolating that burst
+// across the entire clip would overcorrect and lose detail. Reserve only
+// the measured excess bytes once, capped at 2% of the initial rate.
+fn sample_bitrate(current: u32, target: u64, projected: u64, duration: f64) -> u32 {
+    if duration >= SIZE_PREFLIGHT_MIN_DURATION_SECONDS {
+        return adaptive_bitrate_for_oversize(current, target, projected);
+    }
+    let excess =
+        projected.saturating_sub(target) as f64 * preflight_sample_seconds(duration) / duration;
+    let adjustment = (excess / target as f64).min(0.02);
+    ((current as f64 * (1. - adjustment)).ceil() as u32).max(100)
 }
 
 // Some replay recordings report the timestamp clock (e.g. 1 MHz) as
@@ -3473,17 +3523,19 @@ async fn run_batch_item(
             Ok(Some(projected_bytes)) => {
                 let target_bytes = target_bytes.expect("preflight requires a target size");
                 if projected_bytes > target_bytes {
-                    let next_bitrate = adaptive_bitrate_for_oversize(
+                    let next_bitrate = sample_bitrate(
                         attempt.video_bitrate_k,
                         target_bytes,
                         projected_bytes,
+                        clip_duration,
                     );
                     if next_bitrate < attempt.video_bitrate_k {
                         attempt.video_bitrate_k = next_bitrate;
                         attempt.status =
                             format!("Compressing at {next_bitrate} kbps after size estimate...");
                     }
-                } else if (projected_bytes as f64) < target_bytes as f64 * UNDERFILL_RETRY_THRESHOLD
+                } else if clip_duration >= SIZE_PREFLIGHT_MIN_DURATION_SECONDS
+                    && (projected_bytes as f64) < target_bytes as f64 * UNDERFILL_RETRY_THRESHOLD
                 {
                     let next_bitrate = adaptive_bitrate_for_underfill(
                         attempt.video_bitrate_k,
@@ -4301,17 +4353,19 @@ pub async fn compress_video(app: AppHandle, opts: CompressOptions) -> Result<Str
             Ok(Some(projected_bytes)) => {
                 let target_bytes = target_bytes.expect("preflight requires a target size");
                 if projected_bytes > target_bytes {
-                    let next_bitrate = adaptive_bitrate_for_oversize(
+                    let next_bitrate = sample_bitrate(
                         attempt.video_bitrate_k,
                         target_bytes,
                         projected_bytes,
+                        clip_duration,
                     );
                     if next_bitrate < attempt.video_bitrate_k {
                         attempt.video_bitrate_k = next_bitrate;
                         attempt.status =
                             format!("Compressing at {next_bitrate} kbps after size estimate...");
                     }
-                } else if (projected_bytes as f64) < target_bytes as f64 * UNDERFILL_RETRY_THRESHOLD
+                } else if clip_duration >= SIZE_PREFLIGHT_MIN_DURATION_SECONDS
+                    && (projected_bytes as f64) < target_bytes as f64 * UNDERFILL_RETRY_THRESHOLD
                 {
                     let next_bitrate = adaptive_bitrate_for_underfill(
                         attempt.video_bitrate_k,
@@ -5257,6 +5311,58 @@ mod tests {
     #[test]
     fn max_volume_parser_rejects_missing_reports() {
         assert!(parse_max_volume_db(b"mean_volume: -20.0 dB\n").is_err());
+    }
+
+    #[test]
+    fn short_sample_only_reserves_one_burst_on_heavy_compression() {
+        let mut opts = retry_test_options("libx264", Some(20.));
+        opts.source_fps = Some(60.);
+        opts.source_video_bitrate_k = Some(9000);
+        assert!(should_preflight_standard_size(
+            &opts,
+            Some(20 * 1024 * 1024),
+            12.
+        ));
+        assert!(!should_preflight_standard_size(
+            &opts,
+            Some(20 * 1024 * 1024),
+            8.
+        ));
+        opts.output_fps = Some(30.);
+        assert!(!should_preflight_standard_size(
+            &opts,
+            Some(20 * 1024 * 1024),
+            12.
+        ));
+        opts.output_fps = None;
+        opts.source_video_bitrate_k = Some(1000);
+        assert!(!should_preflight_standard_size(
+            &opts,
+            Some(20 * 1024 * 1024),
+            12.
+        ));
+        assert_eq!(sample_bitrate(10000, 1000, 1080, 12.), 9900);
+        assert_eq!(sample_bitrate(10000, 1000, 1500, 12.), 9800);
+        assert_eq!(
+            sample_bitrate(10000, 1000, 1500, 60.),
+            adaptive_bitrate_for_oversize(10000, 1000, 1500)
+        );
+    }
+
+    #[test]
+    fn source_capped_preflight_counts_audio_and_keeps_tight_targets() {
+        let mut opts = retry_test_options("libx264", Some(8.));
+        let target = Some(8 * 1024 * 1024);
+        assert!(should_preflight_standard_size(&opts, target, 40.));
+        opts.source_video_bitrate_k = Some(opts.video_bitrate_k);
+        assert!(!should_preflight_standard_size(&opts, target, 40.));
+        assert!(should_preflight_standard_size(&opts, target, 60.));
+        opts.audio_track_indices = Some(vec![0, 1, 2, 3]);
+        assert!(should_preflight_standard_size(&opts, target, 40.));
+        opts.audio_merge_tracks = Some(true);
+        assert!(!should_preflight_standard_size(&opts, target, 40.));
+        opts.source_video_bitrate_k = Some(opts.video_bitrate_k + 1);
+        assert!(should_preflight_standard_size(&opts, target, 40.));
     }
 
     #[test]

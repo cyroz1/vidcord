@@ -44,16 +44,21 @@ fn mac_face(bold: bool) -> Option<FontData> {
     } else {
         "HelveticaNeue"
     };
-    if let Ok(bytes) = std::fs::read("/System/Library/Fonts/HelveticaNeue.ttc") {
-        for index in 0..fonts_in_collection(&bytes).unwrap_or(1) {
-            let Ok(face) = Face::parse(&bytes, index) else {
+    // Regular and medium are indices in the same 4 MB collection. Share the
+    // backing bytes for the lifetime of the editor, including DPI changes.
+    static COLLECTION: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    if let Some(bytes) =
+        COLLECTION.get_or_init(|| std::fs::read("/System/Library/Fonts/HelveticaNeue.ttc").ok())
+    {
+        for index in 0..fonts_in_collection(bytes).unwrap_or(1) {
+            let Ok(face) = Face::parse(bytes, index) else {
                 continue;
             };
             if face.names().into_iter().any(|n| {
                 n.name_id == name_id::POST_SCRIPT_NAME
                     && (n.name == name.as_bytes() || n.to_string().as_deref() == Some(name))
             }) {
-                let mut data = FontData::from_owned(bytes);
+                let mut data = FontData::from_static(bytes);
                 data.index = index;
                 return Some(data);
             }
@@ -1054,7 +1059,11 @@ impl Editor {
 
         let start = c.start;
         let end = c.end;
-        ui.painter().rect_filled(area, 13, C::BLACK);
+        // Give the preview background its own mesh. A button change above
+        // the video should not invalidate a video-sized cached primitive.
+        ui.painter()
+            .with_clip_rect(area.expand(3.))
+            .rect_filled(area, 13, C::BLACK);
         if let Some(tex) = &self.preview.texture {
             let sz = tex.size_vec2();
             let size = sz * (area.width() / sz.x).min(area.height() / sz.y);
@@ -1099,7 +1108,17 @@ impl Editor {
         }
         // Mask the composited video, crop tint and guides at the outer frame.
         // A rectangular scissor alone leaves square corners on software renderers.
+        static ARC: std::sync::OnceLock<[Vec2; 13]> = std::sync::OnceLock::new();
+        let arc = ARC.get_or_init(|| {
+            std::array::from_fn(|n| {
+                let (sin, cos) = (std::f32::consts::FRAC_PI_2 * n as f32 / 12.).sin_cos();
+                vec2(1. - cos, 1. - sin) * 13.
+            })
+        });
         let mut mask = Mesh::default();
+        mask.vertices.reserve(56);
+        mask.indices.reserve(144);
+        let background = bg(ui);
         for (corner, dx, dy) in [
             (area.left_top(), 1., 1.),
             (area.right_top(), -1., 1.),
@@ -1107,13 +1126,10 @@ impl Editor {
             (area.right_bottom(), -1., -1.),
         ] {
             let base = mask.vertices.len() as u32;
-            mask.colored_vertex(corner, bg(ui));
-            for n in 0..=12 {
-                let (sin, cos) = (std::f32::consts::FRAC_PI_2 * n as f32 / 12.).sin_cos();
-                mask.colored_vertex(
-                    corner + vec2(dx * (1. - cos), dy * (1. - sin)) * 13.,
-                    bg(ui),
-                );
+            mask.colored_vertex(corner, background);
+            for (n, delta) in arc.iter().enumerate() {
+                mask.colored_vertex(corner + vec2(dx * delta.x, dy * delta.y), background);
+                let n = n as u32;
                 if n > 0 {
                     mask.add_triangle(base, base + n, base + n + 1);
                 }
@@ -1599,6 +1615,8 @@ impl Editor {
         if d <= 0. {
             return;
         }
+        // The moving playhead is independent of the trim handles and track.
+        let p = p.with_clip_rect(bar.expand2(vec2(10., 26.)));
         p.vline(px(at), y + 75.0..=y + 115., Stroke::new(2.0_f32, fg(ui)));
         p.add(Shape::convex_polygon(
             vec![

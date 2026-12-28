@@ -29,13 +29,11 @@ struct View {
     renderer: EguiSoftwareRender,
     first: bool,
 }
-#[cfg(windows)]
 struct Startup {
     ctx: Context,
     worker: std::thread::JoinHandle<(Editor, egui::FontDefinitions)>,
 }
 struct App {
-    #[cfg(windows)]
     startup: Option<Startup>,
     builder: ViewportBuilder,
     proxy: EventLoopProxy<Wake>,
@@ -43,9 +41,8 @@ struct App {
     view: Option<View>,
 }
 pub fn run(builder: ViewportBuilder) {
-    // Overlap settings, font reads and Open With probing with Win32
+    // Overlap settings, font reads and Open With probing with native window
     // initialization. Window, renderer and style setup stay on the UI thread.
-    #[cfg(windows)]
     let startup = {
         let ctx = Context::default();
         let worker_ctx = ctx.clone();
@@ -60,7 +57,6 @@ pub fn run(builder: ViewportBuilder) {
         .build()
         .expect("window event loop");
     let mut app = App {
-        #[cfg(windows)]
         startup,
         builder,
         proxy: events.create_proxy(),
@@ -74,10 +70,8 @@ impl ApplicationHandler<Wake> for App {
         if self.view.is_some() {
             return;
         }
-        #[cfg(windows)]
         let Startup { ctx, worker } = self.startup.take().expect("first resume");
-        #[cfg(not(windows))]
-        let ctx = Context::default();
+
         let window = Arc::new(
             egui_winit::create_window(&ctx, el, &self.builder.clone().with_visible(false))
                 .expect("create window"),
@@ -101,14 +95,12 @@ impl ApplicationHandler<Wake> for App {
         });
         #[cfg(windows)]
         crate::desktop::set_window(&window);
-        #[cfg(windows)]
         let editor = {
             let (editor, fonts) = worker.join().expect("editor initialization");
             editor.attach(fonts);
             editor
         };
-        #[cfg(not(windows))]
-        let editor = Editor::new(ctx);
+
         self.view = Some(View {
             state,
             window: window.clone(),
@@ -241,17 +233,27 @@ impl View {
         let Ok(mut buffer) = self.surface.buffer_mut() else {
             return;
         };
-        self.renderer.render(
-            &mut BufferMutRef::new(
-                bytemuck::cast_slice_mut(&mut buffer),
-                size.width as usize,
-                size.height as usize,
-            ),
+        self.renderer.render_to_canvas(
+            size.width as usize,
+            size.height as usize,
             &primitives,
             &out.textures_delta,
             out.pixels_per_point,
         );
+        // Editor::draw paints the full client background on every frame.
+        self.renderer.copy_canvas(&mut BufferMutRef::new(
+            bytemuck::cast_slice_mut(&mut buffer),
+            size.width as usize,
+            size.height as usize,
+        ));
         window.pre_present_notify();
-        let _ = buffer.present();
+        let _presented = buffer.present();
+        #[cfg(feature = "e2e")]
+        if _presented.is_ok() {
+            if let Some(mut bench) = self.editor.bench.take() {
+                bench.presented(&mut self.editor);
+                self.editor.bench = Some(bench);
+            }
+        }
     }
 }

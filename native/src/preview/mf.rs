@@ -37,6 +37,7 @@ struct Reader {
     exact: Option<exact::Frames>,
     coverage: exact::Coverage,
     scan_left: Duration,
+    opening: Option<(u32, i64, Option<IMFSample>)>,
     source: IMFSourceReader,
     staging: Option<ID3D11Texture2D>,
     pixels: Vec<u8>,
@@ -134,6 +135,7 @@ impl Reader {
                 exact: None,
                 coverage: exact::Coverage::default(),
                 scan_left: Duration::from_secs(4),
+                opening: None,
                 source,
                 staging: None,
                 pixels: vec![],
@@ -160,6 +162,22 @@ impl Reader {
             self.columns = (0..w).map(|x| (2 * x + 1) * self.width / (2 * w)).collect();
         }
     }
+    fn read_sample(&self) -> Result<(u32, i64, Option<IMFSample>)> {
+        let (mut flags, mut stamp, mut sample) = (0, 0, None);
+        // SAFETY: synchronous read on the owning thread into local out parameters.
+        unsafe {
+            self.source.ReadSample(
+                VIDEO,
+                0,
+                None,
+                Some(&mut flags),
+                Some(&mut stamp),
+                Some(&mut sample),
+            )?;
+        }
+        Ok((flags, stamp, sample))
+    }
+
     fn stream(&mut self, job: &Job, current: &AtomicU64, ctx: &Context) -> Result<()> {
         self.resize(job.size);
         let mut scan = None;
@@ -193,6 +211,7 @@ impl Reader {
                     job.t > pos + 0.00001 && (self.resume || job.t - pos <= 0.45)
                 })
             {
+                self.opening = None;
                 self.cursor = None;
                 self.source
                     .SetCurrentPosition(&GUID::zeroed(), &((job.t * SECOND) as i64).into())?;
@@ -202,15 +221,10 @@ impl Reader {
             let mut prior = self.cursor.map(|t| (t * SECOND).round() as i64);
             let mut last_hint = f64::NEG_INFINITY;
             while current.load(Ordering::Acquire) == job.id {
-                let (mut flags, mut stamp, mut sample) = (0, 0, None);
-                self.source.ReadSample(
-                    VIDEO,
-                    0,
-                    None,
-                    Some(&mut flags),
-                    Some(&mut stamp),
-                    Some(&mut sample),
-                )?;
+                let (flags, stamp, sample) = match self.opening.take() {
+                    Some(sample) => sample,
+                    None => self.read_sample()?,
+                };
                 if flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0 {
                     return Err(windows::Win32::Foundation::E_FAIL.into());
                 }
@@ -818,6 +832,15 @@ impl Worker {
             let Some((path, reader)) = open() else { return };
             if let Ok(mut reader) = reader {
                 reader.coverage = shared;
+                // While FFprobe is still running, prime the hardware decoder.
+                // Keep flags and timestamps intact for the normal stream checks.
+                // A nonzero first request drops the surface before seeking.
+                if id.load(Ordering::Acquire) == 0 && Arc::strong_count(&id) > 1 {
+                    let Ok(sample) = reader.read_sample() else {
+                        return;
+                    };
+                    reader.opening = Some(sample);
+                }
                 let mut first = true;
                 let mut spare = Vec::new();
                 let (keys_tx, keys_rx) = mpsc::channel();
@@ -931,6 +954,7 @@ fn hardware_fixture() {
         return;
     };
     let mut reader = Reader::open(std::path::Path::new(&path), [540, 304]).unwrap();
+    reader.opening = Some(reader.read_sample().unwrap());
     for t in [0., 6.72, 17.28, 0.5] {
         let (index, thumbs) = mpsc::sync_channel(4);
         let (frames, rx) = mpsc::sync_channel(1);

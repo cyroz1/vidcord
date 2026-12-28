@@ -1,0 +1,39 @@
+[package]
+name = "vidcord-renderer"
+description = "A CPU software render backend for egui."
+version = "0.0.3"
+edition = "2024"
+homepage = "https://github.com/DGriffin91/egui_software_backend"
+repository = "https://github.com/DGriffin91/egui_software_backend"
+license = "MIT OR Apache-2.0"
+keywords = ["egui", "raster", "software", "render", "softbuffer"]
+
+[dependencies]
+egui = { version = "0.34", default-features = false }
+strength_reduce = "0.2.4"
+constify = { version = "0.0.1"}
+
+rayon = { version = "1.11.0", optional = true }
+log = { version = "0.4", optional = true }
+winit = {version = "0.30", optional = true }
+softbuffer = { version = "0.4", optional = true }
+egui-winit = { version = "0.34", default-features = false, optional = true}
+bytemuck = { version = "1.25", optional = true }
+
+# Optional dependencies for automated testing:
+egui_kittest = { version = "0.34", optional = true }
+image = { version = "0.25", optional = true }
+[features]
+default = ["std"]
+
+std = []
+
+## Turn on the `log` feature, that makes egui_software_backend log some errors using the [`log`](https://docs.rs/log) crate.
+log = ["dep:log"]
+
+## Enable parallel rasterization and compositing using [`rayon`](https://docs.rs/rayon).
+rayon = ["dep:rayon"]
+
+raster_stats = ["std"]
+test_render = ["dep:image", "dep:egui_kittest"]
+winit = ["dep:winit", "softbuffer", "egui-winit", "bytemuck"]

@@ -80,6 +80,7 @@ fn appending_a_batch_keeps_existing_trims_and_selection_order() {
             ("third.mp4".into(), first.data),
         ],
         String::new(),
+        None,
     ));
     editor.tick();
     assert_eq!(editor.clips.len(), 3);
@@ -206,6 +207,15 @@ fn native_round_trip() {
         wait(&mut e, |e| e.preview.last_frame == Some(position));
         assert!(!e.preview.hardware)
     }
+    // Replace in-flight launches before polling. Only the release may publish.
+    e.preview.reset();
+    for position in [1.2, 0.8, 1.6, 1.7] {
+        e.preview
+            .request(&e.app.1, &portable, position, false, false);
+    }
+    e.preview.release(&e.app.1, &portable, 0.5);
+    wait(&mut e, |e| e.preview.last_frame == Some(0.5));
+    assert_eq!(e.preview.rendered, 1);
     assert!(!crate::preview::snapshot(&e.clips[0], e.clips[0].duration)
         .unwrap()
         .is_empty());
@@ -967,4 +977,214 @@ fn failed_replacement_restarts_interrupted_lossless_probe() {
     wait(&mut e, |e| !e.importing);
     assert_eq!(e.clips.len(), 1);
     assert!(e.key_request > interrupted);
+}
+
+#[test]
+#[ignore = "release-mode native rendering benchmark"]
+fn native_frame_cost() {
+    use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
+    let ctx = Context::default();
+    let mut e = Editor::new(ctx.clone());
+    e.clips.push(clip());
+    let mut painter = EguiSoftwareRender::new(ColorFieldOrder::Bgra)
+        .with_caching(true)
+        .with_allow_raster_opt(true)
+        .with_convert_tris_to_rects(true);
+    let mut original =
+        reference_renderer::EguiSoftwareRender::new(reference_renderer::ColorFieldOrder::Bgra)
+            .with_caching(true)
+            .with_allow_raster_opt(true)
+            .with_convert_tris_to_rects(true);
+    let (w, h) = (925, 1390);
+    let mut pixels = vec![[0; 4]; w * h];
+    let mut reference = pixels.clone();
+    let mut buffer = BufferMutRef::new(&mut pixels, w, h);
+    let mut old = reference_renderer::BufferMutRef::new(&mut reference, w, h);
+    for case in ["pointer", "hover", "click", "video"] {
+        let mut samples = [vec![], vec![]];
+        for i in 0..220 {
+            let mut raw = RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    pos2(0., 0.),
+                    egui::vec2(578., 869.),
+                )),
+                ..Default::default()
+            };
+            raw.viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(2.);
+            let pos = match case {
+                "hover" => pos2(74. + 107. * (i % 3) as f32, 134.),
+                "click" => pos2(492., 203.),
+                _ => pos2(30. + (i % 20) as f32, 400.),
+            };
+            raw.events.push(Event::PointerMoved(pos));
+            if case == "click" {
+                raw.events.push(Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: i % 2 == 0,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            if case == "video" || e.preview.texture.is_none() {
+                e.preview.texture = Some(ctx.load_texture(
+                    "frame",
+                    egui::ColorImage::filled(
+                        [540, 304],
+                        egui::Color32::from_rgb(i as u8, 120, 150),
+                    ),
+                    egui::TextureOptions::LINEAR,
+                ));
+                e.preview.at = i as f64 / 30.;
+            }
+            let start = Instant::now();
+            let out = ctx.run_ui(raw, |ui| e.draw(ui));
+            let shapes = ctx.tessellate(out.shapes, out.pixels_per_point);
+            let shared = start.elapsed();
+            // Replay identical paint jobs, alternating order to balance cache effects.
+            for backend in [i % 2, 1 - i % 2] {
+                let t = Instant::now();
+                if backend == 0 {
+                    original.render(&mut old, &shapes, &out.textures_delta, out.pixels_per_point);
+                } else {
+                    painter.render_to_canvas(
+                        w,
+                        h,
+                        &shapes,
+                        &out.textures_delta,
+                        out.pixels_per_point,
+                    );
+                    painter.copy_canvas(&mut buffer);
+                }
+                let elapsed = shared + t.elapsed();
+                if i >= 20 {
+                    samples[backend].push(elapsed);
+                }
+            }
+        }
+        for (name, mut data) in ["original", "optimized"].into_iter().zip(samples) {
+            data.sort();
+            println!("{case} {name} median {:?} p95 {:?}", data[99], data[189]);
+        }
+    }
+}
+
+#[test]
+fn optimized_window_matches_reference_renderer() {
+    use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
+    use reference_renderer as original;
+    let ctx = Context::default();
+    let mut e = Editor::new(ctx.clone());
+    e.clips.push(clip());
+    let mut current = EguiSoftwareRender::new(ColorFieldOrder::Bgra)
+        .with_caching(true)
+        .with_allow_raster_opt(true)
+        .with_convert_tris_to_rects(true);
+    let mut baseline = original::EguiSoftwareRender::new(original::ColorFieldOrder::Bgra)
+        .with_caching(true)
+        .with_allow_raster_opt(true)
+        .with_convert_tris_to_rects(true);
+    for dpi in [1., 1.25, 1.5, 2.] {
+        let scale = dpi * 0.8_f32;
+        let w = (578. * scale).round() as usize;
+        let h = (869. * scale).round() as usize;
+        let mut expected = vec![[0; 4]; w * h];
+        let mut actual = expected.clone();
+        for (i, size) in [[540, 304], [513, 287], [180, 102], [121, 304], [320, 180]]
+            .into_iter()
+            .enumerate()
+        {
+            let mut raw = RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    pos2(0., 0.),
+                    egui::vec2(w as f32 / scale, h as f32 / scale),
+                )),
+                events: vec![Event::PointerMoved(pos2(74. + 107. * i as f32, 134.))],
+                ..Default::default()
+            };
+            raw.viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(dpi);
+            let pixels = (0..size[0] * size[1])
+                .map(|n| {
+                    let a = if i == 4 { n as u8 } else { 255 };
+                    egui::Color32::from_rgba_unmultiplied(
+                        (n * 17) as u8,
+                        (n * 37) as u8,
+                        (n * 119) as u8,
+                        a,
+                    )
+                })
+                .collect();
+            e.preview.texture = Some(ctx.load_texture(
+                "test frame",
+                egui::ColorImage::new(size, pixels),
+                egui::TextureOptions::LINEAR,
+            ));
+            e.prefs.current.crop = i % 2;
+            e.preview.at = i as f64;
+            let out = ctx.run_ui(raw, |ui| e.draw(ui));
+            let shapes = ctx.tessellate(out.shapes, out.pixels_per_point);
+            baseline.render(
+                &mut original::BufferMutRef::new(&mut expected, w, h),
+                &shapes,
+                &out.textures_delta,
+                out.pixels_per_point,
+            );
+            current.render_to_canvas(w, h, &shapes, &out.textures_delta, out.pixels_per_point);
+            current.copy_canvas(&mut BufferMutRef::new(&mut actual, w, h));
+            if let Some(n) = expected.iter().zip(&actual).position(|(a, b)| a != b) {
+                panic!(
+                    "dpi {dpi}, frame {i}, pixel ({},{}): {:?} != {:?}",
+                    n % w,
+                    n / w,
+                    actual[n],
+                    expected[n]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn rounded_preview_does_not_read_past_last_row() {
+    use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
+    let ctx = Context::default();
+    let mut e = Editor::new(ctx.clone());
+    e.clips.push(clip());
+    e.preview.texture = Some(ctx.load_texture(
+        "odd size",
+        egui::ColorImage::filled([539, 303], egui::Color32::RED),
+        egui::TextureOptions::LINEAR,
+    ));
+    let mut renderer = EguiSoftwareRender::new(ColorFieldOrder::Rgba)
+        .with_caching(true)
+        .with_allow_raster_opt(true)
+        .with_convert_tris_to_rects(true);
+    let mut pixels = vec![[0; 4]; 578 * 869];
+    for _ in 0..3 {
+        let mut raw = RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                pos2(0., 0.),
+                egui::vec2(578., 869.),
+            )),
+            ..Default::default()
+        };
+        raw.viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(1.25);
+        let out = ctx.run_ui(raw, |ui| e.draw(ui));
+        let shapes = ctx.tessellate(out.shapes, out.pixels_per_point);
+        renderer.render(
+            &mut BufferMutRef::new(&mut pixels, 578, 869),
+            &shapes,
+            &out.textures_delta,
+            out.pixels_per_point,
+        );
+    }
+    assert_eq!(pixels[380 * 578 + 280], [255, 0, 0, 255]);
 }

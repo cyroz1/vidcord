@@ -314,7 +314,7 @@ fn validated_hardware_encoders(result: &EncoderList) -> HashSet<String> {
     validated
 }
 
-pub fn get_available_encoders() -> AvailableEncoders {
+pub fn get_available_encoders(check_companion: fn() -> bool) -> AvailableEncoders {
     let discovery_started = Instant::now();
     let (cache, ready) = encoder_cache();
     let discovery_generation = {
@@ -360,6 +360,9 @@ pub fn get_available_encoders() -> AvailableEncoders {
             return fallback_available_encoders(error.starts_with(FFMPEG_MISSING_ERROR_MARKER));
         }
     };
+    // Only a successful listing proves that we can skip ffmpeg -version.
+    // Check ffprobe in parallel with GPU enumeration and driver validation.
+    let companion = std::thread::Builder::new().spawn(check_companion);
     let gpus = gpu_probe
         .join()
         .unwrap_or_else(|_| get_system_gpus_blocking());
@@ -453,7 +456,10 @@ pub fn get_available_encoders() -> AvailableEncoders {
     AvailableEncoders {
         encoders: cached.encoders,
         auto_selectable: cached.auto_selectable,
-        ffmpeg_missing: false,
+        ffmpeg_missing: !companion
+            .ok()
+            .and_then(|worker| worker.join().ok())
+            .unwrap_or_else(check_companion),
         #[cfg(target_os = "windows")]
         ffmpeg_discovery_failed: false,
         ffmpeg_freshly_probed: true,

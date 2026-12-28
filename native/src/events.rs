@@ -4,9 +4,14 @@ use std::{
     sync::{mpsc::Sender, Arc},
 };
 
+pub enum ClipboardInput {
+    Files(Vec<PathBuf>),
+    Video(tempfile::NamedTempFile),
+}
+
 pub enum Event {
     Open(Vec<PathBuf>),
-    Pasted(u64, Result<tempfile::NamedTempFile, String>),
+    Pasted(u64, Result<ClipboardInput, String>),
     ToolsChecked(Result<Option<PathBuf>, String>),
     Installed(crate::encoders::FfmpegInstallResult),
     Sent(Result<(), String>),
@@ -15,7 +20,12 @@ pub enum Event {
     Scan(u64, String),
     Snapshot(Result<Option<arboard::Clipboard>, String>),
     Encoders(Vec<(String, String)>, String, bool),
-    Imported(u64, Vec<(PathBuf, Arc<Value>)>, String),
+    Imported(
+        u64,
+        Vec<(PathBuf, Arc<Value>)>,
+        String,
+        Option<crate::preview::OpeningFrame>,
+    ),
     Keys(u64, Result<Arc<Value>, String>),
     Progress(Value),
     BatchDone(Vec<crate::compression::BatchItemResult>),

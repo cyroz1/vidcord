@@ -14,6 +14,8 @@ links the code. [Upgrade instructions](docs/UPGRADING.md) describe the 7.9 hando
 
 - `native/src/main.rs` starts the native event loop. Keep the egui interface
   flat, readable, keyboard accessible and usable on scaled or short monitors.
+  The software rasterizer lives in `native/renderer`. Keep its upstream license
+  and compare rendered pixels with the reference backend in release tests.
 - `app.rs`, `ui.rs`, `services.rs` and `events.rs` coordinate application state,
   rendering, background work and results. Use worker threads or Tokio blocking
   tasks for subprocesses, filesystem scans and hardware discovery. Reject stale events.

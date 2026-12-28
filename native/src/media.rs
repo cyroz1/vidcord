@@ -541,7 +541,7 @@ fn folder_scan_deduplicates_overlapping_selections() {
 }
 
 static ACTIVE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub fn import(handle: AppHandle, paths: Vec<PathBuf>, latest: bool) -> u64 {
+pub fn import(handle: AppHandle, paths: Vec<PathBuf>, latest: bool, single_mode: bool) -> u64 {
     let generation = ffmpeg::start_probe_generation();
     use std::sync::atomic::Ordering;
     ACTIVE.store(generation, Ordering::Release);
@@ -568,6 +568,20 @@ pub fn import(handle: AppHandle, paths: Vec<PathBuf>, latest: bool) -> u64 {
                 .collect();
         }
 
+        // Only regular files accepted by scan can start a speculative read.
+        // Windows already overlaps its Media Foundation reader with probing.
+        let preview = if !cfg!(windows)
+            && single_mode
+            && files.len() == 1
+            && files[0].extension().is_some_and(|ext| {
+                ["mp4", "mov", "m4v", "mkv", "webm"]
+                    .iter()
+                    .any(|v| ext.eq_ignore_ascii_case(v))
+            }) {
+            Some(crate::preview::OpeningFrame::start(&handle.1, &files[0]))
+        } else {
+            None
+        };
         let total = files.len();
         let mut clips = vec![];
         let mut error = String::new();
@@ -644,7 +658,7 @@ pub fn import(handle: AppHandle, paths: Vec<PathBuf>, latest: bool) -> u64 {
         if clips.is_empty() && error.is_empty() {
             error = "No supported videos found".into()
         }
-        handle.send(Event::Imported(generation, clips, error));
+        handle.send(Event::Imported(generation, clips, error, preview));
     });
     generation
 }

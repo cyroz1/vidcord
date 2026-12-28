@@ -126,6 +126,24 @@ import scan.
 Release preserves a matching in-flight seek or requests the final position.
 Full-resolution PNG capture and exports always read the source video.
 
+## Launch to saved video benchmark
+
+Use a local, constant-frame-rate MP4 with one landscape video stream and audio.
+The benchmark opens a new process, waits for the first successfully presented
+preview and starts a 20 MB compression immediately. It bypasses the optional
+lossless offer and disables clipboard and reveal actions. Each run checks the
+saved file with FFprobe, then deletes the temporary output.
+
+```sh
+cargo build --manifest-path native/Cargo.toml --release --locked --features e2e
+VIDCORD_BENCH_ENCODER=libx264 python3 native/bench.py --flow native/target/release/vidcord-native /path/to/clip.mp4
+```
+
+Times start just before process creation. A new process can still use the OS
+file cache. Compare repeated runs on the same machine with the same encoder.
+Omit `VIDCORD_BENCH_ENCODER` to test automatic encoder selection. For renderer
+timings independent of decoding, see the [software renderer benchmark](renderer/README.md).
+
 ## Historical Windows layout references
 
 The layout regression test uses the earlier WebView prototype as a reference. The native column shows the running

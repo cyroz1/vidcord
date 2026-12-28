@@ -1,6 +1,6 @@
 use crate::{
     compression,
-    events::{AppHandle, Event},
+    events::{AppHandle, ClipboardInput, Event},
     media::{self, Clip, Profile},
     preview::Preview,
 };
@@ -268,6 +268,7 @@ pub struct Editor {
     pub auto: String,
     pub importing: bool,
     generation: u64,
+    paste_request: u64,
     pub(crate) key_request: u64,
     pub loading_keys: bool,
     pub busy: bool,
@@ -316,7 +317,7 @@ fn discover(handle: AppHandle) {
     ));
 }
 impl Editor {
-    #[cfg(any(test, not(windows), feature = "glow"))]
+    #[cfg(any(test, feature = "glow"))]
     pub fn new(ctx: Context) -> Self {
         let editor = Self::start(ctx);
         editor.attach(crate::ui::load_fonts());
@@ -332,10 +333,6 @@ impl Editor {
             .build()
             .unwrap();
 
-        #[cfg(target_os = "macos")]
-        if !cfg!(test) {
-            crate::macos::attach(app.clone())
-        }
         if let Some(instance) = crate::INSTANCE.lock().unwrap().take() {
             instance.listen(app.clone());
         }
@@ -372,6 +369,7 @@ impl Editor {
             auto: "libx264".into(),
             importing: false,
             generation: 0,
+            paste_request: 0,
             key_request: 0,
             loading_keys: false,
             busy: false,
@@ -419,12 +417,27 @@ impl Editor {
         if !cfg!(test) && !paths.is_empty() {
             editor.load(paths, false)
         }
+        // Overlap validation with empty launches. On Open With, give the
+        // metadata probe and first frame a head start on CPU and disk.
+        if !editor.importing {
+            editor.discover_in_background();
+        }
         editor
     }
-    pub(crate) fn attach(&self, fonts: egui::FontDefinitions) {
-        crate::ui::setup(&self.app.1, fonts);
+    fn discover_in_background(&self) {
         let handle = self.app.clone();
         self.runtime.spawn_blocking(move || discover(handle));
+    }
+    pub(crate) fn attach(&self, fonts: egui::FontDefinitions) {
+        // Finder delivers Apple events to thread-local state on the main thread.
+        #[cfg(target_os = "macos")]
+        if !cfg!(test) {
+            crate::macos::attach(self.app.clone())
+        }
+        crate::ui::setup(&self.app.1, fonts);
+        if self.importing {
+            self.discover_in_background();
+        }
     }
     pub fn check_tools(&mut self, folder: Option<PathBuf>) {
         if self.installing || self.busy || self.importing {
@@ -504,7 +517,8 @@ impl Editor {
                 &paths
             },
         );
-        self.generation = media::import(self.app.clone(), paths, latest);
+        self.paste_request += 1;
+        self.generation = media::import(self.app.clone(), paths, latest, self.mode != 4);
         self.importing = true;
         self.scan_progress = "Reading video…".into();
     }
@@ -537,6 +551,13 @@ impl Editor {
         }
     }
     pub fn switch(&mut self, index: usize) {
+        self.switch_with_preview(index, None)
+    }
+    fn switch_with_preview(
+        &mut self,
+        index: usize,
+        prepared: Option<crate::preview::OpeningFrame>,
+    ) {
         self.index = index;
         self.resume_seek = false;
         self.zoom = 1.;
@@ -545,9 +566,10 @@ impl Editor {
         self.drag = 0;
         self.drag_origin = None;
         self.hover_time = None;
-        if let Some(c) = self.clips.get(index) {
-            if self.mode != 4 {
-                self.seek(c.start, false)
+        if self.mode != 4 {
+            if let Some(c) = self.clips.get(index) {
+                self.preview.track = self.audible_track();
+                self.preview.open(&self.app.1, c, prepared);
             }
         }
         self.check_keys();
@@ -832,16 +854,18 @@ impl Editor {
         Ok(())
     }
     pub fn paste(&mut self) {
-        match arboard::Clipboard::new().and_then(|mut cb| cb.get().file_list()) {
-            Ok(paths) => self.load(paths, false),
-            Err(_) => {
-                let app = self.app.clone();
-                let generation = self.generation;
-                self.runtime.spawn_blocking(move || {
-                    app.send(Event::Pasted(generation, crate::desktop::pasted_video()))
-                });
-            }
-        }
+        // File lists can require a synchronous round trip to another app.
+        // A subsequent paste or file open supersedes this request.
+        self.paste_request += 1;
+        let id = self.paste_request;
+        let app = self.app.clone();
+        self.runtime.spawn_blocking(move || {
+            let input = match arboard::Clipboard::new().and_then(|mut cb| cb.get().file_list()) {
+                Ok(paths) => Ok(ClipboardInput::Files(paths)),
+                Err(_) => crate::desktop::pasted_video().map(ClipboardInput::Video),
+            };
+            app.send(Event::Pasted(id, input));
+        });
     }
     pub fn snapshot(&mut self, copy: bool) {
         if self.capturing || self.busy || self.importing {
@@ -990,8 +1014,10 @@ impl Editor {
                         }
                     }
                 }
-                Event::Pasted(id, result) if id == self.generation && !self.busy => match result {
-                    Ok(file) => {
+                Event::Pasted(id, result) if id == self.paste_request && !self.busy => match result
+                {
+                    Ok(ClipboardInput::Files(paths)) => self.load(paths, false),
+                    Ok(ClipboardInput::Video(file)) => {
                         self.load(vec![file.path().to_owned()], false);
                         self.pasted.push(file)
                     }
@@ -1034,7 +1060,7 @@ impl Editor {
                     self.encoders = items;
                     self.auto = auto
                 }
-                Event::Imported(id, mut items, msg) if id == self.generation => {
+                Event::Imported(id, mut items, msg, preview) if id == self.generation => {
                     self.importing = false;
                     if !items.is_empty() {
                         if self.mode != 4 {
@@ -1056,7 +1082,7 @@ impl Editor {
                         if self.clips.len() > 1 {
                             self.mode = 4
                         }
-                        self.switch(0);
+                        self.switch_with_preview(0, preview);
                     } else if self.mode == 2
                         && self
                             .clips
@@ -1174,4 +1200,22 @@ impl Drop for Editor {
         }
         crate::log::flush_log();
     }
+}
+
+#[test]
+fn superseded_clipboard_reads_cannot_replace_the_active_import() {
+    let mut editor = Editor::new(Context::default());
+    editor.paste_request = 2;
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let path = file.path().to_owned();
+    for input in [
+        ClipboardInput::Files(vec!["old.mp4".into()]),
+        ClipboardInput::Video(file),
+    ] {
+        editor.app.send(Event::Pasted(1, Ok(input)));
+    }
+    editor.tick();
+    assert!(!editor.importing);
+    assert!(editor.pasted.is_empty());
+    assert!(!path.exists());
 }

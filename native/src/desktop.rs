@@ -32,6 +32,15 @@ fn desktop_path_round_trips_escaped_characters() {
     assert_eq!(launch_path(path.clone().into()), Some(path));
 }
 pub struct Instance(File, TcpListener, [u8; 32]);
+#[cfg(unix)]
+impl Drop for Instance {
+    fn drop(&mut self) {
+        // A concurrently spawning child can hold a duplicate until exec.
+        // Release the shared flock now so a new launch cannot forward to
+        // the retiring listener while that descriptor is still alive.
+        let _ = self.0.unlock();
+    }
+}
 impl Instance {
     pub fn acquire() -> io::Result<Option<Self>> {
         let folder = dirs::config_dir()
@@ -97,7 +106,7 @@ impl Instance {
     }
     pub fn listen(self, app: AppHandle) {
         std::thread::spawn(move || {
-            let Self(_lock, listener, key) = self;
+            let Self(_lock, listener, key) = &self;
             for stream in listener.incoming().flatten() {
                 let mut received = [0; 32];
                 if stream
@@ -107,7 +116,7 @@ impl Instance {
                     continue;
                 }
                 let mut stream = io::BufReader::with_capacity(1024, stream);
-                if stream.read_exact(&mut received).is_err() || received != key {
+                if stream.read_exact(&mut received).is_err() || &received != key {
                     continue;
                 }
                 if let Ok(paths) =
@@ -532,6 +541,10 @@ fn second_instance_forwards_to_first() {
         serde_json::from_reader::<_, Vec<PathBuf>>(client).unwrap(),
         vec![path]
     );
+    // Model a child that has inherited the open file description but has
+    // not yet closed its copy on exec.
+    #[cfg(unix)]
+    let _inherited = first.0.try_clone().unwrap();
     drop(first);
     assert!(Instance::acquire_in(d.path().into(), Vec::new)
         .unwrap()

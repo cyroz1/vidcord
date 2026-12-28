@@ -34,13 +34,17 @@ fn frame_ready(ctx: &Context) {
 }
 
 fn command(tool: &str) -> Command {
+    let mut cmd = raw_command(tool);
+    ffmpeg::configure_ffmpeg_command(&mut cmd);
+    cmd
+}
+fn raw_command(tool: &str) -> Command {
     let mut cmd = Command::new(tool);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
-    ffmpeg::configure_ffmpeg_command(&mut cmd);
     cmd.args(["-v", "error"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -70,8 +74,43 @@ impl Drop for Process {
         }
     }
 }
+// Only the session and reusable forward pipe keep the child alive. A seek
+// can retire either one while the OS is still starting FFmpeg.
+type Decoder = Arc<std::sync::OnceLock<Process>>;
+fn launch(
+    ctx: &Context,
+    mut cmd: Command,
+    read: impl FnOnce(std::process::ChildStdout, Option<std::process::ChildStderr>, &Context)
+        + Send
+        + 'static,
+) -> Decoder {
+    let decoder = Decoder::default();
+    let owner = Arc::downgrade(&decoder);
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        if owner.strong_count() == 0 {
+            return;
+        }
+        ffmpeg::configure_ffmpeg_command(&mut cmd);
+        let Ok(mut child) = cmd.stdout(Stdio::piped()).spawn() else {
+            // Disconnect the frame channel before waking poll to report failure.
+            drop(read);
+            ctx.request_repaint();
+            return;
+        };
+        let pipe = child.stdout.take().unwrap();
+        let stderr = child.stderr.take();
+        let process = Process(Some(child));
+        let Some(slot) = owner.upgrade() else { return };
+        let _ = slot.set(process);
+        drop(slot);
+        read(pipe, stderr, &ctx);
+        ctx.request_repaint();
+    });
+    decoder
+}
 struct Session {
-    _decoder: Option<Arc<Process>>,
+    _decoder: Option<Decoder>,
     audible: bool,
     _audio: Option<Arc<audio::Clock>>,
     frames: Receiver<(f64, ColorImage)>,
@@ -84,6 +123,93 @@ impl Drop for Session {
         }
     }
 }
+// This is owned first by the import worker, then by the matching Imported
+// event. Dropping a stale result closes the pipe and retires its decoder.
+pub struct OpeningFrame {
+    session: Session,
+}
+
+fn preview_size(c: &Clip) -> [usize; 2] {
+    let (w, h) = c.dimensions();
+    let scale = (540. / w).min(304. / h).min(1.);
+    [
+        (w * scale).round().max(1.) as usize,
+        (h * scale).round().max(1.) as usize,
+    ]
+}
+
+fn read_opening_frame(pipe: impl Read) -> Option<ColorImage> {
+    use std::io::{BufRead, BufReader};
+    // PAM carries the actual dimensions. Bound both header and payload before
+    // allocation, then verify the result against FFprobe before displaying it.
+    let mut pipe = BufReader::new(pipe);
+    let mut header = String::new();
+    let mut input = pipe.by_ref().take(128);
+    for _ in 0..7 {
+        input.read_line(&mut header).ok()?;
+    }
+    let (width, height) = header
+        .strip_prefix("P7\nWIDTH ")?
+        .strip_suffix("\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n")?
+        .split_once("\nHEIGHT ")?;
+    let w = width.parse::<usize>().ok()?;
+    let h = height.parse::<usize>().ok()?;
+    if !(1..=540).contains(&w) || !(1..=304).contains(&h) {
+        return None;
+    }
+    let mut pixels = vec![egui::Color32::TRANSPARENT; w * h];
+    pipe.read_exact(bytemuck::cast_slice_mut(&mut pixels))
+        .ok()?;
+    Some(ColorImage::new([w, h], pixels))
+}
+
+impl OpeningFrame {
+    pub fn start(ctx: &Context, path: &std::path::Path) -> Self {
+        let mut cmd = raw_command("ffmpeg");
+        // Decode in parallel with FFprobe. Use the same bounds, rounding,
+        // stream selection and interpolation as the exact seek at zero.
+        let scale = "min(1,min(540/iw,304/ih))";
+        let filter = format!("scale='max(1,floor(iw*{scale}+0.5))':'max(1,floor(ih*{scale}+0.5))':flags=fast_bilinear");
+        cmd.args(["-nostdin", "-threads", "3", "-ss", "0", "-i"])
+            .arg(path)
+            .args([
+                "-map",
+                "0:V:0",
+                "-an",
+                "-sn",
+                "-filter_threads",
+                "1",
+                "-vf",
+                &filter,
+                "-frames:v",
+                "1",
+                "-threads",
+                "1",
+                "-pix_fmt",
+                "rgba",
+                "-c:v",
+                "pam",
+                "-f",
+                "image2pipe",
+                "pipe:1",
+            ]);
+        let (tx, frames) = mpsc::sync_channel(1);
+        let decoder = launch(ctx, cmd, move |pipe, _, _| {
+            if let Some(image) = read_opening_frame(pipe) {
+                let _ = tx.send((0., image));
+            }
+        });
+        Self {
+            session: Session {
+                _decoder: Some(decoder),
+                _audio: None,
+                audible: false,
+                frames,
+                received: false,
+            },
+        }
+    }
+}
 type FrameSender = mpsc::SyncSender<(f64, ColorImage)>;
 struct Advance {
     skip: usize,
@@ -91,7 +217,7 @@ struct Advance {
     send: FrameSender,
 }
 struct Forward {
-    decoder: Arc<Process>,
+    decoder: Decoder,
     requests: mpsc::SyncSender<Advance>,
     frame: i64,
     expires: Instant,
@@ -119,6 +245,7 @@ impl Drop for LoopAudio {
 }
 #[derive(Default)]
 pub struct Preview {
+    opening: bool,
     session: Option<Session>,
     steps: steps::Steps,
     exact: bool,
@@ -150,6 +277,16 @@ pub struct Preview {
     loop_frame: Option<(f64, Arc<ColorImage>)>,
 }
 impl Preview {
+    pub fn open(&mut self, ctx: &Context, clip: &Clip, frame: Option<OpeningFrame>) {
+        if let Some(frame) =
+            frame.filter(|_| clip.start == 0. && clip.data["tone_map_preview"] != true)
+        {
+            self.opening = true;
+            self.session = Some(frame.session);
+            return;
+        }
+        self.request(ctx, clip, clip.start, false, self.track.is_some());
+    }
     pub fn capture_time(&self, c: &Clip) -> f64 {
         if self.at >= c.end {
             self.last_frame
@@ -232,6 +369,7 @@ impl Preview {
         }
     }
     pub fn stop(&mut self) {
+        self.opening = false;
         self.loop_audio = None;
         self.settle = None;
         self.steps.cancel();
@@ -324,6 +462,11 @@ impl Preview {
         let Some(s) = &mut self.session else { return };
         match s.frames.try_recv() {
             Ok((t, image)) => {
+                if self.opening && image.size != preview_size(clip) {
+                    self.request(ctx, clip, clip.start, false, self.track.is_some());
+                    return;
+                }
+                self.opening = false;
                 // Share immutable pixels across the renderer, loop restart and seek history.
                 let image = Arc::new(image);
                 s.received = true;
@@ -354,6 +497,12 @@ impl Preview {
                 self.show(ctx, t, image)
             }
             Err(mpsc::TryRecvError::Disconnected) => {
+                if self.opening {
+                    // Unsupported PAM, different display geometry, or a failed
+                    // early launch: retry once with the normal exact decoder.
+                    self.request(ctx, clip, clip.start, false, self.track.is_some());
+                    return;
+                }
                 if s._decoder.is_none() && !s.received {
                     let audible = s.audible;
 
@@ -415,7 +564,10 @@ impl Preview {
                 .thumbnails
                 .iter()
                 .any(|(t, _)| (t - time).abs() <= 0.14)
-            && !self.cache.iter().any(|(key, _)| *key == self.key(c, time))
+            && {
+                let target = self.key(c, time);
+                !self.cache.iter().any(|(key, _)| *key == target)
+            }
         {
             return;
         }
@@ -494,12 +646,7 @@ impl Preview {
                 }
             }
         }
-        let (w, h) = c.dimensions();
-        let scale = (540. / w).min(304. / h).min(1.);
-        let size = [
-            (w * scale).round().max(1.) as usize,
-            (h * scale).round().max(1.) as usize,
-        ];
+        let size = preview_size(c);
         let fps = c.fps().clamp(1., 60.);
         let duration = (c.end - t).max(1. / fps).min(c.duration);
         if play && time == c.start {
@@ -587,7 +734,7 @@ impl Preview {
                 return;
             }
         }
-        let mut decoder = command("ffmpeg");
+        let mut decoder = raw_command("ffmpeg");
         let mut filter = if c.data["tone_map_preview"] == true {
             crate::compression::hdr_filter(Some(size), "yuv444p")
         } else {
@@ -639,19 +786,10 @@ impl Preview {
         } else {
             decoder.args(["-frames:v", "1"]);
         }
-        let Ok(mut child) = decoder
-            .args([
-                "-threads", "1", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1",
-            ])
-            .stdout(Stdio::piped())
-            .spawn()
-        else {
-            self.error = true;
-            return;
-        };
-        let mut pipe = child.stdout.take().unwrap();
+        decoder.args([
+            "-threads", "1", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1",
+        ]);
         if advancing {
-            let decoder = Arc::new(Process(Some(child)));
             let (requests, steps) = mpsc::sync_channel::<Advance>(1);
             let (send, frames) = mpsc::sync_channel(1);
             let _ = requests.send(Advance {
@@ -659,8 +797,7 @@ impl Preview {
                 time: t,
                 send,
             });
-            let wake = ctx.clone();
-            std::thread::spawn(move || {
+            let decoder = launch(ctx, decoder, move |mut pipe, _, wake| {
                 'next: while let Ok(step) = steps.recv_timeout(KEEP_ALIVE) {
                     let mut pixels = vec![egui::Color32::TRANSPARENT; size[0] * size[1]];
                     for _ in 0..step.skip {
@@ -674,8 +811,6 @@ impl Preview {
                     let _ = step.send.send((step.time, ColorImage::new(size, pixels)));
                     wake.request_repaint();
                 }
-                drop(steps);
-                wake.request_repaint();
             });
             self.forward = Some(Forward {
                 requests,
@@ -694,36 +829,35 @@ impl Preview {
         }
 
         let (tx, rx) = mpsc::sync_channel(1);
-        let ctx = ctx.clone();
         let clock = audio();
         let timing = clock.clone();
-        // Rawvideo has no timestamps. Read the matching post-seek presentation
-        // times from the filter graph instead of manufacturing a constant rate.
-        let stamps = child.stderr.take().map(|stderr| {
-            use std::io::{BufRead, BufReader};
-            let (tx, rx) = mpsc::sync_channel(64);
-            std::thread::spawn(move || {
-                let mut reader = BufReader::new(stderr);
-                let mut line = String::new();
-                loop {
-                    line.clear();
-                    if !matches!(reader.read_line(&mut line), Ok(1..)) {
-                        break;
-                    }
-                    if line.contains("showinfo") {
-                        if let Some(pts) = line.split_once(" pts:").and_then(|(_, rest)| {
-                            rest.split_whitespace().next()?.parse::<i64>().ok()
-                        }) {
-                            if tx.send(pts).is_err() {
-                                break;
+        let decoder = launch(ctx, decoder, move |mut pipe, stderr, ctx| {
+            // Rawvideo has no timestamps. Read the matching post-seek presentation
+            // times from the filter graph instead of manufacturing a constant rate.
+            let stamps = stderr.map(|stderr| {
+                use std::io::{BufRead, BufReader};
+                let (tx, rx) = mpsc::sync_channel(64);
+                std::thread::spawn(move || {
+                    let mut reader = BufReader::new(stderr);
+                    let mut line = String::new();
+                    loop {
+                        line.clear();
+                        if !matches!(reader.read_line(&mut line), Ok(1..)) {
+                            break;
+                        }
+                        if line.contains("showinfo") {
+                            if let Some(pts) = line.split_once(" pts:").and_then(|(_, rest)| {
+                                rest.split_whitespace().next()?.parse::<i64>().ok()
+                            }) {
+                                if tx.send(pts).is_err() {
+                                    break;
+                                }
                             }
                         }
                     }
-                }
+                });
+                rx
             });
-            rx
-        });
-        std::thread::spawn(move || {
             // FFmpeg outputs the same premultiplied RGBA layout as Color32.
             // Read into the final allocation and reuse it when skipping a frame.
             let mut pixels = vec![egui::Color32::TRANSPARENT; size[0] * size[1]];
@@ -764,13 +898,11 @@ impl Preview {
                 {
                     break;
                 }
-                frame_ready(&ctx);
+                frame_ready(ctx);
             }
-            drop(tx);
-            ctx.request_repaint();
         });
         self.session = Some(Session {
-            _decoder: Some(Arc::new(Process(Some(child)))),
+            _decoder: Some(decoder),
             audible,
             _audio: clock,
             frames: rx,
@@ -824,6 +956,42 @@ pub fn snapshot(c: &Clip, time: f64) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn opening_frame_requires_complete_bounded_rgba() {
+        let valid =
+            b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n\xff\0\0\xff";
+        let image = read_opening_frame(&valid[..]).unwrap();
+        assert_eq!(image.size, [1, 1]);
+        assert_eq!(image.pixels, [egui::Color32::RED]);
+        assert!(read_opening_frame(&valid[..valid.len() - 1]).is_none());
+        for (w, h) in [(0, 1), (541, 1), (1, 305)] {
+            let header = format!(
+                "P7\nWIDTH {w}\nHEIGHT {h}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n"
+            );
+            let mut data = header.into_bytes();
+            data.resize(data.len() + w * h * 4, 0);
+            assert!(read_opening_frame(&data[..]).is_none());
+        }
+        assert!(read_opening_frame(&[b'X'; 1024][..]).is_none());
+    }
+
+    #[test]
+    fn failed_decoder_launch_disconnects_the_frame_channel() {
+        let ctx = Context::default();
+        let (tx, rx) = mpsc::sync_channel(1);
+        let dir = tempfile::tempdir().unwrap();
+        let _decoder = launch(
+            &ctx,
+            Command::new(dir.path().join("missing")),
+            move |_, _, _| {
+                tx.send(()).unwrap();
+            },
+        );
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+    }
     #[test]
     fn repeated_cached_pixels_reuse_texture_but_update_time() {
         let ctx = Context::default();

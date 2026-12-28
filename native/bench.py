@@ -1,4 +1,4 @@
-"""Run the instrumented native window on a local MP4 fixture with a known video frame count. Requires psutil."""
+"""Run the native editor with a CFR MP4 fixture. Only the resource sampler needs psutil."""
 import csv
 import hashlib
 import json
@@ -11,10 +11,40 @@ import sys
 import tempfile
 import time
 
-import psutil
+
+def flow(binary, fixture):
+    """Measure a new process from CLI open to first presentation and saved video."""
+    with tempfile.TemporaryDirectory(prefix="vidcord-flow-") as root:
+        work = Path(root)
+        env = dict(os.environ, VIDCORD_BENCH_DIR=root, VIDCORD_BENCH_FLOW="1")
+        started = time.time_ns() // 1_000_000
+        subprocess.run([binary, fixture], env=env, timeout=180, check=True)
+        with (work / "events.csv").open() as events:
+            times = {name: int(ts) - started for ts, name, _, _ in csv.reader(events)}
+        output, = work.glob("*-vidcord.mp4")
+
+        # Validate after timing. Use a CFR MP4 with audio for reproducible counts.
+        def streams(path):
+            return json.loads(subprocess.check_output([
+                "ffprobe", "-v", "error", "-count_packets", "-show_entries",
+                "stream=codec_type,codec_name,nb_read_packets,width,height",
+                "-of", "json", path
+            ]))["streams"]
+
+        source = next(s for s in streams(fixture) if s["codec_type"] == "video")
+        saved = streams(output)
+        video = next(s for s in saved if s["codec_type"] == "video")
+        assert any(s["codec_type"] == "audio" for s in saved)
+        assert video["nb_read_packets"] == source["nb_read_packets"], video
+        assert video["height"] == min(480, source["height"]), video
+        assert 0 < output.stat().st_size <= 20 * 1024 * 1024
+        print("window_ms", times["window"], "first_frame_ms", times["first_frame"],
+              "launch_to_saved_ms", times["finished"], "output_bytes", output.stat().st_size)
 
 
 def run(binary, fixture):
+    import psutil
+
     with tempfile.TemporaryDirectory(prefix="vidcord-perf-") as root:
         work = Path(root)
         cold = "VIDCORD_BENCH_COLD" in os.environ
@@ -152,4 +182,7 @@ def run(binary, fixture):
 
 
 if __name__ == "__main__":
-    run(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    if sys.argv[1] == "--flow":
+        flow(Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve())
+    else:
+        run(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())

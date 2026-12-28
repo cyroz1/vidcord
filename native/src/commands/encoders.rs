@@ -659,24 +659,20 @@ fn stderr_tail(stderr: &[u8]) -> String {
 }
 
 pub fn discover_tools() -> crate::ffmpeg::AvailableEncoders {
-    let detected = get_available_encoders();
+    let detected = get_available_encoders(ffprobe_available_after_ffmpeg_success);
 
     // WinGet updates the registry PATH but cannot update this running
     // process. If normal discovery fails, recover a known install
     // directory and retry without requiring a reboot.
     #[cfg(target_os = "windows")]
     let detected = if detected.ffmpeg_discovery_failed && recover_windows_ffmpeg_path() {
-        get_available_encoders()
+        get_available_encoders(ffprobe_available_after_ffmpeg_success)
     } else {
         detected
     };
 
-    let ffmpeg_missing = detected.ffmpeg_missing
-        || if detected.ffmpeg_freshly_probed {
-            !ffprobe_available_after_ffmpeg_success()
-        } else {
-            !ffmpeg_available()
-        };
+    let ffmpeg_missing =
+        detected.ffmpeg_missing || (!detected.ffmpeg_freshly_probed && !ffmpeg_available());
     crate::ffmpeg::AvailableEncoders {
         ffmpeg_missing,
         ..detected

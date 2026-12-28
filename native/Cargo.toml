@@ -24,7 +24,7 @@ softbuffer = "0.4"
 bytemuck = "1"
 cpal = "0.15"
 
-egui_software_backend = "0.0.3"
+egui_software_backend = { package = "vidcord-renderer", path = "renderer" }
 eframe = { version = "0.34", optional = true, default-features = false, features=["glow","x11","wayland","accesskit"] }
 rfd = "0.18"
 arboard = "3"
@@ -72,4 +72,5 @@ tauri-winres = "0.3.5"
 accesskit_unix = {path = "atspi"}
 
 [dev-dependencies]
+reference_renderer = { package = "egui_software_backend", version = "=0.0.3" }
 accesskit_unix = {path = "atspi"}
