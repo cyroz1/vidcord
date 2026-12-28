@@ -1,6 +1,9 @@
 # vidcord native desktop 8.0
 
-The native Rust editor uses egui and system FFmpeg. The browser editor lives in `src/web`. Settings live separately in
+The entire desktop frontend runs in Rust. winit handles the window and input,
+egui draws the controls, and a software renderer presents the interface.
+System FFmpeg and FFprobe handle media work alongside platform decoders.
+The independent React browser editor lives in `src/web`. Settings live in
 `vidcord-native/settings.json` under the OS configuration directory.
 
 See the [upgrade guide](../docs/UPGRADING.md) for 7.9 settings and the
@@ -70,14 +73,14 @@ package repositories.
   encoding. Copy outputs, show the folder or do nothing. Enable close after
   success, save named presets and restore settings across launches.
 - On the first run without a native preferences file the editor reads compatible
-  8.0 settings and presets. Native changes are debounced and flushed on exit.
+  7.9 settings and presets. Native changes are debounced and flushed on exit.
 - Click the version to check official releases, run system FFmpeg setup, list
   encoders or register the current executable with Open With on Windows and
   Linux. Registration is optional and leaves the default player unchanged.
   The envelope opens the feedback form. Reports include recent log lines,
   and submission requires an explicit click.
-- The editor sends background notifications and shows Windows taskbar or macOS
-  Dock progress. Binary video paste accepts up to 512 MiB. On Linux, install
+- The editor sends background notifications and shows progress on the Windows
+  taskbar, macOS Dock and compatible Linux launchers. Binary video paste accepts up to 512 MiB. On Linux, install
   wl-paste for Wayland or xclip for X11. Reveal selects batch outputs together. Linux file copies use a separate clipboard-owner process.
 
 ## GPU export
@@ -130,9 +133,15 @@ display-sized YUV samples as direct decoding. A gap triggers a real seek.
 The cache uses a delete-on-close temporary file capped at 768 MiB per active
 reader. Below 3 GiB free on the temp volume it falls back to thumbnails.
 Longer clips collect thumbnails during playback and scrubbing without an
-import scan.
+import scan. Windows keeps up to 32 recent preroll frames for backward steps.
+The hardware reader uses the decoded video range for live frames, cached
+frames and thumbnails. If full-range input would be treated as limited,
+the editor falls back to FFmpeg.
 Release preserves a matching in-flight seek or requests the final position.
 Full-resolution PNG capture and exports always read the source video.
+For ordinary cuts, the start is inclusive and the end is exclusive. FFmpeg
+seeks use the video stream time base so coarse timestamps in OBS recordings
+do not select the preceding frame. Lossless Trim still uses keyframe boundaries.
 
 ## Launch to saved video benchmark
 

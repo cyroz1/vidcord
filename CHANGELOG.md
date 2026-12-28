@@ -5,120 +5,95 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ## v8.0
 
-- Show trim handle changes in the same paint and reuse recently decoded frames for faster backward adjustments on Windows, including long recordings.
-- Resume playback without repeatedly reopening the video and audio decoders during short pauses.
-- Detect Windows graphics adapters directly and accelerate AV1 exports on Macs with hardware AV1 decoding.
-- Open videos and show the first frame sooner, reduce CPU work during playback and skip unnecessary sample encodes when the source bitrate is well below the size limit.
-- Speed up repeated jumps across short Windows videos by keeping recent hardware decoder positions during scrubbing and reusing one GPU readback surface.
+**We rewrote the entire desktop frontend in native Rust.** The window, video
+preview, timeline, audio mixer, export controls and batch queue now run in one
+native app on Windows, macOS and Linux. The old React interface and embedded
+WebView are gone from the desktop app. The new interface uses egui and winit,
+and system FFmpeg still handles encoding. The [browser editor](https://vidcord.app/#web-editor)
+remains available for local editing without an install.
 
-- Preserve existing Windows video player defaults when upgrading and register vidcord under Open With.
-- Protect the source video when saving, support batch saves on drives without hard links and retain unsaved files after a save error.
-- Restore lossless trimming after failed imports, step back to the last frame at playback end and avoid waiting on decoder shutdown while seeking.
-- Use MP4 video sample timing for browser frame rates and variable frame rate stepping, including clips with delayed video tracks.
+### Faster from opening a clip to saving it
 
-- Keep playback going through seeks, restart at the selection start, mute GIF
-  previews and snap lossless handles while leaving the playhead free.
-- Added a frame capture button, a scrolling Batch queue, larger menus, trim reset,
-  shortcut help and top-right notices. Crop guides follow the rounded preview.
-  Desktop snapshots use the selected crop, save destination and completion action.
-- Zoom into the timeline and pan with the wheel, type a time to jump to it, and
-  show time labels in h:m:s.
-- Compress picks one audio track independently of the Advanced mixer. Both modes
-  share mute. The browser reads track sizes from supported MP4 files locally.
-- Windows setup retires the Vidcord Rust prototype shortcuts. Linux updates
-  existing AppImage launcher entries and removes duplicate managed entries.
+- **Open and preview sooner.** The editor can start preparing the first frame
+  while it reads video metadata. Opening a file from your file manager also
+  starts loading it while the window opens.
+- **Scrub and fine-tune cuts.** Trim handles respond in the same paint as
+  the input. During a drag, cached previews appear while the decoder finds
+  the exact frame. On Windows, hardware decoding keeps recent frames ready
+  for backward steps, even on long OBS recordings.
+- **Resume without a restart.** Short pauses keep the audio and video decoders
+  ready for up to 30 seconds. High-frame-rate previews skip excess frames
+  before scaling. Export still reads the original video.
+- **Spend less time on extra passes.** Eligible exports skip a sample encode
+  when the source is already well within the size budget. Compatible GPUs can
+  keep frames on the device through decoding, scaling and encoding. Windows
+  and Apple silicon gain faster paths for supported AV1 recordings.
 
-### Browser editor
+In Windows tests on a **26-second 1440p60 OBS AV1 replay**, the first backward
+trim adjustment fell from **208 ms to 2.9 ms**. Launching vidcord and saving
+the full replay at 480p took **4.62 seconds**, down from **16.47 seconds**.
+On an **Apple M4**, the median time to open and save a 4.1-second AV1 trim
+fell from **5.23 seconds to 2.53 seconds**. These are comparisons with earlier
+8.0 builds on the same machines. A jump to uncached footage takes longer
+than a nearby adjustment. [See the benchmarks and test settings](https://github.com/cyroz1/vidcord/blob/8.0/native/BENCHMARKS.md).
 
-- Added an audio-only mixer, snap buttons, preview sound and a shortcut dialog.
-  The mixer remembers track choices while muted and starts with mixing enabled
-  for new profiles. Existing saved preferences are preserved.
+### A more precise editor
 
-- Matched the native editor’s flat controls, timeline and spacing. The editor
-  follows the system light or dark appearance.
+- Step through variable-frame-rate clips using source timestamps. Zoom up to
+  100×, pan with the wheel, type a time to jump there, or loop a selection.
+  Lossless Trim snaps the cut points to keyframes while the playhead stays free.
+- Save or copy a full-resolution PNG with the selected crop. On recordings
+  with coarse timestamps, preview, snapshots and re-encoded trims now agree
+  on the first frame at or after the cut. Both trim boundaries use the same rule.
+- Windows preview respects full-range video levels, including in cached
+  thumbnails. Supported HDR sources use the same tone mapping for preview,
+  snapshots and export when FFmpeg provides the required filters.
+- Compress picks a source audio track independently of the Advanced mixer.
+  Preview the first selected track, keep tracks separate or mix them together.
+  GIF and WebP previews are silent.
+- Use larger menus, visible keyboard focus, screen-reader labels and shortcut
+  help. The preview shrinks on short displays so the controls stay accessible.
 
-### Native desktop
+### Batch exports and file safety
 
-- Linux packages and AppImages now ship the Rust editor without the old web
-  runtime. Standalone DEB, RPM and Arch installations offer matching signed
-  packages for future updates. Repository installs keep using the system updater.
+- Scroll and reorder the queue, apply shared start and end trims, and retry
+  one unsuccessful video or all of them. Up to two encodes run at a time.
+- Folder imports report unreadable items, unsupported files and skipped
+  directory links. Linked video files can be imported without following
+  folder loops.
+- Batch exports reserve filenames before writing and retry collisions, including
+  names that differ only in capitalization. Saving protects the original clip
+  and works on drives without hard links. If a batch save fails, vidcord tells
+  you where to recover the remaining files.
 
-- Upgrading from 7.9 preserves encoder choices in saved presets when the
-  encoder cache is available. Moving to a new AppImage updates existing
-  vidcord-managed Open With entries on launch.
+### Upgrading from 7.9
 
-- A damaged native settings file no longer resets every preference: the
-  profiles and fields that are still valid are kept, the original file is
-  backed up, and the 7.9 settings are used when the file cannot be recovered.
+- On first launch, vidcord imports compatible preferences and named presets
+  into a separate native profile. It uses the old encoder cache when available
+  and backs up damaged settings before recovering valid fields.
+- **Windows** keeps your default video player, refreshes Open With entries
+  and removes the old app’s WebView profile. The one-click installer offers
+  optional FFmpeg installation through WinGet.
+- **macOS** ships a universal disk image. Drag vidcord into Applications and
+  choose Replace. The app is ad-hoc signed and is not notarized.
+- **Linux** packages no longer require the old WebKit desktop stack. Keep
+  using your existing package manager. AppImages refresh vidcord-managed
+  launchers when moved. Standalone 7.9 package users should install the same
+  package format if the old prompt offers an AppImage.
 
-- On Windows, short hardware-decoded clips can now reuse exact preview frames
-  while scrubbing. The cache uses source timestamps and clears on clip change.
-- The Mac editor uses regular and medium system fonts. The macOS CI download
-  is a disk image with a shortcut to Applications.
+Finish active exports and close vidcord before upgrading. Keep FFmpeg and
+FFprobe installed. [Read the upgrade guide](https://github.com/cyroz1/vidcord/blob/8.0/docs/UPGRADING.md).
 
-- Windows hardware preview now shows progressively closer frames while
-  scrubbing a newly imported clip. Short clips also build thumbnails while idle.
+### Browser editor and website
 
-- Reduced CPU use during Windows hardware playback. Scrubbing through recently
-  viewed footage now shows a cached thumbnail while the exact frame loads.
-
-- Fixed a frozen video preview while the playhead advanced during playback or scrubbing.
-
-- Preview audio now uses the default sound device and drives video timing.
-  Step backward and forward using source timestamps on variable-rate clips.
-- Added screen-reader labels and actions, visible keyboard focus and a
-  shorter preview layout for smaller displays.
-- Updated Windows taskbar progress and Explorer registration, Linux dock
-  progress and notification handling across platforms.
-
-- Retry one video or all unsuccessful videos in a batch. Cancelling an export
-  or dismissing the save dialog now updates the queue to match the files kept.
-- Single exports show the finished size and percentage change. Snapshot names
-  start with the source filename.
-- Preview the first selected audio track. Supported HDR videos use the same
-  tone mapping for preview, PNG snapshots and export.
-- Recheck FFmpeg and FFprobe after installation. Windows users can also
-  choose a trusted FFmpeg installation folder.
-
-- Windows setup uses one Install button for new installations and in-place
-  upgrades. FFmpeg setup remains optional. Close the old app before installing.
-- Existing users can upgrade through the same signed update channel. The
-  desktop app imports saved preferences and presets on first launch.
-
-- Keep video frames on supported GPU devices during decode, resize and encode.
-  Added faster Windows drag feedback, flat controls with clearer labels,
-  batch file selection in the file manager, scheduled update checks and
-  binary clipboard imports for macOS and Linux.
-
-- Switched desktop installers to the Rust editor with the five desktop export modes, shared
-  FFmpeg jobs and a software-rendered interface. See the [Windows comparison](native/BENCHMARKS.md)
-  and [screenshots and remaining differences](native/README.md).
-
-- On Linux, reveal the exported file when copying it to the clipboard fails.
-
-- VAAPI exports now use the average frame rate for recordings that report a
-  clock rate instead of a real frame rate.
-
-- The Linux editor uses Noto Sans Regular and Medium for interface text.
-
-### Performance
-
-- Desktop video exports under 30 seconds go straight to encoding and check the
-  finished size before retrying if needed.
-- Fixed GPU detection on Radeon systems where the encoder rejected the tiny test
-  frame and vidcord fell back to CPU encoding.
-- Window sizing reads the monitor and window together on the UI thread to avoid
-  concurrent GTK calls on Linux.
-- The desktop window waits until a drag settles before recalculating its layout.
-- Browser scrubbing skips intermediate pointer positions and reuses a canvas for paused frames.
-- Browser exports limit FFmpeg thread counts to prevent stalls on high-core-count devices
-  and show encoding speed sooner on short clips.
-- Faster Open With shortly after launching an empty Windows editor and lower 1080p seek latency.
-- Faster source-resolution H.264 exports on eligible Windows AMF systems by using four CPU decoder threads. This uses more CPU and RAM during export.
-- On Windows, start loading Open With videos while the window opens and avoid unnecessary decoder setup during 4K seeks.
-- Faster folder scans and batch export setup for clips with matching filenames.
-- Reduced playback memory on short Windows clips and avoided redundant redraws when scrubbing cached frames.
-- Preview of high-frame-rate clips now drops frames before scaling instead of scaling every frame.
+- The browser editor follows the system theme and brings the desktop layout,
+  trim controls, audio mixer and keyboard help to the web. It still uses
+  React and FFmpeg WebAssembly, and your videos stay on your device.
+- Supported MP4 files provide local track sizes and frame timestamps for
+  audio selection and frame stepping. Scrubbing skips intermediate pointer
+  updates and reuses the paused-frame canvas.
+- The website shows real macOS windows for all five modes and switches
+  screenshots when your system appearance changes.
 
 ## v7.9
 

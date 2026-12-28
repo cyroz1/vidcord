@@ -11,7 +11,7 @@ The desktop editor runs from [native/src/main.rs](../native/src/main.rs). See th
 
 ## From import to export
 
-The desktop event loop uses winit and egui. A software renderer presents the
+The desktop frontend is entirely native Rust. winit handles window events and egui renders the interface without a WebView. A software renderer presents the
 controls. [desktop.rs](../native/src/desktop.rs) handles OS integration and
 instance forwarding. The editor accepts files from the OS, a file picker or
 drag and drop. [events.rs](../native/src/events.rs) passes worker results to
@@ -20,9 +20,13 @@ the editor. Keep subprocess waits and directory traversal off the UI thread.
 The preview worker owns decoder state. A cached frame can appear during a
 drag while the exact seek completes. Timestamp-based stepping accounts for
 variable frame rates. Preview audio uses CPAL and the default output device.
+[Clip::video_seek](../native/src/media.rs) aligns FFmpeg preview, snapshots
+and re-encoded cuts to the stream time base. Lossless cuts stay on keyframes.
 The export job reads the original file, never a reduced preview frame.
 Preserve job ownership during cancellation and target-size retries. Output
-reservations protect existing files. Publication from a temporary destination
+reservations protect existing files. Batch planning groups case variants on
+Windows and macOS. Exclusive creation retries filename collisions on every
+filesystem. The scanner follows linked files but skips directory links. Publication from a temporary destination
 requires an explicit save target.
 
 ## Upgrades

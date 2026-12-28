@@ -1,3 +1,27 @@
+# vidcord 8.0 performance and frame accuracy
+
+Each comparison uses the builds and hardware named in its section. The
+Windows OBS and Apple M4 comparisons track improvements during 8.0 development.
+The historical WebView comparison uses a separate synthetic fixture. None of
+these figures is a general speedup over 7.9.
+
+## Final Windows AV1 checks
+
+At [4a4847c](https://github.com/cyroz1/vidcord/commit/4a4847c15730b0e8dd4911a5f68efb3f763ee0a8),
+the Windows hardware preview was compared with actual full-resolution PNG
+snapshots on four 2560×1440, 60 fps OBS recordings. The files ranged from
+26 seconds to 59 minutes 43 seconds and used video time bases of 1/60 and
+1/15360. At 0, 6.72, 17.28 and 0.5 seconds, the largest mean absolute RGB
+channel difference after nearest-neighbor resizing to 540×304 was **1.10**
+on a 0–255 scale. The acceptance threshold was 5. A separate full-range
+AV1 grayscale fixture measured **2.86** against the saved PNG.
+
+On a 1/60 time base, 6.72 seconds falls between frames 403 and 404.
+The preview, snapshot and re-encode now use frame 404. The 6.72–9.72 s
+selection produced 180 video frames and 3.000 seconds of audio on two
+recordings. Resuming playback on the long capture took **11.5 ms median**
+to the next frame across ten short pauses (7–15 ms).
+
 ## Windows fine trimming on OBS AV1 captures
 
 Set both `VIDCORD_BENCH_COLD=1` and `VIDCORD_BENCH_FINE_TRIM=1` when
@@ -243,7 +267,7 @@ Separate filesystem tests over six runs reduced the median scan for 2,000 empty
 MP4 entries from 84 to 29.5 ms and naming 200 same-stem outputs from 137 to 1.43 ms.
 These isolate directory traversal and name selection. They exclude probing and encoding.
 
-# Windows comparison with Tauri 8.0
+## Historical Windows comparison with the Tauri 8.0 prototype
 
 **The persistent decoder reduced native playback CPU by 48% and cut median
 latency for varied seeks from 75.8 to 53.0 ms.** The native median was 1.38 ms for cached targets
@@ -499,7 +523,7 @@ to return to default scaling and GPU processing.
 
 Windows 11 Pro, Ryzen 7 7800X3D, 16 logical processors, Radeon RX 7900 GRE,
 125% scaling, FFmpeg 9.0.2. All three runs used instrumented release builds
-on the same PC. The Tauri client is the 8.0 app on this branch. The two Rust
+on the same PC. The Tauri client was an earlier 8.0 prototype. The two Rust
 runs used the same executable with D3D11 enabled or disabled. Both used egui
 software rendering. The source was a synthetic 24-second 1080p30 H.264 clip
 with a two-second GOP and AAC. Other codecs, frame rates, hardware and OSes
@@ -626,17 +650,8 @@ PowerShell, use a new path for the fixture.
 
 ```powershell
 ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=30:duration=24 -f lavfi -i sine=frequency=440:duration=24 -c:v libx264 -threads 4 -crf 20 -preset veryfast -g 60 -pix_fmt yuv420p -c:a aac audit1080.mp4
-npm ci
-npm run tauri -- build --no-bundle --config src-tauri/tauri.e2e.conf.json --features e2e
-node native/bench-tauri.cjs audit1080.mp4
-# Repeat with the startup argument for startup-only trials.
-node native/bench-tauri.cjs audit1080.mp4 startup
-# Use the directory printed by the full baseline run.
-python native/sample.py "<baseline-directory>"
-
 cargo build --manifest-path native/Cargo.toml --release --locked --features e2e
 python native/startup.py native/target/release/vidcord-native.exe
-$env:SDL_AUDIODRIVER = "dummy"
 python native/bench.py native/target/release/vidcord-native.exe audit1080.mp4
 $env:VIDCORD_SOFTWARE_PREVIEW = "1"
 python native/bench.py native/target/release/vidcord-native.exe audit1080.mp4
@@ -648,8 +663,8 @@ cargo build --manifest-path native/Cargo.toml --release --locked --features e2e,
 python native/bench.py native/target/release/vidcord-native.exe audit1080.mp4
 ```
 
-The Tauri harness prints its temporary profile path and leaves samples and
-outputs there for inspection. The native runner checks its generated files and
-removes its temporary directory on exit. Use a fresh terminal or restore the
-audio driver environment after benchmarking. Build again without features for
-an ordinary desktop binary.
+The native runner checks its generated files and removes its temporary
+directory on exit. Build without features for an ordinary desktop binary.
+For the historical WebView comparison, use the [archived harness and build
+configuration](https://github.com/cyroz1/vidcord/tree/5fe572369cd8473cd64477eb8f9c381716f30c9e/native)
+from the same revision in a separate checkout.

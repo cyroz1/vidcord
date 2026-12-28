@@ -13,7 +13,7 @@
     <meta name="apple-mobile-web-app-title" content="vidcord" />
     <meta
       name="description"
-      content="vidcord is a native Rust video compressor for Discord. Download the native app for system FFmpeg, GPU encoders, and OS integrations, or use the quick no-install browser demo on a phone, tablet, or desktop when you are in a pinch."
+      content="Trim and compress videos for Discord with targets from 20 MB to 1 GB. Use your GPU on Windows, macOS or Linux, or edit in your browser. Videos stay local."
     />
     <link rel="canonical" href="https://vidcord.app/" />
     <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
@@ -36,7 +36,7 @@
     />
     <meta
       property="og:description"
-      content="Native Rust desktop app with system FFmpeg and quick browser demo. Videos stay on device; no account is required and no automatic usage telemetry is collected. Bug reports are user-submitted."
+      content="Turn a recording into a Discord-ready clip. Pick a size, trim the action and export locally. Free, with no watermarks or sign-up."
     />
     <meta property="og:site_name" content="vidcord" />
     <meta property="og:locale" content="en_US" />
@@ -53,7 +53,7 @@
     />
     <meta
       name="twitter:description"
-      content="Native desktop Discord video compression with system FFmpeg, plus a quick no-install browser demo. Videos stay local; optional bug reports are user-submitted."
+      content="Trim, compress and share clips that fit Discord. Use hardware encoding on desktop or edit locally in your browser."
     />
     <meta name="twitter:image" content="https://vidcord.app/icon.png" />
     <meta name="twitter:image:alt" content="vidcord app logo" />
@@ -70,7 +70,7 @@
             "url": "https://vidcord.app/",
             "name": "vidcord",
             "alternateName": "vidcord video compressor",
-            "description": "Desktop-first local video compression for Discord with a quick no-install browser demo for in-a-pinch phone, tablet, or desktop use.",
+            "description": "Local video compression for Discord with a desktop app and a no-install browser editor.",
             "inLanguage": "en-US"
           },
           {
@@ -86,7 +86,7 @@
             "operatingSystem": ["Windows", "macOS", "Linux"],
             "license": "https://github.com/cyroz1/vidcord/blob/main/LICENSE",
             "softwareRequirements": "The desktop edition requires FFmpeg and ffprobe on PATH; the browser edition requires a modern browser with WebAssembly and browser-readable input up to 512 MB per selected file.",
-            "description": "vidcord is a native Rust video compressor for Discord with system FFmpeg, GPU encoder support, OS integrations, and a quick no-install browser fallback for phone, tablet, or desktop use.",
+            "description": "Trim recordings, choose a Discord size target, mix audio tracks and export locally. The desktop app uses system FFmpeg and supports GPU encoding. The browser editor requires no installation.",
             "featureList": [
               "Local video compression in the browser with FFmpeg WebAssembly or in the desktop app with system FFmpeg",
               "Discord upload targets of 20 MB, 50 MB, 100 MB, 500 MB, and 1 GB",
@@ -94,13 +94,13 @@
               "Animated GIF and WebP exports with 5 MB, 10 MB, or 20 MB size targets",
               "Desktop GPU encoder detection for NVENC, AMF, QSV, VAAPI, and VideoToolbox",
               "Desktop Open With integration, native output locations, notifications, and taskbar or Dock progress",
-              "Desktop clipboard video import and Latest Recording shortcut",
+              "Desktop clipboard video import and Latest Recording search in the system video folder and its subfolders",
               "Clip folder saves raw clipboard video exports to Downloads when there is no source path",
               "Optional mixing of selected audio tracks into one 128 kbps stream in both editions, subject to browser track availability. Tracks are averaged with or without peak normalization.",
-              "Desktop recursive video folder imports through drag-and-drop, folder selection, and file-manager context menus",
+              "Recursive desktop folder imports with skipped-item reporting, shared start and end trims, and collision-safe batch output",
               "Linux packages register supported-video and folder Open With associations at install; AppImages refresh existing vidcord entries and offer per-user registration in setup",
               "Desktop close-after-export option for successful exports, snapshots, and completed batches",
-              "Native Rust desktop preview with cached scrubbing and frame stepping on Windows, macOS, and Linux, with PNG snapshots from the current frame",
+              "Desktop preview with cached scrubbing and frame stepping on Windows, macOS, and Linux, with PNG snapshots from the current frame",
               "Linux package repositories use signed metadata for package-manager updates; Windows, macOS, and AppImage in-app updates verify GitHub's published SHA-256 digest and an independent Ed25519 release signature",
               "Browser trim, crop, audio normalization, snapshots, and reorderable/retryable same-profile batches for up to 12 browser-readable files",
               "Browser input codec compatibility, live export metrics, memory warnings, and a faster x264 preset on phones",
@@ -150,7 +150,7 @@
                 "name": "Is the browser demo suitable for mobile?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Yes, as a quick no-install fallback for a phone or tablet. It works best for browser-readable files up to 512 MB each, but browser memory, device performance, source format, and download behavior vary. Use the desktop app for large or difficult inputs, GPU encoding, per-file Batch trims, saved presets, native destinations, Open With, and other OS integrations."
+                  "text": "Yes, as a quick no-install fallback for a phone or tablet. It works best for browser-readable files up to 512 MB each, but browser memory, device performance, source format, and download behavior vary. Use the desktop app for large or difficult inputs, GPU encoding, shared Batch trim offsets, saved presets, native destinations, Open With, and other OS integrations."
                 }
               },
               {
@@ -198,7 +198,7 @@
                 "name": "How do I upgrade from 7.9 to 8.0?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Quit vidcord, then run the Windows installer in place, replace the Mac app in Applications, update through your Linux repository or reinstall the same package format, or replace the old AppImage at the same path. Compatible settings and presets are imported on first launch."
+                  "text": "Quit vidcord, then run the Windows installer in place, replace the Mac app in Applications, update through your Linux repository or reinstall the same package format, or replace the old AppImage at the same path. Compatible settings and presets are imported on first launch. Standalone Linux package users should keep their package format if 7.9 offers an AppImage."
                 }
               },
               {
@@ -214,7 +214,7 @@
         ]
       }
     </script>
-    <script type="module" crossorigin src="/assets/index-DaoEXqbh.js"></script>
+    <script type="module" crossorigin src="/assets/index-BVoFu2tn.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-BLXQ4ufn.js" />
     <link rel="modulepreload" crossorigin href="/assets/react-BTvnCvXU.js" />
     <link rel="stylesheet" crossorigin href="/assets/index-DKSrmheq.css" />
@@ -223,7 +223,7 @@
       href="/marketing.css?v=5ad750daa5bc"
       data-vidcord-marketing-styles="true"
     />
-    <link rel="modulepreload" href="/assets/WebApp-BOhfIEgJ.js" crossorigin />
+    <link rel="modulepreload" href="/assets/WebApp-CwZrwD2v.js" crossorigin />
     <link rel="stylesheet" href="/assets/WebApp-BDwPwYEH.css" crossorigin />
     <link
       rel="preload"

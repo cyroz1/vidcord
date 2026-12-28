@@ -786,9 +786,9 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
             </span>
           </h1>
           <p className="hero-body">
-            Compress MP4, MOV, MKV, AVI, WebM, FLV, and WMV for Discord&apos;s 20 MB–1 GB limits
-            with system FFmpeg. Trim without re-encoding or make target-size animated GIF or WebP
-            files.
+            Trim a recording, choose a Discord size target from 20 MB to 1 GB, and save a clip ready
+            to share. You can also cut without re-encoding or make a GIF or WebP. Your videos stay
+            on your device.
           </p>
 
           <div className="hero-actions">
@@ -978,37 +978,29 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
 
       <section className="workflow-section" id="why-native" aria-labelledby="why-native-title">
         <div className="section-heading">
-          <h2 id="why-native-title">Why use a native Discord video compressor?</h2>
-          <p>The desktop app uses your computer’s hardware and works offline.</p>
+          <h2 id="why-native-title">Why use the desktop app?</h2>
+          <p>Work offline, even with long recordings. No accounts, watermarks or daily limits.</p>
         </div>
         <div className="workflow-grid">
           <article>
-            <h3>No upload, no waiting in line</h3>
+            <h3>Find the moment</h3>
             <p>
-              Choose your clip, set a target size, and start encoding on your device. Even large
-              recordings can skip the upload queue.
+              Open your latest recording, scrub to the action and step through it one frame at a
+              time. Zoom in to adjust the cut, then loop the selection to check it.
             </p>
           </article>
           <article>
-            <h3>Your videos stay private</h3>
+            <h3>Keep the audio you want</h3>
             <p>
-              Nothing is sent to a server for compression. Screen recordings, gameplay, and personal
-              clips stay on your device from import to export.
+              Recorded your game, microphone and chat on separate tracks? In Advanced, choose which
+              tracks to keep. Mix them for sharing or leave them separate for editing.
             </p>
           </article>
           <article>
-            <h3>No watermarks, accounts, or daily caps</h3>
+            <h3>Save a whole folder of clips</h3>
             <p>
-              vidcord is free and open source. There is no sign-up, no watermark on exports, and no
-              per-day limit on how much you can compress.
-            </p>
-          </article>
-          <article>
-            <h3>Built for big files</h3>
-            <p>
-              The desktop app uses system FFmpeg and GPU encoders (NVENC, AMF, QSV, VAAPI,
-              VideoToolbox), so it handles large local files that online tools refuse, cap, or
-              charge for.
+              Drop a folder, set a size target and let vidcord process up to two clips at a time.
+              Use a supported GPU to speed up encoding and copy the finished files together.
             </p>
           </article>
         </div>
@@ -1051,8 +1043,8 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
         title="Simple when you want it. Precise when you need it."
         copy="Both editions offer crop, size, resolution, FPS, and audio controls. In Advanced, keep audio tracks separate or merge them into one 128 kbps stream. The browser can only list tracks it detects. Preview plays the first selected track. Desktop adds encoder selection, presets, native destinations, copy/reveal/no-action completion choices, and an optional close-after-export setting."
         items={[
-          "Browser Batch: up to 12 full-length files, one Compress profile, per-file details, and aggregate ETA. Desktop adds per-file trims and parallel encoding.",
-          "Long target-size exports sample a short segment for the initial bitrate estimate, then refine undersized results while keeping the best in-range output.",
+          "Browser Batch: up to 12 full-length files, one Compress profile, per-file details, and aggregate ETA. Desktop adds shared start and end trims and parallel encoding.",
+          "Long exports can sample a short segment to estimate bitrate. Desktop skips that step when the source already fits comfortably.",
           "Safe cancellation and collision-safe native filenames.",
           "Desktop presets: Autosave, restore, and delete. FPS: 24, 30, 60, or custom (browser source metadata permitting).",
           "Crop presets: 16:9, 1:1, 9:16, 4:3, 3:4, 4:5, and 5:4.",
@@ -1095,12 +1087,12 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
 
       <DetailSection
         title="Compress a whole queue in Batch mode."
-        copy="Queue clips with per-file status and aggregate progress. Desktop adds folder scanning, separate trims, parallel encoding, and native outputs."
+        copy="Queue clips with per-file status and aggregate progress. Desktop adds folder scanning, shared trim offsets, parallel encoding, and native outputs."
         items={[
           "Browse or drop browser files; desktop opens files or folders from Explorer or Finder, the folder picker, or the file-manager context menu, and scans folders recursively.",
           "Desktop flags skipped, linked, or unreadable files; it runs two encodes at once with serial fallback.",
           "Continue after failures, retry failed browser jobs, or cancel and skip queued work.",
-          "Browser Batch uses one Compress profile; desktop adds per-file trims and collision-safe MP4 outputs.",
+          "Set one start trim and one end trim for the whole desktop queue. Existing output names get a numbered suffix.",
         ]}
         image={windowScreenshot(
           "batchmode",
@@ -1122,7 +1114,7 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
               folders when installed. AppImage users can enable Open With in the setup panel. Folder
               imports scan subfolders and report skipped items. Paste Video opens a copied file in
               place or accepts up to 512 MiB of video data from the clipboard. Latest Recording
-              searches local capture folders.
+              finds the newest video in your system video folder and its subfolders.
             </p>
           </div>
         </div>
@@ -1226,10 +1218,9 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
           <article>
             <h3>Why use a native app instead of an online Discord video compressor?</h3>
             <p>
-              Online compressors upload your whole video to a server, queue the encode, and often
-              add watermarks, file-size caps, or daily limits. vidcord is a native app that encodes
-              on your own machine with system FFmpeg and GPU acceleration: no upload wait, no
-              account, no watermark, and no cap on how much you compress.
+              You can compress long recordings offline without uploading the source file. The
+              desktop app uses system FFmpeg for MP4, MOV, MKV, AVI, WebM, FLV and WMV, with GPU
+              acceleration on supported hardware.
             </p>
           </article>
           <article>
@@ -1268,7 +1259,7 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
             <p>
               Yes. Select or drop browser files; desktop also imports folders recursively, from the
               folder picker or file-manager context menu. Browser Batch supports up to 12 files;
-              desktop adds per-file trims and parallel workers.
+              desktop applies shared trim offsets and runs up to two encodes at a time.
             </p>
           </article>
           <article>
@@ -1330,7 +1321,12 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
               vidcord from the Mac disk image into Applications and choose Replace. On Linux, update
               through your existing repository or install the same package format again. For an
               AppImage, replace the old file at the same path and launch it. The native app imports
-              compatible settings and presets on first launch.
+              compatible settings and presets on first launch. If 7.9 offers an AppImage for a
+              standalone Linux package, keep your package format instead.{" "}
+              <a href="https://github.com/cyroz1/vidcord/blob/8.0/docs/UPGRADING.md">
+                Read the upgrade guide
+              </a>
+              .
             </p>
           </article>
           <article>

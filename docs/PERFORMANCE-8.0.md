@@ -204,7 +204,7 @@ gameplay, screen recordings or camera footage.
 Each workflow now watches its own definition. Desktop build and end-to-end jobs
 also watch the scripts they execute. Site parity checks include untracked output.
 The release tag, signing, and publication paths are unchanged. The lockfile update
-cleared the two npm audit findings. Run the [verification matrix](ARCHITECTURE.md#verification-and-workflow-scope)
+cleared the two npm audit findings. Run the [verification matrix](ARCHITECTURE.md#verification)
 before release. For native profiling, compare the same clips, presets, monitor
 scale, FFmpeg build and power mode across revisions. Record cold launch, settled
 idle, seek latency, peak memory, elapsed export time and output size separately.

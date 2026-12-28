@@ -1,7 +1,7 @@
 {
   "name": "vidcord",
   "short_name": "vidcord",
-  "description": "Free, open-source vidcord desktop video compressor with a quick no-install browser fallback for mobile and desktop.",
+  "description": "Compress and trim Discord videos locally with the desktop app or the no-install browser editor.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -1,8 +1,9 @@
 # vidcord - Free Discord Video Compressor for Web, Windows, macOS, and Linux
 
 > **8.0 release candidate**
-> The new desktop editor is built in Rust. [See the controls and known differences](native/README.md)
-> or [review the benchmarks](native/BENCHMARKS.md). Public downloads remain on the current stable release until publication.
+> [Read the 8.0 release notes](CHANGELOG.md#v80), [compare performance](native/BENCHMARKS.md)
+> or [upgrade from 7.9](docs/UPGRADING.md). Public downloads point to the
+> latest stable release until 8.0 is published.
 
 <p>
   <img src="site/marketing-assets/icon.png" height="64" alt="vidcord app icon">
@@ -32,16 +33,15 @@ Reorder the queue with drag-and-drop or arrow controls, and retry failed or
 cancelled files without rerunning completed downloads.
 The desktop app additionally supports folder imports from drag-and-drop, the
 folder picker, and file-manager context menus, plus Open With, command-line file
-arguments, second-instance forwarding, per-video batch trims, native output
+arguments, second-instance forwarding, shared batch trims, native output
 handling, and native parallel workers. You can also paste a video from the
 clipboard (Ctrl+V / Cmd+V or the Paste Video button). Copied files open in
 place. Videos pasted as raw clipboard data can be up to 512 MiB. For these videos,
 Clip folder saves to Downloads because there is no original folder.
-Latest Recording checks dedicated capture folders before falling back to the
-system video folder and its immediate subfolders.
-On macOS, the last search covers the top level of Pictures and Desktop. Folder
-imports scan subfolders up to a safety limit, queue supported videos, report
-skipped files, and warn when a large scan stops early.
+**Latest Recording** finds the most recently modified supported video in
+your system video folder and its subfolders. Folder scans stop at 100,000
+items and warn if incomplete. They accept linked video files, skip linked
+directories, and report unreadable items and unsupported files separately.
 
 The native desktop app imports **MP4, MOV, MKV, AVI, WebM, FLV, and WMV**;
 codec support within those containers depends on your system [FFmpeg](https://ffmpeg.org) install. It
@@ -60,6 +60,18 @@ desktop app uses Rust and egui. The browser editor uses React and FFmpeg WebAsse
   <img alt="Build"        src="https://img.shields.io/github/actions/workflow/status/cyroz1/vidcord/build.yml?branch=main">
   <img alt="License"      src="https://img.shields.io/badge/license-MIT-blue">
 </p>
+
+## What changed in 8.0
+
+Drag a trim handle to see the selection move immediately. The preview can
+show a nearby cached frame during a drag and resolves the exact frame when
+you release it. Short pauses keep the decoders ready for up to 30 seconds.
+
+In [Windows tests on a 26-second OBS AV1 replay](native/BENCHMARKS.md),
+the first backward trim adjustment took **2.9 ms**, down from **208 ms**
+in an earlier 8.0 build. Opening the same replay and saving a 480p MP4
+took **4.62 s**, down from **16.47 s**. These timings depend on the clip,
+hardware and settings. Jumping to uncached footage takes longer.
 
 ## Upgrading from 7.9
 
@@ -150,22 +162,22 @@ and retry oversized results with safer bitrates and CPU fallback.
 
 ## Features
 
-- **Desktop saved settings presets** — the native app autosaves the last settings used by default;
-  use the bottom-right preset dropdown to save, restore, and delete up to 20 named compression and
-  mode configurations. Names are limited to 40 characters; changing a saved preset's settings
-  returns the selector to Autosave, while output destination, completion action, and close-app
-  preference remain separate autosaved settings.
+- **Desktop settings presets** — the footer menu saves, restores and deletes
+  named profiles. Each profile includes export settings, the destination,
+  completion action and close-after-export preference. Changes are autosaved
+  separately from the named copy.
 
 - **Desktop Batch mode** — selecting two or more videos switches from the single-video
   workflows automatically. The queue probes and shows each file's resolution, frame rate, codec,
   bitrate, and duration, with per-file queued, encoding, completed, failed, or cancelled states.
   Batch uses standard Compress controls only, always writes MP4 output, and provides separate
   start-trim and end-trim seconds that default to `0`. Reorder items with drag-and-drop or the
-  keyboard arrow controls, remove queued items before export, or use **Clear queue** to remove all
+  arrow buttons, remove queued items before export, or use **Clear queue** to remove all
   queued videos at once. Retry failed or cancelled items individually or together without rerunning
-  completed outputs. Saved presets cannot be restored while Batch is active, keeping its shared
-  Compress profile intact. When a trim would leave less than one second, the two trim values are
-  reduced proportionally.
+  completed outputs. Restoring a preset in Batch keeps the queue open and
+  applies its shared settings. The same start and end offsets apply to each
+  clip. For clips at least a second long, vidcord reduces the offsets
+  proportionally if needed to keep one second. Shorter clips stay intact.
 - **Desktop parallel batch encoding** — up to two videos encode concurrently by default. If the selected
   encoder reports a device, session, or resource-contention error, remaining work continues one
   video at a time. Individual probe or encode failures do not stop the queue, and aggregate
@@ -192,10 +204,10 @@ and retry oversized results with safer bitrates and CPU fallback.
   progressively lower visual complexity without changing the selected FPS.
 - **Advanced mode** — custom target size (MB), output resolution, FPS, and audio
   normalization in both editions. The desktop app additionally accepts any
-  FFmpeg video encoder string, offers autocomplete from installed encoders, and
-  provides a per-video audio-track selector; the browser shows track choices when
-  its media APIs expose multiple tracks. Preview plays only the first selected
-  track when several are selected. Leave target size empty to encode at
+  FFmpeg video encoder name or lets you pick one from the encoder panel.
+  Choose tracks in the audio mixer. The browser can list tracks exposed by
+  its media APIs or a supported MP4 index. Desktop preview plays the first
+  selected track. Browser preview depends on track-switching support. Leave target size empty to encode at
   the source bitrate without a file-size limit.
 - **Aspect-ratio cropping** — available in Compress, Advanced, and GIF Mode;
   crop to 16:9, 1:1, 9:16, 4:3, 3:4, 4:5, or 5:4 before scaling. A preset
@@ -398,7 +410,7 @@ integrations—use the native app.
 | Inputs                 | Formats the browser can decode                                                      | MP4/MOV/MKV/AVI/WebM/FLV/WMV; installed FFmpeg codecs                             |
 | Modes                  | Compress, Advanced, Lossless Trim, GIF (GIF or WebP)                                | Compress, Advanced, Lossless Trim, GIF (GIF or WebP)                              |
 | Audio                  | Normalize, remove or merge exposed tracks. Preview plays the first selection.       | Separate or merged tracks, normalization or removal; preview plays first selected |
-| Batch                  | Up to 12 files; shared Compress profile, full duration, browser downloads           | Shared controls plus per-file trims and native workers                            |
+| Batch                  | Up to 12 files; shared Compress profile, full duration, browser downloads           | Shared start and end trims, up to two native workers                            |
 | Output                 | Browser downloads                                                                   | Downloads, source folder, custom folder, or save prompt                           |
 | Saved settings presets | Not available                                                                       | Available in the desktop footer                                                   |
 | Native integrations    | None                                                                                | Open With, clipboard/reveal, notifications, taskbar/Dock                          |
@@ -589,9 +601,9 @@ preserve the full selection.
    is inside the trim.
 5. **Choose audio handling** — keep the prioritized track, peak-normalize it to 0 dB, or
    remove audio to reserve more bitrate for video. In Advanced mode, open the
-   track picker beside the mute and normalize buttons to inspect every source track,
+   audio mixer to inspect every source track,
    then select the tracks to keep for this video. Separate tracks reserve 128 kbps
-   each. Choose **Merge selected tracks into one** to reserve 128 kbps total for
+   each. Choose **Mix selected tracks into one** to reserve 128 kbps total for
    two or more tracks. Preview plays only the first selected track.
 6. **Export.** Compress and Advanced re-encode to the selected target, Lossless
    Trim uses **Trim Without Re-encoding** after keyframe discovery, and GIF mode
@@ -601,21 +613,18 @@ preserve the full selection.
 
 In Batch mode, the queue shows source details and per-file status while each
 video uses the same standard Compress target, crop, FPS, encoder, audio, and
-separate start/end trim settings. Up to two encodes run in parallel by default;
+shared start and end trim offsets. Up to two encodes run in parallel by default;
 resource contention switches the remaining queue to one-at-a-time processing.
 The queue continues after individual probe or encode failures, reports an
 aggregate ETA for the remaining work, and skips queued items when cancelled.
 Drag items or use the per-row arrows to choose the execution order before starting. **Clear queue**
 removes every queued video at once. After a run, Retry reprocesses only failed or cancelled entries;
-completed items and their outputs remain in place. Saved presets are disabled while Batch mode is
-active so all queued videos use the shared Compress profile.
+completed items and their outputs remain in place. Applying a preset keeps the queue in Batch mode.
 
 The desktop footer preset selector starts at **Autosave**. Save the current
 compression and mode settings as a named preset, restore it later, or delete it;
 if you change one of those settings afterward, the selector returns to Autosave
-to show that the saved preset no longer matches. Output destination, custom
-folder, completion action, and close-app preference are saved independently for
-the next launch. The browser editor has no saved setting-preset UI.
+to show that the saved preset no longer matches. Restoring a preset also restores its output folder, completion action and close-after-export preference. The browser editor has no saved setting-preset UI.
 
 Compression goes to `~/Downloads/<original-name>-vidcord.mp4` by default, with
 `-1`, `-2`, … appended if the name is taken. Lossless Trim uses the same
@@ -636,11 +645,12 @@ successful batch.
 
 | Key                        | Action                                   |
 | -------------------------- | ---------------------------------------- |
-| `Space`                    | Play / stop preview from the playhead    |
-| `,` / `.`                  | Step to the previous / next video frame  |
-| `Shift` + `←` / `→`        | Nudge active trim handle by a small step |
+| `Space`                    | Play / pause preview at the playhead    |
+| `,` / `.` or `←` / `→`     | Step to the previous / next video frame  |
+| `L`                        | Play from the current position           |
+| `Shift` + `←` / `→`        | Nudge the active trim handle by 20 ms |
 | `J` / `K`                  | Jump playhead to trim start / end        |
-| `[` / `]`                  | Nudge trim start / end by a small step   |
+| `[` / `]`                  | Extend the start / end by 100 ms   |
 | `I` / `O`                  | Set trim in / out to current playhead    |
 | `R` / `U`                  | Reset trim to full clip                  |
 | `Cmd/Ctrl` + `Z`           | Undo trim                                |
@@ -869,7 +879,7 @@ but browser memory, device performance, source format, and download behavior
 vary by browser. The encoder is fixed to `libx264`, Browser Batch uses one
 full-duration Compress profile for up to 12 files, and the browser controls the
 download location. Use the desktop app for large or difficult inputs, GPU
-encoding, per-file Batch trims, saved presets, native folders, Open With, and
+encoding, shared Batch trims, saved presets, native folders, Open With, and
 the other desktop integrations.
 
 ### How do desktop updates work?
@@ -927,7 +937,7 @@ audio settings to each full-duration file, reports per-file progress plus an
 aggregate ETA, and can retry failed or cancelled items. The desktop app also
 accepts Open With, command-line file arguments, and second-instance launches;
 folders can be imported recursively from drag-and-drop, the folder picker, and
-file-manager context menus. Its Batch mode adds separate start/end trims, up to
+file-manager context menus. Its Batch mode adds shared start and end trims, up to
 two native workers, and native output handling. Folder scans stop at a safety
 limit and warn when results may be incomplete.
 
