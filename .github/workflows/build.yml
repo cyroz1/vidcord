@@ -200,7 +200,7 @@ jobs:
             \( -name '*.list' -o -name '*.sources' -o -name 'apt-mirrors.txt' \) \
             -exec sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' {} +
           packages=(libasound2-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev
-            rpm xdg-utils zsync desktop-file-utils apt-utils dnf createrepo-c)
+            rpm xdg-utils zsync desktop-file-utils apt-utils createrepo-c)
           for attempt in 1 2 3; do
             if sudo apt-get update -o Acquire::Retries=3 &&
               sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends -o Acquire::Retries=3 "${packages[@]}"; then

@@ -45,31 +45,25 @@ rpm_db=(sudo rpm --root "$work/rpm" --dbpath /var/lib/rpm)
 mkdir "$work/repo"
 cp "artifacts/vidcord_${version}_$arch.rpm" "$work/repo/"
 createrepo_c "$work/repo"
+# Run the resolver against Fedora's own RPM database. Ubuntu uses a
+# different per-user database path. Keep all repository access offline.
+mkdir "$work/sources"
+printf '%s\n' '[vidcord]' 'name=vidcord' 'baseurl=file:///repo' 'enabled=1' > "$work/sources/vidcord.repo"
+docker run --rm --network none \
+  --mount "type=bind,source=$old_rpm,target=/old.rpm,readonly" \
+  --mount "type=bind,source=$work/repo,target=/repo,readonly" \
+  --mount "type=bind,source=$work/sources,target=/etc/yum.repos.d,readonly" \
+  fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5 \
+  bash -ec '
+    rpm -U --nodeps --noscripts --notriggers /old.rpm
+    test "$(rpm -q --qf "%{VERSION}" vidcord)" = 7.9.0
+    dnf5 --repo=vidcord list --upgrades vidcord > /tmp/updates
+    cat /tmp/updates
+    grep -F "vidcord.$1" /tmp/updates | grep -F "$2-1"
+  ' fixture "$arch" "$version"
 for pkg in "$old_rpm" "artifacts/vidcord_${version}_$arch.rpm"; do
   "${rpm_db[@]}" -U --nodeps --noscripts --notriggers "$pkg"
   test -x "$work/rpm/usr/bin/vidcord"
-  if [[ "$pkg" == "$old_rpm" ]]; then
-    # Debian's rpm defaults to a per-user database. Point DNF at the same
-    # isolated RPM database as the transaction above.
-    sudo /usr/bin/python3 - "$work" "$version" <<'PY'
-import dnf, rpm, sys
-root, version = sys.argv[1:]
-rpm.addMacro("_dbpath", "/var/lib/rpm")
-with dnf.Base() as base:
-    base.conf.installroot = root + "/rpm"
-    # The isolated database only contains vidcord, so there is no distro
-    # release RPM for libdnf to infer this mandatory string from.
-    base.conf.substitutions["releasever"] = "1"
-    base.conf.cachedir = root + "/cache"
-    base.repos.add_new_repo("vidcord", base.conf, baseurl=["file://" + root + "/repo"])
-    base.fill_sack()
-    query = base.sack.query().filter(name="vidcord")
-    installed = [p.version for p in query.installed()]
-    candidates = [p.version for p in query.upgrades()]
-    print("DNF installed:", installed, "upgrade candidates:", candidates)
-    assert installed == ["7.9.0"] and candidates == [version]
-PY
-  fi
 done
 test "$("${rpm_db[@]}" -q --qf '%{VERSION}' vidcord)" = "$version"
 cmp "$work/rpm/usr/bin/vidcord" "$payload"
