@@ -10,6 +10,12 @@ FFprobe installed. No video conversion or account migration is required.
 The [public updater](RELEASE_SIGNING.md) offers published versions only.
 A branch build does not change the public update feed.
 
+The 7.9 prompt checks GitHub for a newer release. It needs the matching
+installer, its SHA-256 digest and its detached signature. It opens setup
+on Windows, opens the DMG on macOS and reveals the AppImage on Linux.
+Complete the replacement as described below. Configured Linux repositories
+handle their own upgrades and suppress the prompt.
+
 ## Windows
 
 1. Let the updater open setup or download the matching x64 or ARM64
@@ -53,6 +59,13 @@ version in the footer and select **Add this executable to Open With for my accou
 External launcher tools and custom shortcuts may need their paths updated manually.
 
 ## Check your upgrade
+
+Package upgrades replace files owned by the old package. They do not
+uninstall system WebView2, WebKit, GTK or GStreamer. On macOS and Linux,
+the first native launch with a previous settings file and no native profile
+also attempts to clear known private WebKit stores. Linked, inaccessible
+or unrecognized data may remain. The old preferences are retained for
+migration and recovery.
 
 - Confirm the footer shows 8.0. Open a saved preset, check the encoder and
   destination, preview a short clip and export it.

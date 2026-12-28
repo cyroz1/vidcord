@@ -7,6 +7,11 @@ import sys
 root = Path(sys.argv[1])
 version = json.loads(Path("native/tauri.conf.json").read_text())["version"]
 previous = json.loads(Path("scripts/release-7.9.json").read_text())
+# Existing 7.9 clients have this verifier compiled in. A replacement key
+# requires a separate migration before publishing updates for those clients.
+legacy_key = "94fc00f182bfe4c3499e6c5d88b053392f1208a94b720d0266c8c7830e01b96e"
+if Path("native/update-signing-public-key.hex").read_text().strip() != legacy_key:
+    raise SystemExit("The update signing key does not match the released 7.9 updater")
 expected = {name.replace("7.9.0", version) for name in previous}
 images = {name for name in expected if name.endswith(".AppImage")}
 expected.update(name + ".zsync" for name in images)

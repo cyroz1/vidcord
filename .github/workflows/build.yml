@@ -200,7 +200,7 @@ jobs:
             \( -name '*.list' -o -name '*.sources' -o -name 'apt-mirrors.txt' \) \
             -exec sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' {} +
           packages=(libasound2-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev
-            rpm xdg-utils zsync desktop-file-utils)
+            rpm xdg-utils zsync desktop-file-utils apt-utils dnf createrepo-c)
           for attempt in 1 2 3; do
             if sudo apt-get update -o Acquire::Retries=3 &&
               sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends -o Acquire::Retries=3 "${packages[@]}"; then
@@ -273,6 +273,19 @@ jobs:
           test "$(plutil -extract CFBundleShortVersionString raw "$app/$plist")" = "$(node -p 'require("./native/tauri.conf.json").version')"
           lipo "$app/Contents/MacOS/vidcord" -verify_arch x86_64 arm64
           codesign --verify --deep --strict "$app"
+          python3 - "$work/previous.app/$plist" "$app/$plist" <<'PY'
+          import plistlib, sys
+          def registrations(path):
+              with open(path, "rb") as f:
+                  types = plistlib.load(f)["CFBundleDocumentTypes"]
+              return {value for entry in types for key in ("CFBundleTypeExtensions", "LSItemContentTypes")
+                      for value in entry.get(key, [])}
+          old, new = map(registrations, sys.argv[1:])
+          assert old and old <= new, old - new
+          assert "public.folder" in new, new
+          PY
+          otool -L "$app/Contents/MacOS/vidcord" > "$work/linked"
+          if grep -q '/WebKit.framework/' "$work/linked"; then exit 1; fi
 
       - name: Verify installer payload
         if: runner.os == 'Windows'
@@ -512,13 +525,19 @@ jobs:
           docker run --rm --network none \
             --mount "type=bind,source=$old,target=/old.pkg.tar.zst,readonly" \
             --mount "type=bind,source=$PWD/artifacts,target=/new,readonly" \
-            --mount "type=bind,source=$RUNNER_TEMP/expected/usr/bin/vidcord,target=/expected,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/expected/usr,target=/expected,readonly" \
             ${{ matrix.image }} bash -ec '
               pacman -Udd --noconfirm --noscriptlet /old.pkg.tar.zst
               test "$(pacman -Q vidcord-bin)" = "vidcord-bin 7.9.0-1"
-              pacman -Udd --noconfirm --noscriptlet /new/*.pkg.tar.zst
+              mkdir /repo
+              cp /new/*.pkg.tar.zst /repo/
+              repo-add /repo/vidcord.db.tar.gz /repo/*.pkg.tar.zst
+              printf "%s\n" "[options]" "Architecture = auto" "[vidcord]" "SigLevel = Never" "Server = file:///repo" > /tmp/fixture.conf
+              pacman --config /tmp/fixture.conf -Sydd --noconfirm --noscriptlet --needed vidcord-bin
               test -x /usr/bin/vidcord
-              cmp /expected /usr/bin/vidcord
+              cmp /expected/bin/vidcord /usr/bin/vidcord
+              cmp /expected/share/applications/vidcord.desktop /usr/share/applications/vidcord.desktop
+              pacman -Qkk vidcord-bin
             '
 
       - name: Upload Arch package

@@ -337,6 +337,12 @@ impl Editor {
             instance.listen(app.clone());
         }
         let prefs = Preferences::load();
+        // Package managers cannot clean per-user caches from a system install.
+        // Run only during migration, outside the first-frame path.
+        #[cfg(unix)]
+        if Preferences::path().is_some_and(|p| matches!(p.try_exists(), Ok(false))) {
+            runtime.spawn_blocking(crate::legacy_webview::retire);
+        }
         let mut editor = Self {
             save_tx: None,
             save_thread: None,

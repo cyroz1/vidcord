@@ -77,15 +77,29 @@ def run(installer, payload):
         raise RuntimeError("No Install button")
     assert process.wait(timeout=90) == 0
     assert digest(exe) == digest(payload)
+    assert not (folder / "WebView2Loader.dll").exists()
+    assert not (folder / "vidcord-native.exe").exists()
+    command = classes + r"\vidcord.Native.Video\shell\open\command"
+    assert winreg.QueryValue(winreg.HKEY_CURRENT_USER, command) == f'"{exe}" "%1"'
     for ext, expected in [("mp4", "Previous.Player"), ("mkv", "New.Player")]:
         path = classes + "\\." + ext
         assert winreg.QueryValue(winreg.HKEY_CURRENT_USER, path) == expected
+    config = json.loads(Path("native/tauri.conf.json").read_text())
+    formats = next(a["ext"] for a in config["bundle"]["fileAssociations"] if a["name"] == "Video")
+    for ext in formats:
+        path = classes + "\\." + ext
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path + r"\OpenWithProgids") as key:
             assert winreg.QueryValueEx(key, "vidcord.Native.Video")[0] == ""
     assert digest(prefs) == before
     assert not webview.exists()
     assert not shortcut.exists()
-    assert (programs / "vidcord.lnk").is_file()
+    link = programs / "vidcord.lnk"
+    assert link.is_file()
+    target = subprocess.check_output([
+        "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+        "(New-Object -ComObject WScript.Shell).CreateShortcut($env:VIDCORD_TEST_LINK).TargetPath"
+    ], env={**os.environ, "VIDCORD_TEST_LINK": str(link)}, text=True)
+    assert Path(target.strip()) == exe, target
     assert not (prototype / "vidcord-native.exe").exists()
     assert (prototype / "keep.txt").read_bytes() == b"personal"
     key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\vidcord"

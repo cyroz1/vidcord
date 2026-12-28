@@ -36,6 +36,8 @@ fn install_default_crypto_provider() {
 mod ffmpeg;
 #[allow(dead_code)]
 mod gpu;
+#[cfg(unix)]
+mod legacy_webview;
 #[allow(dead_code)]
 mod log;
 mod media;

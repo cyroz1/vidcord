@@ -21,15 +21,50 @@ touch "$work/deb/var/lib/dpkg/status"
 deb=(sudo dpkg --root="$work/deb" --force-depends)
 "${deb[@]}" --install "$old_deb"
 test -x "$work/deb/usr/bin/vidcord"
+# Check the candidate seen by APT with 7.9 installed. Only the disposable
+# local fixture is trusted here. Leave the runner's sources and lists alone.
+mkdir -p "$work/apt/lists/partial" "$work/apt/empty"
+cp "artifacts/vidcord_${version}_$deb_arch.deb" "$work/apt/"
+(cd "$work/apt" && apt-ftparchive packages . > Packages)
+echo "deb [trusted=yes] file:$work/apt ./" > "$work/apt/local.list"
+apt_opts=(-o "Dir::Etc::sourcelist=$work/apt/local.list"
+          -o "Dir::Etc::sourceparts=$work/apt/empty"
+          -o "Dir::State::lists=$work/apt/lists"
+          -o "Dir::State::status=$work/deb/var/lib/dpkg/status"
+          -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache=)
+apt-get "${apt_opts[@]}" update
+LC_ALL=C apt-cache "${apt_opts[@]}" policy vidcord > "$work/policy"
+grep -Fx "  Installed: 7.9.0" "$work/policy"
+grep -Fx "  Candidate: $version" "$work/policy"
 "${deb[@]}" --install "artifacts/vidcord_${version}_$deb_arch.deb"
 test "$(dpkg-query --admindir="$work/deb/var/lib/dpkg" -W -f='${Version}' vidcord)" = "$version"
 cmp "$work/deb/usr/bin/vidcord" "$payload"
 
 rpm_db=(sudo rpm --root "$work/rpm" --dbpath /var/lib/rpm)
 "${rpm_db[@]}" --initdb
+mkdir "$work/repo"
+cp "artifacts/vidcord_${version}_$arch.rpm" "$work/repo/"
+createrepo_c "$work/repo"
 for pkg in "$old_rpm" "artifacts/vidcord_${version}_$arch.rpm"; do
   "${rpm_db[@]}" -U --nodeps --noscripts --notriggers "$pkg"
   test -x "$work/rpm/usr/bin/vidcord"
+  if [[ "$pkg" == "$old_rpm" ]]; then
+    # Debian's rpm defaults to a per-user database. Point DNF at the same
+    # isolated RPM database as the transaction above.
+    sudo /usr/bin/python3 - "$work" "$version" <<'PY'
+import dnf, rpm, sys
+root, version = sys.argv[1:]
+rpm.addMacro("_dbpath", "/var/lib/rpm")
+with dnf.Base() as base:
+    base.conf.installroot = root + "/rpm"
+    base.conf.cachedir = root + "/cache"
+    base.repos.add_new_repo("vidcord", base.conf, baseurl=["file://" + root + "/repo"])
+    base.fill_sack()
+    query = base.sack.query().filter(name="vidcord")
+    assert [p.version for p in query.installed()] == ["7.9.0"]
+    assert [p.version for p in query.upgrades()] == [version]
+PY
+  fi
 done
 test "$("${rpm_db[@]}" -q --qf '%{VERSION}' vidcord)" = "$version"
 cmp "$work/rpm/usr/bin/vidcord" "$payload"
@@ -56,5 +91,11 @@ if grep -Ei 'webkit|gstreamer|libgtk|not found' "$work/dependencies"; then
 fi
 for root in "$work/deb" "$work/rpm" "$work/squashfs-root"; do
   cmp native/linux/vidcord.desktop "$root/usr/share/applications/vidcord.desktop"
+  desktop="$(mktemp -d)"
+  cp "$root/usr/share/applications/vidcord.desktop" "$desktop/"
+  update-desktop-database "$desktop"
+  for mime in inode/directory video/mp4 video/x-matroska video/webm; do
+    grep -F "$mime=vidcord.desktop;" "$desktop/mimeinfo.cache"
+  done
   test -z "$(find "$root/usr" -type f ! -path "$root/usr/bin/vidcord" ! -name vidcord.desktop ! -name vidcord.png -print -quit)"
 done
