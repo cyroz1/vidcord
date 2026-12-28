@@ -5,6 +5,7 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ## v8.0
 
+- Show trim handle changes in the same paint and reuse recently decoded frames for faster backward adjustments on Windows, including long recordings.
 - Resume playback without repeatedly reopening the video and audio decoders during short pauses.
 - Detect Windows graphics adapters directly and accelerate AV1 exports on Macs with hardware AV1 decoding.
 - Open videos and show the first frame sooner, reduce CPU work during playback and skip unnecessary sample encodes when the source bitrate is well below the size limit.

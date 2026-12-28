@@ -1,3 +1,23 @@
+## Windows fine trimming on OBS AV1 captures
+
+Set both `VIDCORD_BENCH_COLD=1` and `VIDCORD_BENCH_FINE_TRIM=1` when
+running `native/bench.py` with the release e2e executable. The test sets
+the out point at 72% of the video and then moves it back by one frame
+19 times, waiting for exact pixels after each release. The comparison
+used the same harness on 811063c and the updated decoder on the Ryzen
+7 7800X3D and Radeon RX 7900 GRE. All three inputs were 1440p60.
+
+| Recording | First backward nudge before | After | Median of 20 after |
+| --- | ---: | ---: | ---: |
+| 26 s replay | 207.93 ms | 2.88 ms | 1.35 ms |
+| 28 s replay | 357.23 ms | 2.85 ms | 1.46 ms |
+| 59 min 43 s capture | 38.69 ms | 2.76 ms | 1.34 ms |
+
+These are individual runs. The initial jumps still took 218, 371 and
+43 ms respectively. Unrelated cold jumps on the long recording remained
+around 260 ms median. The rolling history reuses up to 32 preroll frames
+and performs no background scan of long recordings.
+
 ## Windows 8.0 OBS replay checks
 
 Compared c791a3e with the Windows D3D11VA decode path on a Ryzen 7 7800X3D

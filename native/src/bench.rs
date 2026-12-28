@@ -56,7 +56,16 @@ impl Bench {
         let c = &e.clips[0];
         self.frames = e.preview.rendered;
         self.clock = Instant::now();
-        e.preview.drag(&e.app.1, c, fraction * c.duration);
+        if std::env::var_os("VIDCORD_BENCH_FINE_TRIM").is_some() {
+            // Walk the out point backward one frame at a time, as when
+            // refining a cut on a zoomed timeline. Wait for exact pixels.
+            let end = (c.duration * 0.72 - self.n as f64 / c.fps()).max(0.);
+            let c = &mut e.clips[0];
+            c.trim(0., end, false);
+            e.preview.release(&e.app.1, c, c.end);
+        } else {
+            e.preview.drag(&e.app.1, c, fraction * c.duration);
+        }
         self.stage = 11;
     }
     fn seek(&mut self, e: &mut Editor) {

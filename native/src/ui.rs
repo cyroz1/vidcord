@@ -1219,7 +1219,11 @@ impl Editor {
                 ui.checkbox(&mut self.preview.sound, "Preview audio");
             }
         });
-        if !self.busy && !ui.ctx().egui_wants_keyboard_input() && self.panel.is_empty() {
+        let track_focused = ui.memory(|m| m.has_focus(Id::new("track")));
+        if !self.busy
+            && (!ui.ctx().egui_wants_keyboard_input() || track_focused)
+            && self.panel.is_empty()
+        {
             let key = |k| ui.input(|i| i.key_pressed(k));
             if key(Key::S) && ui.input(|i| i.modifiers.command && i.modifiers.shift) {
                 self.snapshot(false);
@@ -1589,6 +1593,92 @@ impl Editor {
                 .clamp(0., (d - span).max(0.))
         };
         let px = |t: f64| x + w * ((t - first) / span).clamp(0., 1.) as f32;
+        if d > 0. {
+            let drag = ui
+                .interact(
+                    bar.expand2(vec2(5., 20.)),
+                    Id::new("track"),
+                    Sense::click_and_drag(),
+                )
+                .on_hover_cursor(CursorIcon::ResizeHorizontal);
+            drag.widget_info(|| WidgetInfo::slider(ui.is_enabled(), at, "Playhead in seconds"));
+            focus_outline(ui, &drag);
+            drag.ctx.accesskit_node_builder(drag.id, |node| {
+                node.set_min_numeric_value(0.);
+                node.set_max_numeric_value(d);
+                node.add_action(accesskit::Action::Increment);
+                node.add_action(accesskit::Action::Decrement);
+            });
+            if ui.is_enabled() {
+                // The player handles keyboard nudges, including Shift+Arrow trims.
+                let delta = ui.input(|i| {
+                    let action = |a| i.has_accesskit_action_request(drag.id, a);
+                    i32::from(action(accesskit::Action::Increment))
+                        - i32::from(action(accesskit::Action::Decrement))
+                });
+                if delta != 0 {
+                    self.preview.step(ui.ctx(), &self.clips[self.index], delta);
+                }
+            }
+            if let Some(pt) = drag.interact_pointer_pos() {
+                let target = first + span * ((pt.x - x) / w).clamp(0., 1.) as f64;
+                if drag.drag_started() {
+                    let from = ui.input(|i| i.pointer.press_origin().unwrap_or(pt).x);
+                    self.drag = if a >= first && (from - px(a)).abs() < 9. {
+                        1
+                    } else if b <= first + span && (from - px(b)).abs() < 9. {
+                        2
+                    } else {
+                        0
+                    };
+                    if self.drag != 0 {
+                        self.active_end = self.drag == 2;
+                    }
+                    self.drag_start = first;
+                    self.drag_origin = Some((a, b))
+                }
+                if drag.clicked() {
+                    self.scrub(target, true)
+                } else if drag.dragged() || drag.drag_stopped() {
+                    let t = if !lossless && self.snap > 0. {
+                        (target / self.snap).round() * self.snap
+                    } else {
+                        target
+                    };
+                    let mut position = t;
+                    if self.drag != 0 {
+                        let c = &mut self.clips[self.index];
+                        let orig = self.drag_origin.unwrap_or((a, b));
+                        let bounds = if self.drag == 1 {
+                            (t.min((orig.1 - 0.01).max(0.)), orig.1)
+                        } else {
+                            (orig.0, t.max((orig.0 + 0.01).min(d)))
+                        };
+                        if let Some(range) = c.trim_bounds(bounds.0, bounds.1, lossless) {
+                            if drag.drag_stopped() {
+                                (c.start, c.end) = orig;
+                                c.trim(range.0, range.1, lossless);
+                            } else {
+                                (c.start, c.end) = range;
+                            }
+                        }
+                        position = if self.drag == 1 { c.start } else { c.end };
+                    }
+                    self.scrub(position, drag.drag_stopped());
+                    if drag.drag_stopped() {
+                        self.drag = 0;
+                        self.drag_origin = None
+                    }
+                }
+            }
+        }
+        // Use the bounds and playhead from this input event for the same paint.
+        let (a, b) = self
+            .clips
+            .get(self.index)
+            .map(|c| (c.start, c.end))
+            .unwrap_or_default();
+        let at = self.hover_time.unwrap_or(self.preview.at);
         let p = ui.painter();
         p.rect_filled(bar, 3, raised(ui));
         p.rect_filled(
@@ -1629,84 +1719,6 @@ impl Editor {
             fg(ui),
             Stroke::NONE,
         ));
-        let drag = ui
-            .interact(
-                bar.expand2(vec2(5., 20.)),
-                Id::new("track"),
-                Sense::click_and_drag(),
-            )
-            .on_hover_cursor(CursorIcon::ResizeHorizontal);
-        drag.widget_info(|| WidgetInfo::slider(ui.is_enabled(), at, "Playhead in seconds"));
-        focus_outline(ui, &drag);
-        drag.ctx.accesskit_node_builder(drag.id, |node| {
-            node.set_min_numeric_value(0.);
-            node.set_max_numeric_value(d);
-            node.add_action(accesskit::Action::Increment);
-            node.add_action(accesskit::Action::Decrement);
-        });
-        if ui.is_enabled() {
-            let focused = drag.has_focus();
-            let delta = ui.input(|i| {
-                let step = |k| focused && i.key_pressed(k);
-                let action = |a| i.has_accesskit_action_request(drag.id, a);
-                i32::from(step(Key::ArrowRight) || action(accesskit::Action::Increment))
-                    - i32::from(step(Key::ArrowLeft) || action(accesskit::Action::Decrement))
-            });
-            if delta != 0 {
-                self.preview.step(ui.ctx(), &self.clips[self.index], delta);
-            }
-        }
-        if let Some(pt) = drag.interact_pointer_pos() {
-            let target = first + span * ((pt.x - x) / w).clamp(0., 1.) as f64;
-            if drag.drag_started() {
-                let from = ui.input(|i| i.pointer.press_origin().unwrap_or(pt).x);
-                self.drag = if a >= first && (from - px(a)).abs() < 9. {
-                    1
-                } else if b <= first + span && (from - px(b)).abs() < 9. {
-                    2
-                } else {
-                    0
-                };
-                if self.drag != 0 {
-                    self.active_end = self.drag == 2;
-                }
-                self.drag_start = first;
-                self.drag_origin = Some((a, b))
-            }
-            if drag.clicked() {
-                self.scrub(target, true)
-            } else if drag.dragged() || drag.drag_stopped() {
-                let t = if !lossless && self.snap > 0. {
-                    (target / self.snap).round() * self.snap
-                } else {
-                    target
-                };
-                let mut position = t;
-                if self.drag != 0 {
-                    let c = &mut self.clips[self.index];
-                    let orig = self.drag_origin.unwrap_or((a, b));
-                    let bounds = if self.drag == 1 {
-                        (t.min((orig.1 - 0.01).max(0.)), orig.1)
-                    } else {
-                        (orig.0, t.max((orig.0 + 0.01).min(d)))
-                    };
-                    if let Some(range) = c.trim_bounds(bounds.0, bounds.1, lossless) {
-                        if drag.drag_stopped() {
-                            (c.start, c.end) = orig;
-                            c.trim(range.0, range.1, lossless);
-                        } else {
-                            (c.start, c.end) = range;
-                        }
-                    }
-                    position = if self.drag == 1 { c.start } else { c.end };
-                }
-                self.scrub(position, drag.drag_stopped());
-                if drag.drag_stopped() {
-                    self.drag = 0;
-                    self.drag_origin = None
-                }
-            }
-        }
     }
     fn queue(&mut self, ui: &mut Ui, offset: f32) {
         card(ui, full_row(231., 372. + offset));

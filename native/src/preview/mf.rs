@@ -268,7 +268,11 @@ impl Reader {
                 // Map older samples while the GPU decodes later frames. Mapping the
                 // newest sample on every iteration serializes decode and readback.
                 if let Some(prev) = previous.filter(|_| {
-                    job.clock.is_none() && self.exact.as_ref().is_some_and(|c| c.needs(pts))
+                    job.clock.is_none()
+                        && self
+                            .exact
+                            .as_ref()
+                            .is_some_and(|c| (!c.rolling() || t >= job.t - 0.5) && c.needs(pts))
                 }) {
                     queue.push_back((prev, pts, sample.clone()));
                     if queue.len() > 3 {
@@ -335,6 +339,16 @@ impl Reader {
                     break;
                 }
                 super::frame_ready(ctx);
+                // A backward nudge often arrives before the idle timer fires.
+                // Retain the final preroll samples before another request can
+                // discard them. The target itself is already in the UI cache.
+                if scan.is_none() && job.clock.is_none() {
+                    for (prev, stamp, frame) in queue.drain(..) {
+                        if stamp < pts {
+                            self.store_sample(prev, stamp, frame, false)?;
+                        }
+                    }
+                }
                 if let Some(tx) = &job.index {
                     // First frame is already delivered. Only scan on idle, using
                     // the same reader. Any foreground request wakes and cancels us.
@@ -882,8 +896,14 @@ impl Worker {
                         first = false;
                         continue;
                     }
+                    if job.clock.is_none() && job.end > 30. && job.t > 0. && reader.exact.is_none()
+                    {
+                        reader.exact =
+                            Some(exact::Frames::recent(job.size, reader.coverage.clone()));
+                    }
                     if job.clock.is_none()
                         && job.end <= 30.
+                        && !reader.exact.as_ref().is_some_and(exact::Frames::rolling)
                         && !reader.scan_left.is_zero()
                         && ((first && job.t == 0. && job.hint.is_none()) || reader.exact.is_some())
                     {
@@ -1088,8 +1108,12 @@ fn cold_seeks_match_continuous_decode() {
     let ctx = Context::default();
     let worker = Worker::new(ctx.clone(), path.clone());
     let mut received = Vec::new();
+    // Bound the continuous reference decode on hour-long captures. Keep the
+    // full duration on the worker so long files exercise the rolling cache.
+    let span = duration.min(32.);
     for t in std::iter::once(0.)
-        .chain((0..20).map(|n| duration * (0.03 + ((n * 37 + 38) % 97) as f64 / 105.)))
+        .chain((0..20).map(|n| span * (0.03 + ((n * 37 + 38) % 97) as f64 / 105.)))
+        .chain((0..20).map(|n| span * 0.72 - n as f64 / 60.))
     {
         worker.cancel();
         let rx = worker.request(t, duration, None, size, None);
