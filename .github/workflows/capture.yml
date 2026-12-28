@@ -29,9 +29,9 @@ jobs:
           ffmpeg -v error -loop 1 -i lake.png -f lavfi -i anullsrc=r=48000:cl=stereo -vf "scale=1920:1080,setsar=1" -t 24 -pix_fmt yuv420p -g 50 -c:v libx264 -preset ultrafast -crf 14 -c:a aac "Alpine Lake.mp4"
           for clip in "Morning Light" "Canoe Trip" "Summit Trail"; do cp "Alpine Lake.mp4" "$clip.mp4"; done
           for theme in dark light; do
-            for mode in 0 1 2 3 4 5; do
+            for mode in 4; do
               args=("Alpine Lake.mp4")
-              if [ "$mode" = 4 ]; then args+=("Morning Light.mp4" "Canoe Trip.mp4" "Summit Trail.mp4"); fi
+              if [ "$mode" = 4 ]; then args+=("Morning Light.mp4" "Canoe Trip.mp4"); fi
               if [ "$mode" = 5 ]; then args=(); fi
               export SHOT="$PWD/captures/$theme-$mode" MODE="$mode" THEME="$theme"
               DYLD_INSERT_LIBRARIES="$PWD/capture.dylib" native/target/release/vidcord-native "${args[@]}" &
