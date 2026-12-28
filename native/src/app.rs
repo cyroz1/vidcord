@@ -904,6 +904,7 @@ impl Editor {
         };
         let app = self.app.clone();
         let at = self.preview.capture_time(&c);
+        let generation = self.generation;
         self.capturing = true;
         self.runtime.spawn_blocking(move || {
             let capture = || -> Result<Snapshot, String> {
@@ -930,7 +931,7 @@ impl Editor {
                     Ok(Snapshot::Copied(cb))
                 }
             };
-            app.send(Event::Snapshot(capture()))
+            app.send(Event::Snapshot(generation, capture()))
         });
     }
     pub fn autosave(&mut self) {
@@ -1046,8 +1047,11 @@ impl Editor {
                     self.pending_open.extend(paths)
                 }
                 Event::Scan(id, text) if id == self.generation => self.scan_progress = text,
-                Event::Snapshot(result) => {
+                Event::Snapshot(generation, result) => {
                     self.capturing = false;
+                    if generation != self.generation || !self.pending_open.is_empty() {
+                        continue;
+                    }
                     match result {
                         Ok(Snapshot::Copied(cb)) => {
                             self.clipboard = Some(cb);
@@ -1109,12 +1113,16 @@ impl Editor {
                             self.mode = 4
                         }
                         self.switch_with_preview(0, preview);
-                    let mode:usize=std::env::var("MODE").unwrap().parse().unwrap();
-                    if mode < 4 {
-                        self.change_mode(mode);
-                        self.clips[0].trim(4.,20.,false);
-                        self.seek(9., false);
-                    }
+                        #[cfg(all(feature = "e2e", target_os = "macos"))]
+                        if let Some(mode) = std::env::var("VIDCORD_CAPTURE_MODE")
+                            .ok()
+                            .and_then(|v| v.parse::<usize>().ok())
+                            .filter(|&mode| mode < 4 && self.clips.len() == 1)
+                        {
+                            self.change_mode(mode);
+                            self.clips[0].trim(4., 20., false);
+                            self.seek(9., false);
+                        }
                     } else if self.mode == 2
                         && self
                             .clips
@@ -1250,4 +1258,23 @@ fn superseded_clipboard_reads_cannot_replace_the_active_import() {
     assert!(!editor.importing);
     assert!(editor.pasted.is_empty());
     assert!(!path.exists());
+}
+
+#[test]
+fn stale_snapshot_releases_capture_without_acting_on_new_import() {
+    let mut editor = Editor::new(Context::default());
+    editor.generation = 2;
+    editor.capturing = true;
+    editor.notice = None;
+    editor.app.send(Event::Snapshot(
+        1,
+        Ok(Snapshot::Saved {
+            path: "old.png".into(),
+            action: 0,
+            close: true,
+        }),
+    ));
+    editor.tick();
+    assert!(!editor.capturing);
+    assert!(editor.notice.is_none());
 }

@@ -64,3 +64,15 @@ jobs:
           cargo build --release --locked --features e2e
           ffmpeg -v error -f lavfi -i testsrc2=size=1920x1080:rate=30:duration=24 -f lavfi -i sine=frequency=440:duration=24 -c:v libx264 -threads 4 -crf 20 -preset veryfast -g 60 -pix_fmt yuv420p -c:a aac "$RUNNER_TEMP/clip.mp4"
           xvfb-run -a /usr/bin/python3 bench.py target/release/vidcord-native "$RUNNER_TEMP/clip.mp4"
+      - if: runner.os == 'macOS'
+        name: Capture and verify light and dark editor windows
+        run: |
+          cargo build --release --locked --features e2e
+          bash capture/windows.sh
+      - if: runner.os == 'macOS'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: macos-window-captures
+          path: native/target/captures/*.png
+          if-no-files-found: error
+          retention-days: 7

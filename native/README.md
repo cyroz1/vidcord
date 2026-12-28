@@ -216,6 +216,14 @@ timings independent of decoding, see the [software renderer benchmark](renderer/
 
 ## Desktop screenshots
 
+The macOS native CI job uploads `macos-window-captures` for seven days.
+It checks a PNG for each mode and the empty window in both themes.
+The capture driver runs only in the macOS e2e build. To reproduce on macOS,
+run `cargo build --release --locked --features e2e` and then
+`bash capture/windows.sh` from `native/`. Images go to `target/captures/`.
+The helper brings the windows forward and moves the pointer.
+
+
 These macOS captures show the five modes in the native 8.0 editor.
 
 | Compress | Advanced |

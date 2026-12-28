@@ -81,7 +81,12 @@ fn mac_editor_has_distinct_system_weights() {
     assert!(weight(true) > weight(false));
 }
 pub fn setup(ctx: &Context, fonts: FontDefinitions) {
-    ctx.set_theme(if std::env::var("THEME").unwrap()=="dark" {egui::Theme::Dark} else {egui::Theme::Light});
+    #[cfg(all(feature = "e2e", target_os = "macos"))]
+    match std::env::var("VIDCORD_CAPTURE_THEME").as_deref() {
+        Ok("dark") => ctx.set_theme(egui::Theme::Dark),
+        Ok("light") => ctx.set_theme(egui::Theme::Light),
+        _ => {}
+    }
     ctx.set_zoom_factor(0.8);
     ctx.all_styles_mut(|style| {
         style

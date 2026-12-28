@@ -27,7 +27,7 @@ pub enum Event {
     CheckRelease,
     Update(Result<Value, String>),
     Scan(u64, String),
-    Snapshot(Result<Snapshot, String>),
+    Snapshot(u64, Result<Snapshot, String>),
     Encoders(Vec<(String, String)>, String, bool),
     Imported(
         u64,

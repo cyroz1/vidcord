@@ -9,13 +9,13 @@ __attribute__((constructor)) static void setup(void) {
             NSWindow *w = NSApp.mainWindow ?: NSApp.windows.firstObject;
             for (NSWindow *v in NSApp.windows) if (v.visible && v.frame.size.width > 300 && v.frame.size.height > 450) w=v;
             if (!w) { NSLog(@"no window"); return; }
-            NSApp.appearance = [NSAppearance appearanceNamed:strcmp(getenv("THEME"),"dark")==0 ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+            NSApp.appearance = [NSAppearance appearanceNamed:strcmp(getenv("VIDCORD_CAPTURE_THEME"),"dark")==0 ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
             CGWarpMouseCursorPosition(CGPointMake(10,10));
             [NSApp activateIgnoringOtherApps:YES];
             [w center];
             [w makeKeyAndOrderFront:nil];
             later(3, ^{
-                NSString *base = [NSString stringWithUTF8String:getenv("SHOT")];
+                NSString *base = [NSString stringWithUTF8String:getenv("VIDCORD_CAPTURE_PATH")];
                 NSLog(@"window %@ %@ %ld scale %g",w.title,NSStringFromRect(w.frame),(long)w.windowNumber,w.backingScaleFactor);
                 typedef CGImageRef (*Grab)(CGRect,CGWindowListOption,CGWindowID,CGWindowImageOption);
                 Grab grab=(Grab)dlsym(RTLD_DEFAULT,"CGWindowListCreateImage");
@@ -23,11 +23,10 @@ __attribute__((constructor)) static void setup(void) {
                     CGImageRef img=grab(CGRectNull,kCGWindowListOptionIncludingWindow,(CGWindowID)w.windowNumber,kCGWindowImageBestResolution);
                     if(img) {
                         NSBitmapImageRep *rep=[[NSBitmapImageRep alloc] initWithCGImage:img];
-                        [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[base stringByAppendingString:@".png"] atomically:YES];
+                        [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:base atomically:YES];
                         CGImageRelease(img);
                     }
                 }
-                [[@(w.windowNumber) stringValue] writeToFile:[base stringByAppendingString:@".id"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
             });
         }
     });

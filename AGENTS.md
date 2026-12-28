@@ -483,7 +483,7 @@ Confirm with the user before pushing the tag — tag pushes are hard to reverse 
 ## CI reference
 
 - `.github/workflows/build.yml` checks the browser build and native code,
-  calls `native.yml`, builds the installers and verifies 7.9 upgrades.
+  calls `native.yml` (including macOS window captures from the e2e binary), builds the installers and verifies 7.9 upgrades.
 - `site.yml` validates static output. `site-build.yml` rebuilds and checks
   generated files. Neither publishes. Keep 8.0 parity checks blocking.
 - Feedback worker tests remain separate. Preserve read-only permissions on
