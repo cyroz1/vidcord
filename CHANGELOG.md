@@ -75,7 +75,8 @@ than a nearby adjustment. [See the benchmarks and test settings](https://github.
   and removes the old app’s WebView profile. The one-click installer offers
   optional FFmpeg installation through WinGet.
 - **macOS** ships a universal disk image. Drag vidcord into Applications and
-  choose Replace. The app is ad-hoc signed and is not notarized.
+  choose Replace. Finder’s Open With loads videos on launch and while vidcord
+  is running. The app is ad-hoc signed and is not notarized.
 - **Linux** packages no longer require the old WebKit desktop stack. Keep
   using your existing package manager. AppImages refresh vidcord-managed
   launchers when moved. Standalone 7.9 package users should install the same

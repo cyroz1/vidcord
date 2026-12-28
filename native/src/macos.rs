@@ -1,8 +1,9 @@
 //! macOS Finder sends an Open Documents Apple event, including on cold starts.
 use crate::events::{AppHandle, Event};
 use objc2::{define_class, msg_send, rc::Retained, sel, MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::NSApplication;
+use objc2_app_kit::{NSApplication, NSApplicationWillFinishLaunchingNotification};
 use objc2_foundation::{NSAppleEventDescriptor, NSAppleEventManager, NSObject, NSString};
+use objc2_foundation::{NSNotification, NSNotificationCenter};
 use std::{cell::RefCell, path::PathBuf};
 
 thread_local! {
@@ -15,6 +16,22 @@ define_class!(
     #[ivars = ()]
     pub struct Documents;
     impl Documents {
+        // AppKit installs its default document handler during startup. Replace it
+        // after initialization but before the initial Finder event is dispatched.
+        #[unsafe(method(willFinishLaunching:))]
+        fn will_finish_launching(&self, _notification: &NSNotification) {
+            // SAFETY: listen keeps this receiver alive throughout the event loop.
+            unsafe {
+                NSAppleEventManager::sharedAppleEventManager()
+                    .setEventHandler_andSelector_forEventClass_andEventID(
+                        self,
+                        sel!(openDocuments:withReplyEvent:),
+                        u32::from_be_bytes(*b"aevt"),
+                        u32::from_be_bytes(*b"odoc"),
+                    );
+            }
+        }
+
         // SAFETY: the event manager calls the two-descriptor selector on the UI thread.
         #[unsafe(method(openDocuments:withReplyEvent:))]
         fn open(&self,event:&NSAppleEventDescriptor,_reply:Option<&NSAppleEventDescriptor>){
@@ -37,13 +54,12 @@ pub fn listen() -> Retained<Documents> {
     // SAFETY: initialized NSObject, with the exact selector declared above.
     unsafe {
         let handler: Retained<Documents> = msg_send![super(this), init];
-        NSAppleEventManager::sharedAppleEventManager()
-            .setEventHandler_andSelector_forEventClass_andEventID(
-                &handler,
-                sel!(openDocuments:withReplyEvent:),
-                u32::from_be_bytes(*b"aevt"),
-                u32::from_be_bytes(*b"odoc"),
-            );
+        NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+            &handler,
+            sel!(willFinishLaunching:),
+            Some(NSApplicationWillFinishLaunchingNotification),
+            None,
+        );
         handler
     }
 }
