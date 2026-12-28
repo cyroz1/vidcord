@@ -52,15 +52,7 @@ fn main() {
     #[cfg(target_os = "macos")]
     {
         let path = std::env::var_os("PATH").unwrap_or_default();
-        let search = std::env::split_paths(&path).chain(
-            [
-                "/opt/homebrew/bin",
-                "/usr/local/bin",
-                "/opt/homebrew/opt/ffmpeg-full/bin",
-                "/usr/local/opt/ffmpeg-full/bin",
-            ]
-            .map(std::path::PathBuf::from),
-        );
+        let search = mac_tool_paths(&path);
         if let Ok(p) = std::env::join_paths(search) {
             std::env::set_var("PATH", p)
         }
@@ -94,3 +86,32 @@ fn main() {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(target_os = "macos")]
+fn mac_tool_paths(path: &std::ffi::OsStr) -> impl Iterator<Item = std::path::PathBuf> + '_ {
+    // Include the keg paths before setup runs, even if brew has yet to create them.
+    [
+        "/opt/homebrew/opt/ffmpeg-full/bin",
+        "/usr/local/opt/ffmpeg-full/bin",
+    ]
+    .map(std::path::PathBuf::from)
+    .into_iter()
+    .chain(std::env::split_paths(path))
+    .chain(["/opt/homebrew/bin", "/usr/local/bin"].map(std::path::PathBuf::from))
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn full_ffmpeg_precedes_standard_homebrew_for_finder_and_shell() {
+    for path in ["/usr/bin:/bin", "/opt/homebrew/bin:/usr/local/bin:/usr/bin"] {
+        let dirs: Vec<_> = mac_tool_paths(path.as_ref()).collect();
+        for root in ["/opt/homebrew", "/usr/local"] {
+            let pos = |suffix: &str| {
+                dirs.iter()
+                    .position(|p| p == std::path::Path::new(root).join(suffix).as_path())
+                    .unwrap()
+            };
+            assert!(pos("opt/ffmpeg-full/bin") < pos("bin"));
+        }
+    }
+}

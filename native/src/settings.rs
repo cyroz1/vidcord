@@ -292,15 +292,25 @@ fn salvage_settings(raw: &serde_json::Value) -> Option<(Settings, Vec<String>)> 
     Some((typed, dropped))
 }
 
-pub(crate) fn backup_settings_file(path: &Path) {
+pub(crate) fn backup_settings_file(path: &Path) -> std::io::Result<()> {
     let mut backup_name = path.as_os_str().to_owned();
     backup_name.push(".bak");
     let backup = PathBuf::from(backup_name);
-    if let Err(error) = std::fs::copy(path, &backup) {
+    // Publish only complete backups. A failed copy must leave the previous one intact.
+    let result = (|| -> std::io::Result<()> {
+        let mut source = std::fs::File::open(path)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(backup.parent().unwrap())?;
+        std::io::copy(&mut source, &mut tmp)?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(backup)?;
+        Ok(())
+    })();
+    if let Err(error) = &result {
         crate::log::vidcord_log(&format!(
             "Settings: could not back up the settings file: {error}"
         ));
     }
+    result
 }
 
 fn load_settings_value(path: &Path) -> serde_json::Value {
@@ -338,7 +348,7 @@ fn load_settings_value(path: &Path) -> serde_json::Value {
     crate::log::vidcord_log(&format!(
         "Settings: could not parse the settings file ({parse_error}); using defaults"
     ));
-    backup_settings_file(path);
+    let _ = backup_settings_file(path);
     serde_json::json!({})
 }
 

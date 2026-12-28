@@ -330,6 +330,7 @@ mod tests {
     #[test]
     #[ignore = "requires VIDCORD_SEEK_DIR with four 6s clips and FFmpeg supporting -/ss"]
     fn uncached_pixels_match_direct_seeks() {
+        let _media = crate::ffmpeg::media_test_guard();
         let dir = std::path::PathBuf::from(std::env::var_os("VIDCORD_SEEK_DIR").unwrap());
         let ctx = Context::default();
         for name in ["h264.mp4", "hevc.mp4", "vp9.webm", "av1.mp4"] {
@@ -373,6 +374,7 @@ mod tests {
     #[test]
     #[ignore = "requires VIDCORD_LONG_GOP_DIR with 15s 1080p60 VP9 WebM and AV1 MP4"]
     fn long_gop_jumps_match_independent_frames() {
+        let _media = crate::ffmpeg::media_test_guard();
         let root = std::path::PathBuf::from(std::env::var_os("VIDCORD_LONG_GOP_DIR").unwrap());
         let ctx = Context::default();
         for name in ["vp9.webm", "av1.mp4"] {

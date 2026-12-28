@@ -537,8 +537,12 @@ and manual PATH steps.
 ### macOS
 
 ```sh
-brew install ffmpeg
+brew install ffmpeg-full
 ```
+
+Animated WebP requires `libwebp_anim`. On macOS, vidcord checks the standard
+Homebrew `ffmpeg-full` locations before PATH. If you already have the standard
+formula, you can keep it installed. Restart vidcord after installing the full build.
 
 ### Linux
 

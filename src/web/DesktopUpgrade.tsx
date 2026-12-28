@@ -502,7 +502,7 @@ function ffmpegInstallInfo(platform: DownloadPlatform): FfmpegInstallInfo {
   if (platform === "macos") {
     return {
       instruction: "In Terminal, install Homebrew if needed, then run:",
-      command: "brew install ffmpeg",
+      command: "brew install ffmpeg-full",
     };
   }
 
@@ -1382,7 +1382,7 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
             <span className="detected-pill">Detected platform</span>
             <h3>macOS</h3>
             <p>Install Homebrew, then run:</p>
-            <CopyCommand command="brew install ffmpeg" />
+            <CopyCommand command="brew install ffmpeg-full" />
             <p>
               Reopen vidcord to detect <code>ffmpeg</code> and <code>ffprobe</code> on PATH.
             </p>

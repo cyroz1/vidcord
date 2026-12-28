@@ -213,6 +213,7 @@ fn wait(e: &mut Editor, condition: impl Fn(&Editor) -> bool) {
 #[test]
 #[ignore = "requires system FFmpeg and FFprobe"]
 fn native_round_trip() {
+    let _media = crate::ffmpeg::media_test_guard();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let first = root.join("first.mp4");
@@ -837,6 +838,7 @@ fn hdr_preview_skips_incomplete_color_tags() {
 #[test]
 #[ignore = "requires VIDCORD_HDR_FIXTURE and FFmpeg with zscale and tonemap"]
 fn hdr_preview_and_snapshot() {
+    let _media = crate::ffmpeg::media_test_guard();
     let Some(path) = std::env::var_os("VIDCORD_HDR_FIXTURE") else {
         return;
     };
@@ -868,6 +870,7 @@ fn hdr_preview_and_snapshot() {
 #[test]
 #[ignore = "requires FFmpeg and FFprobe"]
 fn variable_rate_playback_and_steps() {
+    let _media = crate::ffmpeg::media_test_guard();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("variable.mp4");
     assert!(Command::new("ffmpeg")
@@ -1122,6 +1125,7 @@ fn advanced_mixer_opens_without_changing_the_encoder() {
 
 #[test]
 fn failed_replacement_restarts_interrupted_lossless_probe() {
+    let _media = crate::ffmpeg::media_test_guard();
     let mut e = Editor::new(Context::default());
     e.clips.push(clip());
     e.mode = 2;
@@ -1347,6 +1351,7 @@ fn rounded_preview_does_not_read_past_last_row() {
 #[test]
 #[ignore = "Requires VIDCORD_PAUSE_FIXTURE, a 20+ second video with audio"]
 fn repeated_resume_latency() {
+    let _media = crate::ffmpeg::media_test_guard();
     let path = std::env::var_os("VIDCORD_PAUSE_FIXTURE").unwrap();
     let mut e = Editor::new(Context::default());
     e.preview.sound = true; // Test builds silence the device after mixing.

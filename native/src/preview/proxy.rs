@@ -312,6 +312,7 @@ mod tests {
     #[test]
     #[ignore = "requires FFmpeg with H.264, HEVC, VP9 and AV1 encoders"]
     fn portable_preview_codecs() {
+        let _media = crate::ffmpeg::media_test_guard();
         let dir = tempfile::tempdir().unwrap();
         let ctx = Context::default();
         let encoders = Command::new("ffmpeg")
@@ -395,6 +396,7 @@ mod tests {
     #[test]
     #[ignore = "set VIDCORD_AV1_SAMPLE to a short supported CFR recording"]
     fn benchmark_av1_scrubbing() {
+        let _media = crate::ffmpeg::media_test_guard();
         let path = std::env::var("VIDCORD_AV1_SAMPLE").unwrap();
         let data = ffmpeg::probe_video(&path, ffmpeg::start_probe_generation()).unwrap();
         let c = Clip::new(path.into(), data);

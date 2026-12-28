@@ -724,7 +724,8 @@ pub async fn check_ffmpeg_available() -> bool {
 #[allow(unused_variables)]
 pub async fn install_ffmpeg_dependency(opts: Option<FfmpegInstallOptions>) -> FfmpegInstallResult {
     tokio::task::spawn_blocking(move || {
-        if ffmpeg_available() {
+        if ffmpeg_available() && (!cfg!(target_os = "macos")
+            || crate::ffmpeg::supports_video_encoder("libwebp_anim").unwrap_or(false)) {
             return FfmpegInstallResult {
                 status: "already_available".to_string(),
                 message: "FFmpeg is already installed and available on PATH.".to_string(),
@@ -819,17 +820,17 @@ pub async fn install_ffmpeg_dependency(opts: Option<FfmpegInstallOptions>) -> Ff
                     message:
                         "Homebrew is not installed. Install Homebrew first, then try again."
                             .to_string(),
-                    hint_command: Some("brew install ffmpeg".to_string()),
+                    hint_command: Some("brew install ffmpeg-full".to_string()),
                     guide_url: Some("https://brew.sh".to_string()),
                 };
             }
 
             #[allow(unused_mut)]
             let mut brew_cmd = std::process::Command::new("brew");
-            brew_cmd.args(["install", "ffmpeg"]);
+            brew_cmd.args(["install", "ffmpeg-full"]);
             match run_install_command(&mut brew_cmd) {
                 Ok(Some(output)) if output.status.success() => {
-                    if ffmpeg_available_fresh() {
+                    if ffmpeg_available_fresh() && crate::ffmpeg::supports_video_encoder("libwebp_anim").unwrap_or(false) {
                         FfmpegInstallResult {
                             status: "installed".to_string(),
                             message: "FFmpeg installed successfully with Homebrew.".to_string(),
@@ -839,7 +840,7 @@ pub async fn install_ffmpeg_dependency(opts: Option<FfmpegInstallOptions>) -> Ff
                     } else {
                         FfmpegInstallResult {
                             status: "installed".to_string(),
-                            message: "FFmpeg install completed. If it is still not detected, restart vidcord."
+                            message: "Homebrew finished but animated WebP is unavailable. Restart vidcord and check FFmpeg setup."
                                 .to_string(),
                             hint_command: None,
                             guide_url: None,
@@ -849,22 +850,22 @@ pub async fn install_ffmpeg_dependency(opts: Option<FfmpegInstallOptions>) -> Ff
                 Ok(Some(output)) => FfmpegInstallResult {
                     status: "failed".to_string(),
                     message: format!(
-                        "brew install ffmpeg failed with exit code {}.",
+                        "brew install ffmpeg-full failed with exit code {}.",
                         output.status.code().unwrap_or(-1)
                     ),
-                    hint_command: Some("brew install ffmpeg".to_string()),
+                    hint_command: Some("brew install ffmpeg-full".to_string()),
                     guide_url: Some(SETUP_GUIDE.to_string()),
                 },
                 Ok(None) => FfmpegInstallResult {
                     status: "failed".to_string(),
-                    message: "brew install ffmpeg timed out after 10 minutes.".to_string(),
-                    hint_command: Some("brew install ffmpeg".to_string()),
+                    message: "brew install ffmpeg-full timed out after 10 minutes.".to_string(),
+                    hint_command: Some("brew install ffmpeg-full".to_string()),
                     guide_url: Some(SETUP_GUIDE.to_string()),
                 },
                 Err(err) => FfmpegInstallResult {
                     status: "failed".to_string(),
                     message: format!("Failed to run brew: {err}"),
-                    hint_command: Some("brew install ffmpeg".to_string()),
+                    hint_command: Some("brew install ffmpeg-full".to_string()),
                     guide_url: Some(SETUP_GUIDE.to_string()),
                 },
             }

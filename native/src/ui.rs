@@ -2145,6 +2145,8 @@ impl Editor {
             self.status.clone()
         } else if self.capturing {
             "Capturing frame…".into()
+        } else if !self.busy && self.needs_webp_setup() {
+            "Set up FFmpeg for animated WebP".into()
         } else if self.busy {
             format!("Cancel · {:.0}%", self.progress)
         } else {
@@ -2465,8 +2467,11 @@ impl Editor {
                 }
                 "FFmpeg setup"=>{
                     ui.label("vidcord needs FFmpeg and FFprobe.");
+                    if self.needs_webp_setup() {
+                        ui.label("Animated WebP requires the libwebp_anim encoder. Install a compatible FFmpeg build or select GIF.");
+                    }
                     ui.label(&self.install_message);
-                    let title=if self.installing{"Installing…"}else if self.privileged{"Continue with administrator authorization"}else if cfg!(windows){"Install Gyan.FFmpeg with winget and accept package agreements"}else{"Install FFmpeg"};
+                    let title=if self.installing{"Installing…"}else if self.privileged{"Continue with administrator authorization"}else if cfg!(windows){"Install Gyan.FFmpeg with winget and accept package agreements"}else if cfg!(target_os="macos"){"Install ffmpeg-full with Homebrew"}else{"Install FFmpeg"};
                     if ui.add_enabled(!self.installing,Button::new(title)).clicked(){self.install_tools(self.privileged)}
                     let can_check=!self.installing && !self.importing && !self.busy;
                     if ui.add_enabled(can_check,Button::new("Check again")).clicked(){self.check_tools(None)}

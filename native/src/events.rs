@@ -28,7 +28,7 @@ pub enum Event {
     Update(Result<Value, String>),
     Scan(u64, String),
     Snapshot(u64, Result<Snapshot, String>),
-    Encoders(Vec<(String, String)>, String, bool),
+    Encoders(Vec<(String, String)>, String, bool, Option<bool>),
     Imported(
         u64,
         Vec<(PathBuf, Arc<Value>)>,

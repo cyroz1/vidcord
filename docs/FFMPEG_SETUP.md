@@ -25,7 +25,7 @@ If FFmpeg is missing, the desktop app can help install it without bundling
 FFmpeg binaries:
 
 - Windows: the installer and first launch can run `winget install Gyan.FFmpeg`
-- macOS: runs `brew install ffmpeg`
+- macOS: runs `brew install ffmpeg-full`
 - Linux: can run distro install commands with privilege confirmation
 
 ---
@@ -83,8 +83,12 @@ them means running whatever binaries are found there.
 Install [Homebrew](https://brew.sh) if you don't have it, then run:
 
 ```sh
-brew install ffmpeg
+brew install ffmpeg-full
 ```
+
+Animated WebP requires `libwebp_anim`. On macOS, vidcord checks the standard
+Homebrew `ffmpeg-full` locations before PATH. If you already have the standard
+formula, you can keep it installed. Restart vidcord after installing the full build.
 
 ---
 

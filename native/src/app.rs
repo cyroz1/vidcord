@@ -30,7 +30,7 @@ pub struct Preferences {
 impl Preferences {
     #[cfg(windows)]
     pub fn manual_directory() -> Option<PathBuf> {
-        Self::load().manual_directory
+        Self::load().0.manual_directory
     }
     fn path() -> Option<PathBuf> {
         if cfg!(any(test, feature = "e2e")) {
@@ -38,22 +38,30 @@ impl Preferences {
         }
         Some(dirs::config_dir()?.join("vidcord-native/settings.json"))
     }
-    fn load() -> Self {
-        let Some(path) = Self::path() else {
-            return Self::default();
-        };
-        if !path.exists() {
-            return Self::migrate_legacy();
-        }
-        let bytes = match std::fs::read(&path) {
+    // Keep write permission separate from serializable preferences. Changing a
+    // preset or checking for updates must never re-enable a failed load.
+    fn load() -> (Self, bool) {
+        Self::path().map_or_else(|| (Self::default(), false), |path| Self::load_from(&path))
+    }
+    fn load_from(path: &std::path::Path) -> (Self, bool) {
+        let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && path
+                        .symlink_metadata()
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                return (Self::migrate_legacy(), true)
+            }
             Err(error) => {
                 crate::log::vidcord_log(&format!(
                     "Preferences: could not read the native settings file: {error}"
                 ));
-                return Self::default();
+                return (Self::default(), false);
             }
         };
+        let backup = || crate::settings::backup_settings_file(path).is_ok();
         if let Ok(mut preferences) = serde_json::from_slice::<Self>(&bytes) {
             let dropped = preferences.drop_invalid_profiles();
             if !dropped.is_empty() {
@@ -61,9 +69,9 @@ impl Preferences {
                     "Preferences: dropped invalid profile(s): {}",
                     dropped.join(", ")
                 ));
-                crate::settings::backup_settings_file(&path);
+                return (preferences, backup());
             }
-            return preferences;
+            return (preferences, true);
         }
         if let Ok(raw) = serde_json::from_slice::<serde_json::Value>(&bytes) {
             if let Some((mut preferences, mut dropped)) = Self::salvage(&raw) {
@@ -73,9 +81,9 @@ impl Preferences {
                         "Preferences: dropped invalid settings field(s): {}",
                         dropped.join(", ")
                     ));
-                    crate::settings::backup_settings_file(&path);
+                    return (preferences, backup());
                 }
-                return preferences;
+                return (preferences, true);
             }
         }
         // The file cannot be recovered field-by-field. Log the fact (never
@@ -84,8 +92,7 @@ impl Preferences {
         crate::log::vidcord_log(
             "Preferences: could not parse the native settings file; falling back to the 7.9 settings",
         );
-        crate::settings::backup_settings_file(&path);
-        Self::migrate_legacy()
+        (Self::migrate_legacy(), backup())
     }
     fn migrate_legacy() -> Self {
         let v = crate::settings::SettingsManager::load();
@@ -257,6 +264,7 @@ pub struct Editor {
     pub resume_seek: bool,
     pub active_end: bool,
     pub prefs: Preferences,
+    preferences_writable: bool,
     saved: Arc<Preferences>,
     save_thread: Option<std::thread::JoinHandle<()>>,
     save_tx: Option<mpsc::Sender<Arc<Preferences>>>,
@@ -266,6 +274,7 @@ pub struct Editor {
     pub preview: Preview,
     pub encoders: Vec<(String, String)>,
     pub auto: String,
+    webp_available: Option<bool>,
     pub importing: bool,
     generation: u64,
     paste_request: u64,
@@ -314,6 +323,11 @@ fn discover(handle: AppHandle) {
         result.encoders,
         auto,
         result.ffmpeg_missing,
+        if result.ffmpeg_missing {
+            Some(false)
+        } else {
+            crate::ffmpeg::supports_video_encoder("libwebp_anim").ok()
+        },
     ));
 }
 impl Editor {
@@ -336,7 +350,7 @@ impl Editor {
         if let Some(instance) = crate::INSTANCE.lock().unwrap().take() {
             instance.listen(app.clone());
         }
-        let prefs = Preferences::load();
+        let (prefs, preferences_writable) = Preferences::load();
         // Package managers cannot clean per-user caches from a system install.
         // Run only during migration, outside the first-frame path.
         #[cfg(unix)]
@@ -365,6 +379,7 @@ impl Editor {
             resume_seek: false,
             active_end: false,
             mode: prefs.current.mode,
+            preferences_writable,
             saved: Arc::new(prefs.clone()),
             prefs,
             clips: vec![],
@@ -373,6 +388,7 @@ impl Editor {
             preview: Preview::default(),
             encoders: vec![("libx264".into(), "CPU (libx264)".into())],
             auto: "libx264".into(),
+            webp_available: None,
             importing: false,
             generation: 0,
             paste_request: 0,
@@ -417,6 +433,11 @@ impl Editor {
                 tokio::time::sleep(Duration::from_secs(8)).await;
                 handle.send(Event::CheckRelease);
             });
+        }
+        if !preferences_writable && Preferences::path().is_some() {
+            editor.message(
+                "Could not read or back up settings. Changes will not be saved this session.",
+            );
         }
         editor.preview.sound = !cfg!(test);
         let paths = crate::desktop::launch_paths();
@@ -641,6 +662,9 @@ impl Editor {
             && !self.clips.is_empty()
             && (self.mode != 2 || self.clips[self.index].keys.is_some())
     }
+    pub fn needs_webp_setup(&self) -> bool {
+        self.mode == 3 && self.prefs.current.format == 1 && self.webp_available == Some(false)
+    }
     pub fn request_export(&mut self) {
         if !self.ready() {
             return;
@@ -663,6 +687,11 @@ impl Editor {
     }
     pub fn start_export(&mut self, selection: media::BatchSelection) {
         if !self.ready() {
+            return;
+        }
+        if self.needs_webp_setup() {
+            self.preview.stop();
+            self.panel = "FFmpeg setup".into();
             return;
         }
         self.preview.stop();
@@ -729,7 +758,7 @@ impl Editor {
             self.clips[id].set_result(phase, message);
         }
     }
-    fn finish(&mut self, result: Result<Vec<PathBuf>, String>) {
+    fn finish(&mut self, result: Result<Vec<PathBuf>, String>, close_requested: &mut bool) {
         self.job = None;
         self.cancel_tx = None;
         self.busy = false;
@@ -844,7 +873,7 @@ impl Editor {
         if self.prefs.current.close
             && (self.mode != 4 || self.clips.iter().all(|c| c.phase == "completed"))
         {
-            self.app.1.send_viewport_cmd(ViewportCommand::Close)
+            *close_requested = true
         }
     }
     fn complete_files(&mut self, paths: &[PathBuf], action: usize) {
@@ -935,7 +964,7 @@ impl Editor {
         });
     }
     pub fn autosave(&mut self) {
-        if cfg!(any(test, feature = "e2e")) || *self.saved == self.prefs {
+        if !self.preferences_writable || *self.saved == self.prefs {
             return;
         }
         // Share the snapshot with the writer and start it only on the first edit.
@@ -957,6 +986,7 @@ impl Editor {
         let _ = tx.send(self.saved.clone());
     }
     pub fn tick(&mut self) {
+        let mut close_requested = false;
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 Event::Installed(result) => {
@@ -1068,13 +1098,14 @@ impl Editor {
                                 path.file_name().unwrap_or_default().to_string_lossy()
                             ));
                             if close && !self.busy {
-                                self.app.1.send_viewport_cmd(ViewportCommand::Close)
+                                close_requested = true
                             }
                         }
                         Err(e) => self.message(e),
                     }
                 }
-                Event::Encoders(items, auto, missing) => {
+                Event::Encoders(items, auto, missing, webp) => {
+                    self.webp_available = webp;
                     #[cfg(windows)]
                     if !cfg!(test)
                         && !missing
@@ -1186,7 +1217,9 @@ impl Editor {
                         )
                     }
                 }
-                Event::Published(result) | Event::Finished(result) => self.finish(result),
+                Event::Published(result) | Event::Finished(result) => {
+                    self.finish(result, &mut close_requested)
+                }
                 Event::Message(text) => self.message(text),
                 Event::Info(info) => self.dialog_info = info,
                 _ => {}
@@ -1208,6 +1241,10 @@ impl Editor {
         if !self.busy && !self.importing && !self.pending_open.is_empty() {
             let paths = std::mem::take(&mut self.pending_open);
             self.load(paths, false)
+        }
+        // A second instance may have sent Open after Finished in this same frame.
+        if close_requested && !self.busy && !self.importing && self.pending_open.is_empty() {
+            self.app.1.send_viewport_cmd(ViewportCommand::Close);
         }
         let progress = self.busy.then_some(self.progress as u64);
         if self.task_progress != progress {
@@ -1277,4 +1314,85 @@ fn stale_snapshot_releases_capture_without_acting_on_new_import() {
     editor.tick();
     assert!(!editor.capturing);
     assert!(editor.notice.is_none());
+}
+
+#[test]
+fn unreadable_profile_and_failed_backup_disable_autosave() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    // A directory gives a deterministic read error even as root on CI.
+    std::fs::create_dir(&path).unwrap();
+    let mut editor = Editor::new(Context::default());
+    for _ in 0..2 {
+        (editor.prefs, editor.preferences_writable) = Preferences::load_from(&path);
+        editor.prefs.update_last_check = 42;
+        editor.autosave();
+        assert!(!editor.preferences_writable && editor.save_thread.is_none());
+        if path.is_dir() {
+            std::fs::remove_dir(&path).unwrap();
+            std::fs::write(&path, br#"{"current":"bad","presets":{"keep":{}}}"#).unwrap();
+            std::fs::create_dir(path.with_extension("json.bak")).unwrap();
+        }
+    }
+    assert!(editor.prefs.presets.contains_key("keep"));
+    let backup = path.with_extension("json.bak");
+    std::fs::remove_dir(&backup).unwrap();
+    assert!(Preferences::load_from(&path).1);
+    assert_eq!(std::fs::read(backup).unwrap(), std::fs::read(path).unwrap());
+}
+
+#[test]
+fn queued_opens_win_over_export_close_in_both_event_orders() {
+    let _media = crate::ffmpeg::media_test_guard();
+    for order in 0..=2 {
+        let ctx = Context::default();
+        let mut e = Editor::new(ctx.clone());
+        e.prefs.current.action = 2;
+        e.prefs.current.close = true;
+        e.busy = true;
+        let open = || Event::Open(vec!["new.mp4".into()]);
+        if order == 0 {
+            e.app.send(open());
+            e.tick();
+            assert_eq!(e.pending_open.len(), 1);
+        }
+        e.app.send(Event::Finished(Ok(vec!["saved.mp4".into()])));
+        if order == 1 {
+            e.app.send(open());
+        }
+        let output = ctx.run_ui(Default::default(), |_| e.tick());
+        let closed = output.viewport_output.values().any(|v| {
+            v.commands
+                .iter()
+                .any(|c| matches!(c, ViewportCommand::Close))
+        });
+        assert_eq!(closed, order == 2);
+        assert_eq!(e.generation != 0, order != 2);
+    }
+}
+
+#[test]
+fn unavailable_webp_routes_to_setup_without_starting_an_export() {
+    let mut e = Editor::new(Context::default());
+    e.clips.push(Clip::new(
+        "clip.mp4".into(),
+        Arc::new(serde_json::json!({"duration":3})),
+    ));
+    e.mode = 3;
+    e.app.send(Event::Encoders(
+        vec![],
+        "libx264".into(),
+        false,
+        Some(false),
+    ));
+    e.tick();
+    assert!(!e.needs_webp_setup());
+    e.prefs.current.format = 1;
+    e.request_export();
+    assert_eq!(e.panel, "FFmpeg setup");
+    assert!(!e.busy && e.job.is_none());
+    e.app
+        .send(Event::Encoders(vec![], "libx264".into(), false, Some(true)));
+    e.tick();
+    assert!(!e.needs_webp_setup());
 }

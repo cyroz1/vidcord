@@ -329,6 +329,15 @@ fn terminate_tracked_process(pid: u32) {
     }
 }
 
+// The app owns one generation counter. Hold this guard for the whole media
+// fixture, including imports on worker threads, so independent editors cannot
+// supersede each other's probes in the same test process.
+#[cfg(test)]
+pub(crate) fn media_test_guard() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|err| err.into_inner())
+}
+
 pub fn start_probe_generation() -> u64 {
     PROBE_GENERATION
         .fetch_add(1, Ordering::AcqRel)

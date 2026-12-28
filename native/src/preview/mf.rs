@@ -979,6 +979,7 @@ impl Drop for Worker {
 #[test]
 #[ignore = "Requires a hardware decoder and VIDCORD_GPU_FIXTURE"]
 fn hardware_fixture() {
+    let _media = crate::ffmpeg::media_test_guard();
     let Some(path) = std::env::var_os("VIDCORD_GPU_FIXTURE") else {
         return;
     };
@@ -1138,6 +1139,7 @@ fn only_resume_before_target_within_keyframe_interval() {
 #[test]
 #[ignore = "Requires hardware decoding and a 24s or longer VIDCORD_GPU_FIXTURE"]
 fn cold_seeks_match_continuous_decode() {
+    let _media = crate::ffmpeg::media_test_guard();
     let Some(path) = std::env::var_os("VIDCORD_GPU_FIXTURE") else {
         return;
     };

@@ -1366,6 +1366,7 @@ mod tests {
     #[test]
     #[ignore = "requires FFmpeg and FFprobe with libx264"]
     fn backward_trim_pixels_match_independent_accurate_seeks() {
+        let _media = crate::ffmpeg::media_test_guard();
         let dir = tempfile::tempdir().unwrap();
         let ctx = Context::default();
         for (rate, size) in [("60", "1920x1080"), ("30000/1001", "640x360")] {
@@ -1656,6 +1657,7 @@ mod tests {
     #[test]
     #[ignore = "requires FFmpeg with lavfi"]
     fn playback_cadence_with_millisecond_timestamps() {
+        let _media = crate::ffmpeg::media_test_guard();
         for fps in [30, 60, 90, 120, 144] {
             let filter = playback_filter("null".into(), fps as f64);
             let output = Command::new("ffmpeg")
