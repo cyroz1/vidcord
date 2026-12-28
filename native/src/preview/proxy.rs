@@ -121,6 +121,15 @@ impl Proxy {
         }
     }
 
+    pub fn last_target(c: &Clip) -> f64 {
+        // WebM rounds presentation timestamps to a millisecond.
+        let last = c.duration - 1. / c.fps();
+        c.data["time_base"]
+            .as_f64()
+            .filter(|tick| *tick > 0.)
+            .map_or(last, |tick| (last / tick).round() * tick)
+    }
+
     pub fn covers(&self, t: f64) -> bool {
         self.frames
             .lock()
@@ -167,10 +176,11 @@ impl Proxy {
                 let rgb = image.into_rgb8();
                 let pixels =
                     ColorImage::from_rgb([rgb.width() as usize, rgb.height() as usize], &rgb);
-                let stamp = if play { frame.pts as f64 / 1e6 } else { t };
-                if timing.as_ref().is_some_and(|clock| !clock.wait(stamp))
-                    || tx.send((stamp, pixels)).is_err()
-                {
+                if let Some(clock) = &timing {
+                    if !clock.present(frame.pts as f64 / 1e6, pixels) {
+                        return;
+                    }
+                } else if tx.send((t, pixels)).is_err() {
                     return;
                 }
                 frame_ready(&ctx);
@@ -348,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "set VIDCORD_AV1_SAMPLE to a short 60 fps AV1 recording"]
+    #[ignore = "set VIDCORD_AV1_SAMPLE to a short supported CFR recording"]
     fn benchmark_av1_scrubbing() {
         let path = std::env::var("VIDCORD_AV1_SAMPLE").unwrap();
         let data = ffmpeg::probe_video(&path, ffmpeg::start_probe_generation()).unwrap();
@@ -367,6 +377,9 @@ mod tests {
         };
         let targets = [0.717, 0.31, 0.85, 0.12, 0.58].map(|fraction| c.duration * fraction);
         eprintln!("uncached {:?}", targets.map(|t| measure(&mut p, t)));
+        if std::env::var_os("VIDCORD_BENCH_COLD").is_some() {
+            return;
+        }
         p.reset();
         let started = Instant::now();
         #[cfg(windows)]
@@ -375,7 +388,7 @@ mod tests {
         }
         p.open(&ctx, &c, None);
         let proxy = p.proxy.as_mut().unwrap();
-        let last = c.duration - 1. / c.fps();
+        let last = Proxy::last_target(&c);
         while !proxy.covers(last) {
             proxy.reap(&ctx, &c);
             assert!(

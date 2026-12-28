@@ -225,6 +225,7 @@ impl Reader {
                     .SetCurrentPosition(&GUID::zeroed(), &((job.t * SECOND) as i64).into())?;
             }
             let mut last = -1.;
+            let mut first_pts = None;
             let mut queue: VecDeque<(i64, i64, IMFSample)> = VecDeque::new();
             let mut prior = self.cursor.map(|t| (t * SECOND).round() as i64);
             let mut last_hint = f64::NEG_INFINITY;
@@ -314,7 +315,14 @@ impl Reader {
                 // the decoder advances. Limit GPU readbacks to a few per GOP.
                 let early = t + 0.00001 < job.t;
                 if early && (job.hint.is_none() || !hint_due(job.t, t, last_hint))
-                    || t - last < 1. / 60. - 0.00001
+                    || job.clock.as_ref().is_some_and(|clock| {
+                        if !clock.high_rate {
+                            return false;
+                        }
+                        let first = *first_pts.get_or_insert(t);
+                        let interval = |pts: f64| ((pts - first + 0.0005) * 60.).floor();
+                        interval(t) <= interval(last)
+                    })
                 {
                     continue;
                 }
@@ -335,15 +343,14 @@ impl Reader {
                     }
                     continue;
                 }
-                if job.clock.as_ref().is_some_and(|clock| !clock.wait(t)) {
+                if current.load(Ordering::Acquire) != job.id {
                     break;
                 }
-                if current.load(Ordering::Acquire) != job.id
-                    || job
-                        .frames
-                        .send((if job.clock.is_some() { t } else { job.t }, img))
-                        .is_err()
-                {
+                if let Some(clock) = &job.clock {
+                    if !clock.present(t, img) {
+                        break;
+                    }
+                } else if job.frames.send((job.t, img)).is_err() {
                     break;
                 }
                 super::frame_ready(ctx);

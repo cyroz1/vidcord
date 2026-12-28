@@ -5,6 +5,7 @@ mod exact;
 #[cfg(windows)]
 mod mf;
 mod proxy;
+mod standby;
 mod steps;
 use crate::{ffmpeg, media::Clip};
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
@@ -19,8 +20,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-// Allow 10 microseconds of timestamp jitter at the 60 Hz display limit.
-const MIN_FRAME_INTERVAL_US: i64 = 16_657;
+// Select the first sample in each 60 Hz interval relative to the first
+// source PTS. Allow for millisecond rounding without accumulating drift.
+fn playback_filter(filter: String, fps: f64) -> String {
+    if fps > 60. {
+        format!("settb=AVTB,select='isnan(prev_pts)+gt(floor((pts-start_pts+500)*60/1000000),floor((prev_pts-start_pts+500)*60/1000000))',{filter},showinfo=checksum=0")
+    } else {
+        format!("{filter},settb=AVTB,showinfo=checksum=0")
+    }
+}
 
 // FFmpeg and the MF reader both return the first frame at or after
 // the target. Rounding down would serve the previous image near boundaries.
@@ -52,6 +60,31 @@ fn raw_command(tool: &str) -> Command {
         .stdout(Stdio::null());
     cmd
 }
+const RAW_OUTPUT: [&str; 7] = [
+    "-threads", "1", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1",
+];
+
+fn seek_threads(c: &Clip) -> &'static str {
+    if matches!(c.data["codec"].as_str(), Some("h264" | "hevc")) && c.dimensions().0 >= 1920. {
+        "0"
+    } else {
+        "6"
+    }
+}
+
+fn video_input(cmd: &mut Command, c: &Clip, filter: &str) {
+    cmd.arg("-i").arg(&c.path).args([
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-filter_threads",
+        "1",
+        "-vf",
+        filter,
+    ]);
+}
+
 struct Process(Option<Child>);
 impl Drop for Process {
     fn drop(&mut self) {
@@ -223,6 +256,36 @@ struct Forward {
     frame: i64,
     expires: Instant,
 }
+// Reuse the tail of the GOP that FFmpeg otherwise discards during a seek.
+const BACK_FRAMES: usize = 20;
+type BackFrames = Vec<(i64, Arc<ColorImage>)>;
+
+// Keep cache keys stable when switching between MF and FFmpeg.
+fn needs_timestamp_key(c: &Clip) -> bool {
+    c.data["variable_rate"] == true
+        || c.data["time_base"].as_f64().is_some_and(|tick| {
+            let ticks = 1. / c.fps() / tick;
+            tick > 0.00001 && (ticks - ticks.round()).abs() > 1e-6
+        })
+}
+
+fn backward_window(c: &Clip, t: f64) -> bool {
+    let fps = c.fps();
+    let tick = c.data["time_base"].as_f64().unwrap_or_default();
+
+    (1.0..=60.0).contains(&fps)
+        && t > 0.
+        && c.data["variable_rate"] == false
+        && c.data["start_time"] == 0.
+        && c.data["tone_map_preview"] != true
+        && matches!(
+            c.data["codec"].as_str(),
+            Some("h264" | "hevc" | "vp9" | "av1")
+        )
+        && tick > 0.
+        && !needs_timestamp_key(c)
+}
+
 const KEEP_ALIVE: Duration = Duration::from_millis(750);
 #[derive(PartialEq)]
 enum Seek {
@@ -251,6 +314,7 @@ pub struct Preview {
     paused: Option<(Instant, f64)>,
     session: Option<Session>,
     retarget: Option<f64>,
+    queued_drag: Option<f64>,
     steps: steps::Steps,
     exact: bool,
     hint: Option<Receiver<(f64, ColorImage)>>,
@@ -258,6 +322,10 @@ pub struct Preview {
     thumbnails: VecDeque<(f64, Arc<ColorImage>)>,
     settle: Option<Instant>,
     forward: Option<Forward>,
+    backward: Option<Receiver<BackFrames>>,
+    idle_seek: Option<standby::Standby>,
+    using_idle_seek: bool,
+    disable_idle_seek: bool,
     #[cfg(windows)]
     standby: Option<mf::Standby>,
     #[cfg(windows)]
@@ -296,6 +364,19 @@ impl Preview {
         }
     }
 
+    fn prepare_seek(&mut self, ctx: &Context, c: &Clip) {
+        if self.idle_seek.is_none()
+            && !self.disable_idle_seek
+            && !self.use_media_foundation(c)
+            && c.data["tone_map_preview"] != true
+            && matches!(
+                c.data["codec"].as_str(),
+                Some("h264" | "hevc" | "vp9" | "av1")
+            )
+        {
+            self.idle_seek = Some(standby::Standby::start(ctx, c));
+        }
+    }
     pub fn open(&mut self, ctx: &Context, clip: &Clip, frame: Option<OpeningFrame>) {
         self.proxy = if self.use_media_foundation(clip) {
             None
@@ -307,6 +388,7 @@ impl Preview {
         {
             self.opening = true;
             self.session = Some(frame.session);
+            self.prepare_seek(ctx, clip);
             return;
         }
         self.request(ctx, clip, clip.start, false, self.track.is_some());
@@ -371,13 +453,7 @@ impl Preview {
         }
     }
     fn key(&self, c: &Clip, t: f64) -> i64 {
-        if self.exact
-            || c.data["variable_rate"] == true
-            // Keep cache keys stable when switching from MF to FFmpeg.
-            || c.data["time_base"].as_f64().is_some_and(|tick| {
-                tick > 0.00001 && (1. / c.fps() / tick).fract().abs() > 1e-6
-            })
-        {
+        if self.exact || needs_timestamp_key(c) {
             (t * 1e6).round() as i64
         } else {
             frame_key(t, c.fps())
@@ -439,6 +515,10 @@ impl Preview {
         self.hint_time = None;
         self.session = None;
         self.retarget = None;
+        self.backward = None;
+        self.using_idle_seek = false;
+        self.idle_seek = None;
+        self.queued_drag = None;
         self.forward = None;
         #[cfg(windows)]
         if let Some(w) = &self.worker {
@@ -474,6 +554,13 @@ impl Preview {
         // frame invalidates its mesh and egui releases the previous texture.
         self.texture = Some(ctx.load_texture("preview", image, TextureOptions::LINEAR));
     }
+    fn cache_frame(&mut self, key: i64, image: Arc<ColorImage>) {
+        self.cache.retain(|(k, _)| *k != key);
+        self.cache.push_back((key, image));
+        if self.cache.len() > 24 {
+            self.cache.pop_front();
+        }
+    }
     // Only sample frames already decoded. At most 128 * 180 * 102 RGBA
     // pixels, independent of source resolution and clip duration.
     fn remember(&mut self, t: f64, image: &ColorImage) {
@@ -506,6 +593,9 @@ impl Preview {
     pub fn poll(&mut self, ctx: &Context, clip: &Clip) {
         if let Some(proxy) = &mut self.proxy {
             proxy.reap(ctx, clip);
+            if self.idle_seek.is_some() && proxy.covers(proxy::Proxy::last_target(clip)) {
+                self.idle_seek = None;
+            }
         }
         // Leave queued frames untouched. The bounded channels backpressure
         // both decoders while the paused playhead stays on the shown frame.
@@ -537,7 +627,18 @@ impl Preview {
             self.forward = None;
         }
         let Some(s) = &mut self.session else { return };
-        match s.frames.try_recv() {
+        // Observe disconnect before taking the final playback frame. The
+        // sender stays alive for the entire lifetime of the video producer.
+        let result = s.frames.try_recv();
+        let result = if let Some(frame) = s._audio.as_ref().and_then(|clock| clock.take_frame()) {
+            if result.is_err_and(|e| e == mpsc::TryRecvError::Disconnected) {
+                frame_ready(ctx);
+            }
+            Ok(frame)
+        } else {
+            result
+        };
+        match result {
             Ok((t, image)) => {
                 // A drag can move within the requested frame while decoding.
                 // Keep the latest playhead time without changing playback PTS.
@@ -562,13 +663,15 @@ impl Preview {
                 }
                 if !self.playing || (!indexed && self.rendered.is_multiple_of(12)) {
                     let key = self.key(clip, t);
-                    self.cache.retain(|(k, _)| *k != key);
-                    self.cache.push_back((key, image.clone()));
-                    if self.cache.len() > 24 {
-                        self.cache.pop_front();
+                    if let Some(Ok(frames)) = self.backward.take().map(|rx| rx.try_recv()) {
+                        for (k, pixels) in frames {
+                            self.cache_frame(k, pixels);
+                        }
                     }
+                    self.cache_frame(key, image.clone());
                 }
                 if !self.playing {
+                    self.using_idle_seek = false;
                     self.session = None;
                 }
                 if self.playing && t + 2. / clip.fps() >= clip.end {
@@ -581,6 +684,26 @@ impl Preview {
                     // Unsupported PAM, different display geometry, or a failed
                     // early launch: retry once with the normal exact decoder.
                     self.request(ctx, clip, clip.start, false, self.track.is_some());
+                    return;
+                }
+                if self.using_idle_seek {
+                    // Older FFmpeg builds may reject -/ss. Retry once with
+                    // ordinary -ss and disable the optimization for this clip.
+                    self.disable_idle_seek = true;
+                    self.idle_seek = None;
+                    let target = self.queued_drag.take().unwrap_or(self.at);
+                    self.request(ctx, clip, target, false, false);
+                    return;
+                }
+                if let Some(target) = self.queued_drag.take() {
+                    self.session = None;
+                    self.request(ctx, clip, target, false, false);
+                    return;
+                }
+                if self.backward.is_some() {
+                    // An unverified timestamp or unsupported filter must retry
+                    // the normal single-frame seek. The playhead is now at t.
+                    self.request(ctx, clip, self.at, false, false);
                     return;
                 }
                 if s._decoder.is_none() && !s.received {
@@ -620,11 +743,19 @@ impl Preview {
                 }
             }
         }
+        // A completed cold seek already supplies the intermediate image.
+        // Start the newest target immediately, bypassing thumbnail settling.
+        if self.session.is_none() {
+            if let Some(target) = self.queued_drag.take() {
+                self.request(ctx, clip, target, false, false);
+            }
+        }
     }
     pub fn request(&mut self, ctx: &Context, c: &Clip, time: f64, play: bool, audible: bool) {
         self.decode(ctx, c, time, play, audible, Seek::Exact)
     }
     pub fn release(&mut self, ctx: &Context, c: &Clip, time: f64) {
+        self.queued_drag = None;
         if self.retarget_pending(c, time) {
             return;
         }
@@ -657,12 +788,15 @@ impl Preview {
         false
     }
     pub fn drag(&mut self, ctx: &Context, c: &Clip, time: f64) {
+        self.queued_drag = None;
         if self.retarget_pending(c, time) {
             return;
         }
         // Coalesce until the decoder has advanced beyond the keyframe, but
         // never let a pending seek block a locally available drag image.
         if self.pending()
+            && !self.opening
+            && !self.steps.loading()
             && !self.indexed(time)
             && self
                 .hint_time
@@ -676,6 +810,7 @@ impl Preview {
                 !self.cache.iter().any(|(key, _)| *key == target)
             }
         {
+            self.queued_drag = Some(time);
             return;
         }
         self.decode(ctx, c, time, false, false, Seek::Drag)
@@ -700,11 +835,13 @@ impl Preview {
                     .as_ref()
                     .is_some_and(|clock| clock.start == c.start)
         });
+        let idle_seek = self.idle_seek.take();
         let forward = self.forward.take();
         let previous = self.at;
         let shown = self.hint_time.or(self.last_frame);
         let defer = !self.hardware || self.pending() || self.settle.is_some();
         self.stop();
+        self.idle_seek = idle_seek;
         #[cfg(windows)]
         while let Some((stamp, image)) = self
             .worker
@@ -727,6 +864,7 @@ impl Preview {
                 self.show(ctx, t, entry.1.clone());
                 self.cache.push_back(entry);
                 self.forward = forward;
+                frame_ready(ctx);
                 return;
             }
         }
@@ -765,14 +903,13 @@ impl Preview {
                 self.present(ctx, image.clone());
             }
         }
+        let track = self.track.filter(|_| audible && self.sound);
         let mut audio = || {
             play.then(|| {
                 prepared
                     .take()
                     .and_then(|mut next| next.clock.take())
-                    .unwrap_or_else(|| {
-                        audio::Clock::new(c, t, self.track.filter(|_| audible && self.sound))
-                    })
+                    .unwrap_or_else(|| audio::Clock::new(c, t, track))
             })
         };
         if let Some(session) = self
@@ -854,6 +991,24 @@ impl Preview {
                 return;
             }
         }
+        let fine_reverse = previous > t && previous - t <= 2. / fps + 0.00001;
+        let backward = !play
+            && !advancing
+            && !self.exact
+            && (fine_reverse || (seek == Seek::Release && time == c.end && previous != t))
+            && backward_window(c, t);
+        if !play && !advancing && !backward && t > 0. {
+            let session = self
+                .idle_seek
+                .take()
+                .and_then(|worker| worker.request(c, t, audible));
+            if let Some(session) = session {
+                self.prepare_seek(ctx, c);
+                self.using_idle_seek = true;
+                self.session = Some(session);
+                return;
+            }
+        }
         let video_start = c.video_seek(t);
         let mut decoder = raw_command("ffmpeg");
         let mut filter = if c.data["tone_map_preview"] == true {
@@ -864,14 +1019,17 @@ impl Preview {
         if play {
             // Apply the display interval before scaling, HDR conversion and
             // pipe transfer. Keep source PTS for the audio clock and VFR.
-            if c.fps() > 60. {
-                filter = format!(
-                    "settb=AVTB,select='isnan(prev_selected_pts)+gte(pts-prev_selected_pts,{MIN_FRAME_INTERVAL_US})',{filter}"
-                );
-            } else {
-                filter.push_str(",settb=AVTB");
-            }
-            filter.push_str(",showinfo=checksum=0");
+            filter = playback_filter(filter, c.fps());
+        } else if backward {
+            // Retain negative, seek-relative PTS so only the last few preroll
+            // frames are scaled. Never use the keyframe itself as the answer.
+            decoder.arg("-noaccurate_seek");
+            filter = format!(
+                "select='gte(t,-{})',{filter},settb=AVTB,showinfo=checksum=0",
+                BACK_FRAMES as f64 / fps
+            );
+        }
+        if play || backward {
             decoder
                 .args(["-v", "info", "-nostats"])
                 .stderr(Stdio::piped());
@@ -880,36 +1038,33 @@ impl Preview {
         if (play || advancing) && std::env::var_os("VIDCORD_SOFTWARE_PREVIEW").is_none() {
             decoder.args(["-hwaccel", "auto"]);
         }
-        decoder
-            .args([
-                "-nostdin",
-                "-threads",
-                if play || t == 0. { "3" } else { "6" },
-                "-ss",
-                &video_start.to_string(),
-                "-i",
-            ])
-            .arg(&c.path)
-            .args([
-                "-map",
-                "0:V:0",
-                "-an",
-                "-sn",
-                "-filter_threads",
-                "1",
-                "-vf",
-                &filter,
-            ]);
+        decoder.args([
+            "-nostdin",
+            "-threads",
+            if play || t == 0. {
+                "3"
+            } else {
+                seek_threads(c)
+            },
+            "-ss",
+            &video_start.to_string(),
+        ]);
+        video_input(&mut decoder, c, &filter);
         if play {
             decoder.args(["-t", &duration.to_string(), "-fps_mode", "passthrough"]);
+        } else if backward {
+            decoder.args([
+                "-fps_mode",
+                "passthrough",
+                "-frames:v",
+                &(BACK_FRAMES + 2).to_string(),
+            ]);
         } else if advancing {
             decoder.args(["-r", &fps.to_string()]);
         } else {
             decoder.args(["-frames:v", "1"]);
         }
-        decoder.args([
-            "-threads", "1", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1",
-        ]);
+        decoder.args(RAW_OUTPUT);
         if advancing {
             let (requests, steps) = mpsc::sync_channel::<Advance>(1);
             let (send, frames) = mpsc::sync_channel(1);
@@ -951,6 +1106,11 @@ impl Preview {
 
         let (tx, rx) = mpsc::sync_channel(1);
         let clock = audio();
+        let history = backward.then(|| {
+            let (send, recv) = mpsc::sync_channel(1);
+            self.backward = Some(recv);
+            send
+        });
         let timing = clock.clone();
         let decoder = launch(ctx, decoder, move |mut pipe, stderr, ctx| {
             // Rawvideo has no timestamps. Read the matching post-seek presentation
@@ -982,7 +1142,7 @@ impl Preview {
             // FFmpeg outputs the same premultiplied RGBA layout as Color32.
             // Read into the final allocation and reuse it when skipping a frame.
             let mut pixels = vec![egui::Color32::TRANSPARENT; size[0] * size[1]];
-            let mut last = None;
+            let mut prior = BackFrames::new();
             loop {
                 pixels.resize(size[0] * size[1], egui::Color32::TRANSPARENT);
                 if pipe
@@ -995,28 +1155,46 @@ impl Preview {
                     let Ok(pts) = stamps.recv_timeout(Duration::from_secs(2)) else {
                         break;
                     };
+                    if let Some(send) = &history {
+                        // Only trust actual source PTS on the exact CFR grid.
+                        // Gaps, offsets and unexpected cadence fall back to -ss.
+                        let stamp = video_start + pts as f64 / 1e6;
+                        let index = (stamp * fps).round() as i64;
+                        if (index as f64 / fps - stamp).abs() > 0.00001
+                            || prior.last().is_some_and(|(k, _)| *k + 1 != index)
+                        {
+                            break;
+                        }
+                        if pts < 0 {
+                            if index < 0 || index >= key || prior.len() >= BACK_FRAMES {
+                                break;
+                            }
+                            prior.push((
+                                index,
+                                Arc::new(ColorImage::new(size, std::mem::take(&mut pixels))),
+                            ));
+                            continue;
+                        }
+                        if index != key || send.send(std::mem::take(&mut prior)).is_err() {
+                            break;
+                        }
+                    }
                     let delta = pts as f64 / 1e6 + (video_start - t);
-                    if delta >= duration {
+                    if play && delta >= duration {
                         break;
                     }
-                    if last.is_some_and(|prev| pts.saturating_sub(prev) < MIN_FRAME_INTERVAL_US) {
-                        continue;
-                    }
-                    last = Some(pts);
                     delta
                 } else {
                     0.
                 };
-                if timing.as_ref().is_some_and(|clock| !clock.wait(t + delta)) {
-                    break;
-                }
-                if tx
-                    .send((
-                        t + delta,
-                        ColorImage::new(size, std::mem::take(&mut pixels)),
-                    ))
-                    .is_err()
-                {
+                let image = ColorImage::new(size, std::mem::take(&mut pixels));
+                if let Some(clock) = &timing {
+                    if !clock.present(t + delta, image) {
+                        break;
+                    }
+                } else {
+                    let _ = tx.send((t, image));
+                    frame_ready(ctx);
                     break;
                 }
                 frame_ready(ctx);
@@ -1030,6 +1208,9 @@ impl Preview {
             received: false,
         });
         self.playing = play;
+        if !play && !backward {
+            self.prepare_seek(ctx, c);
+        }
     }
 }
 pub fn snapshot(c: &Clip, time: f64, crop: Option<&str>) -> Result<Vec<u8>, String> {
@@ -1082,6 +1263,123 @@ pub fn snapshot(c: &Clip, time: f64, crop: Option<&str>) -> Result<Vec<u8>, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn backward_cache_requires_unambiguous_timestamps() {
+        let mut c = Clip::new(
+            "unused".into(),
+            serde_json::json!({
+                "duration":6., "codec":"h264", "frame_rate":60., "time_base":1./15360.,
+                "start_time":0., "variable_rate":false
+            })
+            .into(),
+        );
+        assert!(backward_window(&c, 2.));
+        for (field, value) in [
+            ("time_base", serde_json::json!(0.001)),
+            ("variable_rate", true.into()),
+            ("tone_map_preview", true.into()),
+            ("start_time", 0.5.into()),
+            ("frame_rate", 120.into()),
+        ] {
+            let old = std::mem::replace(&mut Arc::make_mut(&mut c.data)[field], value);
+            assert!(!backward_window(&c, 2.), "{field}");
+            Arc::make_mut(&mut c.data)[field] = old;
+        }
+    }
+
+    #[test]
+    #[ignore = "requires FFmpeg and FFprobe with libx264"]
+    fn backward_trim_pixels_match_independent_accurate_seeks() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Context::default();
+        for (rate, size) in [("60", "1920x1080"), ("30000/1001", "640x360")] {
+            let path = dir.path().join("trim.mp4");
+            assert!(Command::new("ffmpeg")
+                .args([
+                    "-y",
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    &format!("testsrc2=size={size}:rate={rate}:duration=4"),
+                    "-c:v",
+                    "libx264",
+                    "-g",
+                    "60",
+                    "-bf",
+                    "3"
+                ])
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success());
+            let data =
+                ffmpeg::probe_video(path.to_str().unwrap(), ffmpeg::start_probe_generation())
+                    .unwrap();
+            let mut c = Clip::new(path, data);
+            // Use the portable path even on Windows.
+            Arc::make_mut(&mut c.data)["pix_fmt"] = "portable".into();
+            for start in [93., 64.25] {
+                let mut preview = Preview::default();
+                for n in 0..=BACK_FRAMES {
+                    let t = (start - n as f64) / c.fps();
+                    c.end = t;
+                    preview.release(&ctx, &c, t);
+                    if n == 0 {
+                        assert!(preview.backward.is_some());
+                    } else if start == 93. {
+                        assert!(!preview.pending(), "miss at {rate} step {n}");
+                    }
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    while preview.pending() {
+                        preview.poll(&ctx, &c);
+                        assert!(Instant::now() < deadline && !preview.error);
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    assert_eq!(preview.last_frame, Some(t));
+                    let [w, h] = preview_size(&c);
+                    let reference = Command::new("ffmpeg")
+                        .args([
+                            "-v",
+                            "error",
+                            "-threads",
+                            "6",
+                            "-ss",
+                            &c.video_seek(t).to_string(),
+                            "-i",
+                        ])
+                        .arg(&c.path)
+                        .args([
+                            "-map",
+                            "0:V:0",
+                            "-filter_threads",
+                            "1",
+                            "-vf",
+                            &format!("scale={w}:{h}:flags=fast_bilinear"),
+                            "-frames:v",
+                            "1",
+                            "-threads",
+                            "1",
+                            "-pix_fmt",
+                            "rgba",
+                            "-f",
+                            "rawvideo",
+                            "pipe:1",
+                        ])
+                        .output()
+                        .unwrap();
+                    assert!(reference.status.success());
+                    let actual = preview.displayed.upgrade().unwrap();
+                    assert!(
+                        reference.stdout == bytemuck::cast_slice::<_, u8>(&actual.pixels),
+                        "wrong image at {rate} {t}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn opening_frame_requires_complete_bounded_rgba() {
         let valid =
@@ -1206,12 +1504,115 @@ mod tests {
             assert!(p.cache.is_empty());
         }
         assert_eq!(p.thumbnails.len(), 3);
+        assert_eq!(p.queued_drag, Some(10.05));
+        p.release(&ctx, &clip, 10.);
         tx.send((10., image())).unwrap();
         p.poll(&ctx, &clip);
         assert_eq!(p.last_frame, Some(10.));
         assert!(p.hint_time.is_none());
         assert_eq!(p.cache.len(), 1);
     }
+    #[test]
+    fn cold_drag_dispatches_only_latest_target_without_another_pointer_event() {
+        let ctx = Context::default();
+        let clip = Clip::new(
+            "unused".into(),
+            serde_json::json!({"duration":20.,"frame_rate":60.}).into(),
+        );
+        let (tx, frames) = mpsc::sync_channel(1);
+        let mut p = Preview {
+            at: 1.,
+            session: Some(Session {
+                _decoder: None,
+                _audio: None,
+                audible: false,
+                frames,
+                received: false,
+            }),
+            ..Preview::default()
+        };
+        for t in [9., 4., 6.] {
+            p.drag(&ctx, &clip, t);
+            assert_eq!(p.at, 1.);
+            assert_eq!(p.queued_drag, Some(t));
+        }
+        // Simulate the target becoming available during the cold decode.
+        let image = ColorImage::filled([6, 6], egui::Color32::RED);
+        p.cache
+            .push_back((p.key(&clip, 6.), Arc::new(image.clone())));
+        tx.send((1., image)).unwrap();
+        p.poll(&ctx, &clip);
+        assert_eq!(p.last_frame, Some(6.));
+        assert!(p.queued_drag.is_none() && !p.pending());
+    }
+
+    #[test]
+    fn slow_paint_takes_latest_due_frame_even_on_disconnect() {
+        let ctx = Context::default();
+        let clip = Clip::new(
+            "unused".into(),
+            serde_json::json!({"duration":2.,"frame_rate":60.}).into(),
+        );
+        let clock = audio::Clock::new(&clip, 1., None);
+        let (tx, frames) = mpsc::sync_channel(1);
+        let mut p = Preview {
+            playing: true,
+            session: Some(Session {
+                _decoder: None,
+                _audio: Some(clock.clone()),
+                audible: false,
+                frames,
+                received: false,
+            }),
+            ..Preview::default()
+        };
+        for t in [0.95, 0.967, 0.983, 1.] {
+            assert!(clock.present(t, ColorImage::filled([2, 2], egui::Color32::RED)));
+        }
+        drop(tx);
+        p.poll(&ctx, &clip);
+        assert_eq!(p.last_frame, Some(1.));
+        p.poll(&ctx, &clip);
+        assert_eq!(p.rendered, 1);
+        assert!(!p.playing && !p.error);
+    }
+
+    #[test]
+    #[ignore = "requires FFmpeg with lavfi"]
+    fn playback_cadence_with_millisecond_timestamps() {
+        for fps in [30, 60, 90, 120, 144] {
+            let filter = playback_filter("null".into(), fps as f64);
+            let output = Command::new("ffmpeg")
+                .args([
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    &format!("testsrc2=size=64x64:rate={fps}:duration=2"),
+                    "-vf",
+                    &format!("settb=1/1000,{filter}"),
+                    "-fps_mode",
+                    "passthrough",
+                    "-f",
+                    "framecrc",
+                    "-",
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let count = String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .filter(|l| l.starts_with("0,"))
+                .count();
+            assert_eq!(count, 2 * fps.min(60), "{fps} fps");
+        }
+    }
+
     #[test]
     fn pause_keeps_queued_frames_until_resume_and_retires_idle_sessions() {
         let ctx = Context::default();
@@ -1273,7 +1674,11 @@ mod tests {
             }),
             ..Preview::default()
         };
+        p.drag(&ctx, &clip, 7.);
+        assert_eq!(p.queued_drag, Some(7.));
         p.drag(&ctx, &clip, 1.005);
+        assert!(p.queued_drag.is_none());
+        p.drag(&ctx, &clip, 3.);
         p.release(&ctx, &clip, 1.010);
         assert!(!p.retarget_pending(&clip, 1.020));
         tx.send((1.001, ColorImage::filled([6, 6], egui::Color32::RED)))

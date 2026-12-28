@@ -1289,17 +1289,22 @@ impl Editor {
             self.seek(t, true);
             return;
         }
-        // A matching in-flight request already ends with the exact frame.
-        // Coalesce movement until either the hint or final frame arrives.
+        // Forward reversals and releases even if they match the in-flight
+        // target, so they supersede any movement queued behind that decode.
         if self.preview.at == t
-            && (self.preview.pending() || (!done && self.preview.hint_time.is_some()))
+            && !done
+            && !self.preview.pending()
+            && self.preview.hint_time.is_some()
         {
             return;
         }
         if let Some(c) = self.clips.get(self.index) {
             if done {
                 self.preview.release(&self.app.1, c, t);
-            } else if self.preview.hint_time.is_some() || self.preview.last_frame != Some(t) {
+            } else if self.preview.pending()
+                || self.preview.hint_time.is_some()
+                || self.preview.last_frame != Some(t)
+            {
                 self.preview.drag(&self.app.1, c, t);
             }
         }

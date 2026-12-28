@@ -23,6 +23,8 @@ remains available for local editing without an install.
   for backward steps, even on long OBS recordings. On Windows, macOS and
   Linux, eligible short, high-resolution H.264, HEVC, VP9 and AV1 clips cache
   preview frames in the background for faster scrubbing and seeking.
+  The FFmpeg preview can prepare for uncached jumps and reuse up to 20
+  earlier frames when you move a cut backward.
 - **Resume without a restart.** Short pauses keep the audio and video decoders
   ready for up to 30 seconds. High-frame-rate previews skip excess frames
   before scaling. Export still reads the original video.

@@ -105,6 +105,16 @@ output silence without consuming samples, and the video clock excludes paused
 time. Seeking, switching clips or exporting retires the session. Resume after
 a track or trim-end change starts a new session.
 
+Playback follows source timestamps. Up to 60 fps, millisecond rounding
+does not discard frames. Above 60 fps, the decoder selects one sample per
+60 Hz interval before conversion. If painting falls behind, the next paint
+takes the newest frame due on the playback clock. Exact seeks, trim releases
+and frame steps bypass this playback queue.
+
+During an uncached drag, the active seek can finish while the editor keeps
+only the latest pending pointer position. A cached hit can preempt the seek.
+Releasing the pointer supersedes queued movement and resolves the final frame.
+
 The [Windows worker](src/preview/mf.rs) opens a Media Foundation source reader
 with a D3D11 device manager. For eligible single-file imports, device creation
 overlaps probing. It verifies DXGI surfaces, handles padded NV12 rows, uses
@@ -115,9 +125,25 @@ reads back pixels and converts them at preview resolution on the CPU.
 The [portable path](src/preview.rs) handles unavailable devices and unsupported
 sources. macOS and Linux ask FFmpeg to select hardware automatically for
 playback and forward scrubs. A forward drag can reuse its rawvideo pipe until
-750 ms of inactivity. Long or backward misses start a new FFmpeg process.
+750 ms of inactivity. On an out-point release or fine backward movement,
+FFmpeg can retain up to 20 earlier frames from the same seek in the existing
+24-frame history. This requires a constant-rate, zero-start SDR recording
+with unambiguous frame keys. The decoder checks consecutive presentation
+timestamps and the target frame before publishing any pixels. A mismatch
+retries with a single accurate seek. Long jumps and history misses still
+start a new FFmpeg process.
 Set `VIDCORD_SOFTWARE_PREVIEW=1` before launch to disable accelerated preview.
 This leaves export encoder selection unchanged.
+
+For uncached random jumps in SDR H.264, HEVC, VP9 and AV1 clips, the
+[standby worker](src/preview/standby.rs) can start one FFmpeg process
+before the next target is known. It waits up to 15 seconds for a timestamp
+through standard input. It opens the video only after receiving the time.
+The worker uses the same input seek, stream selection and scaling as an
+ordinary single-frame request. If it is unavailable, the regular path
+runs immediately. A failed standby request retries with ordinary `-ss`
+and disables standby for that clip. High-resolution HEVC seeks now use
+automatic thread selection, as H.264 seeks already do.
 
 The [portable preview cache](src/preview/proxy.rs) builds independent JPEG
 frames in RAM on macOS and Linux, and on Windows when Media Foundation

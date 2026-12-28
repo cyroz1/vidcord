@@ -9,6 +9,10 @@ use std::sync::{
 
 pub(super) struct Clock {
     pub start: f64,
+    // Only the video producer and UI touch this slot, never the audio callback.
+    latest: std::sync::Mutex<Option<(f64, ColorImage)>>,
+    #[cfg(windows)]
+    pub high_rate: bool,
     origin: OnceLock<Instant>,
     offset_us: AtomicI64,
     paused: AtomicBool,
@@ -23,6 +27,9 @@ impl Clock {
     pub fn new(c: &Clip, t: f64, track: Option<usize>) -> Arc<Self> {
         let clock = Arc::new(Self {
             start: t,
+            latest: Default::default(),
+            #[cfg(windows)]
+            high_rate: c.fps() > 60.,
             origin: OnceLock::new(),
             offset_us: 0.into(),
             paused: false.into(),
@@ -76,6 +83,21 @@ impl Clock {
         let elapsed = self.origin.get().map_or(0., |v| self.elapsed(*v));
         self.start + elapsed + self.offset_us.load(Acquire) as f64 / 1e6
     }
+    // Replace only frames whose presentation deadlines have already passed.
+    // The worker waits for the next PTS, so a slow renderer cannot stall audio
+    // or accumulate a backlog. A paused clock keeps the queued image intact.
+    pub fn present(&self, pts: f64, image: ColorImage) -> bool {
+        if !self.wait(pts) {
+            return false;
+        }
+        *self.latest.lock().unwrap() = Some((pts, image));
+        true
+    }
+
+    pub fn take_frame(&self) -> Option<(f64, ColorImage)> {
+        self.latest.lock().unwrap().take()
+    }
+
     pub fn wait(&self, pts: f64) -> bool {
         let start = self.origin.get_or_init(Instant::now);
         loop {

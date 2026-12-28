@@ -5,6 +5,87 @@ Windows OBS and Apple M4 comparisons track improvements during 8.0 development.
 The historical WebView comparison uses a separate synthetic fixture. None of
 these figures is a general speedup over 7.9.
 
+## Uncached random jumps across four codecs on Apple M4
+
+This comparison starts from the updated 8.0 working tree in the H.264
+trimming experiment below. The new build prepares one idle FFmpeg process
+and lets FFmpeg choose the thread count for large HEVC seeks. Both builds
+used FFmpeg 9.1. Each six-second 1080p60 fixture contained a single keyframe.
+No frame cache was built before the measurements.
+
+| Codec | Baseline median | New median | First request before | First request after |
+| --- | ---: | ---: | ---: | ---: |
+| H.264 | 82.67 ms | 64.36 ms | 94.04 ms | 95.01 ms |
+| HEVC | 109.42 ms | 75.36 ms | 126.87 ms | 107.35 ms |
+| VP9 | 189.96 ms | 168.78 ms | 223.97 ms | 223.91 ms |
+| AV1 | 335.39 ms | 312.99 ms | 404.40 ms | 405.01 ms |
+
+Each median covers four runs of five requests per build in alternating
+order. The targets were 71.7%, 31%, 85%, 12% and 58% of the duration.
+The timer ends when the preview receives the frame, before screen presentation.
+The first-request columns cover only the first jump of each run, with no
+standby process. Later jumps still decode from the original video, but can
+overlap executable startup with the preceding seek. OS file caches were
+left intact. These measurements apply to the portable FFmpeg path.
+
+To reproduce, use the H.264 fixture command below with output `h264.mp4`.
+Keep the input, duration and GOP size and substitute these encoder options
+for the other three files.
+
+| File | Encoder options |
+| --- | --- |
+| hevc.mp4 | `-c:v libx265 -preset ultrafast` |
+| vp9.webm | `-c:v libvpx-vp9 -deadline realtime -cpu-used 7 -row-mt 1 -threads 8 -b:v 12M` |
+| av1.mp4 | `-c:v libsvtav1 -preset 11 -crf 34` |
+
+Run from the repository root with all four files in the current directory.
+The second test compares eight standby seeks per codec pixel for pixel
+against individual FFmpeg seeks, including positions near frame boundaries.
+
+```sh
+for clip in h264.mp4 hevc.mp4 vp9.webm av1.mp4; do
+  VIDCORD_BENCH_COLD=1 VIDCORD_AV1_SAMPLE="$PWD/$clip" cargo test --manifest-path native/Cargo.toml --release --locked --features e2e benchmark_av1_scrubbing -- --ignored --nocapture
+done
+VIDCORD_SEEK_DIR="$PWD" cargo test --manifest-path native/Cargo.toml --release --locked --features e2e uncached_pixels_match_direct_seeks -- --ignored
+```
+
+## Cold H.264 seeks and backward trimming on Apple M4
+
+Both release builds used the 8.0 working tree based on 49459a9, including
+the playback timing and drag coalescing fixes. The baseline used six
+decoder threads and discarded preroll. The updated build lets FFmpeg
+choose the thread count for large H.264 seeks and checks the last 20
+preroll frames for reuse. Both used FFmpeg 9.1 and the same six-second
+1080p60 clip with one long GOP.
+
+| Measurement | Baseline | Updated |
+| --- | ---: | ---: |
+| Median uncached random seek | 92.48 ms | 82.94 ms |
+| First out-point release | 120.46 ms | 106.22 ms |
+| First one-frame backward adjustment | 118.67 ms | 6.30 ms |
+| Sum of 20 exact trim latencies | 799.10 ms | 222.95 ms |
+
+The random seek measurement used the five uncached targets of
+`benchmark_av1_scrubbing` with this H.264 input, alternating builds over
+four runs each. Trimming used the median of three native app runs per
+build with a fresh import each time. The first release sets the out point
+at 72%, followed by 19 one-frame adjustments. The background cache stays
+enabled during this test. Only the first release requires a cold decode
+in the updated build on this fixture. A keyframe boundary can shorten
+the available history.
+
+```sh
+ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=60 -t 6 -c:v libx264 -preset ultrafast -g 360 cold.mp4
+VIDCORD_AV1_SAMPLE="$PWD/cold.mp4" cargo test --manifest-path native/Cargo.toml --locked --release --features e2e benchmark_av1_scrubbing -- --ignored --nocapture
+cargo build --manifest-path native/Cargo.toml --locked --release --features e2e
+VIDCORD_BENCH_COLD=1 VIDCORD_BENCH_FINE_TRIM=1 python3 native/bench.py native/target/release/vidcord-native cold.mp4
+cargo test --manifest-path native/Cargo.toml --locked --release --features e2e backward_trim_pixels_match_independent_accurate_seeks -- --ignored
+```
+
+The pixel test compares 84 preview images with independent accurate
+FFmpeg seeks, including B-frames, 60 and 30000/1001 fps, off-grid
+targets and a keyframe crossing.
+
 ## Final Windows AV1 checks
 
 At [4a4847c](https://github.com/cyroz1/vidcord/commit/4a4847c15730b0e8dd4911a5f68efb3f763ee0a8),

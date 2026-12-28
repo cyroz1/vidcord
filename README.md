@@ -71,7 +71,9 @@ In [Windows tests on a 26-second OBS AV1 replay](native/BENCHMARKS.md),
 the first backward trim adjustment took **2.9 ms**, down from **208 ms**
 in an earlier 8.0 build. Opening the same replay and saving a 480p MP4
 took **4.62 s**, down from **16.47 s**. These timings depend on the clip,
-hardware and settings. Jumping to uncached footage takes longer.
+hardware and settings. For uncached jumps, the editor can start FFmpeg
+while you choose a position. It also reuses recently decoded frames when
+you move a cut backward on eligible recordings.
 
 ## Upgrading from 7.9
 
