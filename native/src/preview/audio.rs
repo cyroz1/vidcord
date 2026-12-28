@@ -1,5 +1,5 @@
 //! The device callback is the master clock. Decode and device setup never
-//! block the UI. Pausing or seeking retires the entire playback generation.
+//! block the UI. Pauses freeze both streams. Seeks retire the generation.
 use super::*;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::{
@@ -11,6 +11,9 @@ pub(super) struct Clock {
     pub start: f64,
     origin: OnceLock<Instant>,
     offset_us: AtomicI64,
+    paused: AtomicBool,
+    paused_us: AtomicI64,
+    video: OnceLock<std::thread::Thread>,
     waiting: AtomicBool,
     cancelled: AtomicBool,
     owner: OnceLock<std::thread::Thread>,
@@ -22,6 +25,9 @@ impl Clock {
             start: t,
             origin: OnceLock::new(),
             offset_us: 0.into(),
+            paused: false.into(),
+            paused_us: 0.into(),
+            video: OnceLock::new(),
             waiting: track.is_some().into(),
             cancelled: false.into(),
             owner: OnceLock::new(),
@@ -40,14 +46,34 @@ impl Clock {
         }
         clock
     }
+    pub fn pause(&self) {
+        self.paused.store(true, Release);
+    }
+    pub fn resume(&self, since: Instant) {
+        if let Some(origin) = self.origin.get() {
+            let gap = since.max(*origin).elapsed();
+            self.paused_us.fetch_add(gap.as_micros() as i64, AcqRel);
+        }
+        self.paused.store(false, Release);
+        self.wake_video();
+    }
+    fn wake_video(&self) {
+        if let Some(worker) = self.video.get() {
+            worker.unpark();
+        }
+    }
     pub fn cancel(&self) {
         self.cancelled.store(true, Release);
+        self.wake_video();
         if let Some(owner) = self.owner.get() {
             owner.unpark();
         }
     }
+    fn elapsed(&self, origin: Instant) -> f64 {
+        origin.elapsed().as_secs_f64() - self.paused_us.load(Acquire) as f64 / 1e6
+    }
     fn position(&self) -> f64 {
-        let elapsed = self.origin.get().map_or(0., |v| v.elapsed().as_secs_f64());
+        let elapsed = self.origin.get().map_or(0., |v| self.elapsed(*v));
         self.start + elapsed + self.offset_us.load(Acquire) as f64 / 1e6
     }
     pub fn wait(&self, pts: f64) -> bool {
@@ -56,7 +82,14 @@ impl Clock {
             if self.cancelled.load(Acquire) {
                 return false;
             }
-            if self.waiting.load(Acquire) && start.elapsed() < Duration::from_millis(450) {
+            if self.paused.load(Acquire) {
+                self.video.get_or_init(std::thread::current);
+                if self.paused.load(Acquire) && !self.cancelled.load(Acquire) {
+                    std::thread::park_timeout(Duration::from_millis(250));
+                }
+                continue;
+            }
+            if self.waiting.load(Acquire) && self.elapsed(*start) < 0.45 {
                 if pts <= self.start + 0.00001 {
                     return true;
                 }
@@ -166,7 +199,7 @@ fn stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
                 let Some(origin) = clock
                     .origin
                     .get()
-                    .filter(|_| !clock.cancelled.load(Acquire))
+                    .filter(|_| !clock.cancelled.load(Acquire) && !clock.paused.load(Acquire))
                 else {
                     out.fill(T::EQUILIBRIUM);
                     return;
@@ -202,7 +235,7 @@ fn stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
                         .duration_since(&stamp.callback)
                         .unwrap_or_default();
                     let offset = initial as f64 / samples_per_sec
-                        - origin.elapsed().as_secs_f64()
+                        - clock.elapsed(*origin)
                         - latency.as_secs_f64();
                     clock.offset_us.store((offset * 1e6) as i64, Release);
                     clock.waiting.store(false, Release);
@@ -233,4 +266,23 @@ fn cancel_wakes_only_the_owned_audio_thread() {
     assert!(woke);
     assert!(!clock.wait(0.));
     assert!(other.wait(0.));
+}
+
+#[test]
+fn cancelling_paused_video_releases_the_decoder() {
+    let clip = Clip::new("unused".into(), serde_json::json!({"duration":1.0}).into());
+    let clock = Clock::new(&clip, 0., None);
+    clock.pause();
+    let (tx, rx) = mpsc::channel();
+    let worker = clock.clone();
+    let thread = std::thread::spawn(move || tx.send(worker.wait(0.)).unwrap());
+    let start = Instant::now();
+    while clock.video.get().is_none() && start.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(clock.video.get().is_some());
+    assert!(rx.try_recv().is_err());
+    clock.cancel();
+    assert!(!rx.recv_timeout(Duration::from_secs(2)).unwrap());
+    thread.join().unwrap();
 }

@@ -1188,3 +1188,33 @@ fn rounded_preview_does_not_read_past_last_row() {
     }
     assert_eq!(pixels[380 * 578 + 280], [255, 0, 0, 255]);
 }
+
+#[test]
+#[ignore = "Requires VIDCORD_PAUSE_FIXTURE, a 20+ second video with audio"]
+fn repeated_resume_latency() {
+    let path = std::env::var_os("VIDCORD_PAUSE_FIXTURE").unwrap();
+    let mut e = Editor::new(Context::default());
+    e.preview.sound = true; // Test builds silence the device after mixing.
+    e.load(vec![path.into()], false);
+    wait(&mut e, |e| e.ready() && e.preview.texture.is_some());
+    e.seek(16.6, true);
+    wait(&mut e, |e| e.preview.at > 16.7);
+    let mut times = vec![];
+    for _ in 0..10 {
+        e.toggle();
+        let at = e.preview.at;
+        std::thread::sleep(Duration::from_millis(120));
+        e.tick();
+        assert_eq!(at, e.preview.at);
+        let start = Instant::now();
+        e.toggle();
+        while e.preview.at <= at {
+            assert!(e.preview.playing && start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
+            e.tick();
+        }
+        times.push(start.elapsed().as_millis());
+        wait(&mut e, |e| e.preview.at >= at + 0.1);
+    }
+    eprintln!("resume to next frame (ms): {times:?}");
+}

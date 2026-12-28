@@ -536,18 +536,21 @@ impl Editor {
         }
     }
     pub fn toggle(&mut self) {
+        let Some(c) = self.clips.get(self.index) else {
+            return;
+        };
         if self.preview.playing {
-            self.preview.stop()
-        } else if let Some(c) = self.clips.get(self.index) {
+            self.preview.pause(&self.app.1, c.end);
+        } else {
             let t = self.preview.at;
-            self.seek(
-                if t < c.start || t >= c.end - 1. / c.fps() {
-                    c.start
-                } else {
-                    t
-                },
-                true,
-            )
+            if t < c.start || t >= c.end - 1. / c.fps() {
+                self.seek(c.start, true);
+            } else if !self
+                .preview
+                .resume(&self.app.1, c.end, self.audible_track())
+            {
+                self.seek(t, true);
+            }
         }
     }
     pub fn switch(&mut self, index: usize) {

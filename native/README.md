@@ -97,6 +97,11 @@ software scaler. AMF and VideoToolbox have been tested on physical hardware.
 
 ## Preview
 
+A pause retains the playback session for up to 30 seconds. Audio callbacks
+output silence without consuming samples, and the video clock excludes paused
+time. Seeking, switching clips or exporting retires the session. Resume after
+a track or trim-end change starts a new session.
+
 The [Windows worker](src/preview/mf.rs) opens a Media Foundation source reader
 with a D3D11 device manager. For eligible single-file imports, device creation
 overlaps probing. It verifies DXGI surfaces, handles padded NV12 rows, uses

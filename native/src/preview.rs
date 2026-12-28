@@ -246,6 +246,7 @@ impl Drop for LoopAudio {
 #[derive(Default)]
 pub struct Preview {
     opening: bool,
+    paused: Option<(Instant, f64)>,
     session: Option<Session>,
     steps: steps::Steps,
     exact: bool,
@@ -332,7 +333,7 @@ impl Preview {
         }
     }
     pub fn pending(&self) -> bool {
-        self.steps.loading() || self.session.is_some() && !self.playing
+        self.steps.loading() || self.session.is_some() && !self.playing && self.paused.is_none()
     }
     pub fn step(&mut self, ctx: &Context, c: &Clip, delta: i32) {
         if !self.steps.loading() {
@@ -368,7 +369,39 @@ impl Preview {
             }
         }
     }
+    const PAUSE_LIMIT: Duration = Duration::from_secs(30);
+
+    pub fn pause(&mut self, ctx: &Context, end: f64) {
+        let Some(clock) = self.session.as_ref().and_then(|s| s._audio.as_ref()) else {
+            self.stop();
+            return;
+        };
+        clock.pause();
+        self.paused = Some((Instant::now(), end));
+        self.playing = false;
+        self.loop_audio = None;
+        ctx.request_repaint_after(Self::PAUSE_LIMIT);
+    }
+
+    pub fn resume(&mut self, ctx: &Context, end: f64, track: Option<usize>) -> bool {
+        let Some((since, old_end)) = self.paused else {
+            return false;
+        };
+        if track != self.track || old_end != end || since.elapsed() >= Self::PAUSE_LIMIT {
+            return false;
+        }
+        let Some(clock) = self.session.as_ref().and_then(|s| s._audio.as_ref()) else {
+            return false;
+        };
+        self.paused = None;
+        self.playing = true;
+        clock.resume(since);
+        ctx.request_repaint();
+        true
+    }
+
     pub fn stop(&mut self) {
+        self.paused = None;
         self.opening = false;
         self.loop_audio = None;
         self.settle = None;
@@ -441,6 +474,17 @@ impl Preview {
         self.thumbnails.push_back((t, Arc::new(thumb)));
     }
     pub fn poll(&mut self, ctx: &Context, clip: &Clip) {
+        // Leave queued frames untouched. The bounded channels backpressure
+        // both decoders while the paused playhead stays on the shown frame.
+        if let Some((since, end)) = self.paused {
+            let remaining = Self::PAUSE_LIMIT.saturating_sub(since.elapsed());
+            if remaining.is_zero() || clip.end != end {
+                self.stop();
+            } else {
+                ctx.request_repaint_after(remaining);
+            }
+            return;
+        }
         if let Some(deadline) = self.settle {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
@@ -1086,6 +1130,48 @@ mod tests {
         assert!(p.hint_time.is_none());
         assert_eq!(p.cache.len(), 1);
     }
+    #[test]
+    fn pause_keeps_queued_frames_until_resume_and_retires_idle_sessions() {
+        let ctx = Context::default();
+        let clip = Clip::new(
+            "unused".into(),
+            serde_json::json!({"duration":10.,"frame_rate":30.}).into(),
+        );
+        let (tx, frames) = mpsc::sync_channel(1);
+        let clock = audio::Clock::new(&clip, 0., None);
+        let mut p = Preview {
+            playing: true,
+            session: Some(Session {
+                _decoder: None,
+                _audio: Some(clock.clone()),
+                audible: false,
+                frames,
+                received: true,
+            }),
+            ..Preview::default()
+        };
+        for n in 1..=10 {
+            p.pause(&ctx, clip.end);
+            let at = p.at;
+            let next = n as f64 / 30.;
+            tx.send((next, ColorImage::filled([2, 2], egui::Color32::RED)))
+                .unwrap();
+            p.poll(&ctx, &clip);
+            assert_eq!(p.at, at);
+            assert!(!p.pending());
+            assert!(!p.resume(&ctx, clip.end, Some(1)));
+            assert!(!p.resume(&ctx, clip.end - 1., None));
+            assert!(p.resume(&ctx, clip.end, None));
+            p.poll(&ctx, &clip);
+            assert_eq!(p.at, next);
+        }
+        p.pause(&ctx, clip.end);
+        p.paused.as_mut().unwrap().0 -= Preview::PAUSE_LIMIT;
+        p.poll(&ctx, &clip);
+        assert!(p.session.is_none());
+        assert!(!clock.wait(0.));
+    }
+
     #[test]
     fn cached_drag_preempts_pending_exact_decode() {
         let ctx = Context::default();
