@@ -4,6 +4,8 @@ mod audio;
 mod exact;
 #[cfg(windows)]
 mod mf;
+#[cfg(target_os = "macos")]
+mod proxy;
 mod steps;
 use crate::{ffmpeg, media::Clip};
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
@@ -245,6 +247,8 @@ impl Drop for LoopAudio {
 }
 #[derive(Default)]
 pub struct Preview {
+    #[cfg(target_os = "macos")]
+    proxy: Option<proxy::Proxy>,
     opening: bool,
     paused: Option<(Instant, f64)>,
     session: Option<Session>,
@@ -280,6 +284,10 @@ pub struct Preview {
 }
 impl Preview {
     pub fn open(&mut self, ctx: &Context, clip: &Clip, frame: Option<OpeningFrame>) {
+        #[cfg(target_os = "macos")]
+        {
+            self.proxy = proxy::Proxy::start(ctx, clip);
+        }
         if let Some(frame) =
             frame.filter(|_| clip.start == 0. && clip.data["tone_map_preview"] != true)
         {
@@ -476,6 +484,10 @@ impl Preview {
         self.thumbnails.push_back((t, Arc::new(thumb)));
     }
     pub fn poll(&mut self, ctx: &Context, clip: &Clip) {
+        #[cfg(target_os = "macos")]
+        if let Some(proxy) = &mut self.proxy {
+            proxy.reap();
+        }
         // Leave queued frames untouched. The bounded channels backpressure
         // both decoders while the paused playhead stays on the shown frame.
         if let Some((since, end)) = self.paused {
@@ -523,9 +535,9 @@ impl Preview {
                 if (t - clip.start).abs() < 0.5 / clip.fps() {
                     self.loop_frame = Some((clip.start, image.clone()));
                 }
-                // Indexed frames already have exact pixels on disk. Keep the RAM
+                // Indexed frames already have fast random access. Keep the RAM
                 // history for uncovered playback and explicit user seeks.
-                let indexed = self.indexed(t);
+                let indexed = self.indexed(t, clip);
                 if !indexed {
                     self.remember(t, &image);
                 }
@@ -555,6 +567,10 @@ impl Preview {
                 if s._decoder.is_none() && !s.received {
                     let audible = s.audible;
 
+                    #[cfg(target_os = "macos")]
+                    {
+                        self.proxy = None;
+                    }
                     #[cfg(windows)]
                     {
                         self.fallback = true;
@@ -613,7 +629,11 @@ impl Preview {
         }
         false
     }
-    fn indexed(&self, _t: f64) -> bool {
+    fn indexed(&self, _t: f64, _clip: &Clip) -> bool {
+        #[cfg(target_os = "macos")]
+        if let Some(proxy) = &self.proxy {
+            return proxy.covers(_t, _clip.fps());
+        }
         #[cfg(windows)]
         if let Some(w) = &self.worker {
             return w.coverage.offset(_t).is_some();
@@ -627,7 +647,7 @@ impl Preview {
         // Coalesce until the decoder has advanced beyond the keyframe, but
         // never let a pending seek block a locally available drag image.
         if self.pending()
-            && !self.indexed(time)
+            && !self.indexed(time, c)
             && self
                 .hint_time
                 .is_none_or(|stamp| (self.at - time).abs() < 0.75 && (self.at - stamp).abs() > 0.75)
@@ -653,7 +673,7 @@ impl Preview {
         audible: bool,
         seek: Seek,
     ) {
-        let prepared = self.loop_audio.take().filter(|next| {
+        let mut prepared = self.loop_audio.take().filter(|next| {
             play && audible
                 && self.sound
                 && Some(next.track) == self.track
@@ -696,7 +716,7 @@ impl Preview {
         }
         // A drag hint is never an exact cache hit. Keep the decoder idle
         // during rapid movement, and always resolve the final frame on release.
-        if seek != Seek::Exact && !self.indexed(t) {
+        if seek != Seek::Exact && !self.indexed(t, c) {
             if let Some((stamp, image)) = self
                 .thumbnails
                 .iter()
@@ -729,15 +749,26 @@ impl Preview {
                 self.present(ctx, image.clone());
             }
         }
-        let audio = || {
+        let mut audio = || {
             play.then(|| {
                 prepared
+                    .take()
                     .and_then(|mut next| next.clock.take())
                     .unwrap_or_else(|| {
                         audio::Clock::new(c, t, self.track.filter(|_| audible && self.sound))
                     })
             })
         };
+        #[cfg(target_os = "macos")]
+        if let Some(session) = self
+            .proxy
+            .as_ref()
+            .and_then(|p| p.request(ctx, c, t, play, audible, &mut audio))
+        {
+            self.session = Some(session);
+            self.playing = play;
+            return;
+        }
         #[cfg(windows)]
         let warm = self.warm.take();
         #[cfg(windows)]
