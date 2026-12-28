@@ -426,6 +426,7 @@ impl Clip {
             crop_aspect_ratio: crop,
             output_fps: fps,
             source_fps: Some(self.fps()),
+            nominal_rate: self.data["nominal_rate"].as_f64(),
             scale_filter: scale,
             source_width: self.data["width"].as_u64().map(|n| n as u32),
             source_height: self.data["height"].as_u64().map(|n| n as u32),

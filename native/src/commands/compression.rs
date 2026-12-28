@@ -633,6 +633,7 @@ pub struct CompressOptions {
     pub crop_aspect_ratio: Option<String>,
     pub output_fps: Option<f64>,
     pub source_fps: Option<f64>,
+    pub nominal_rate: Option<f64>,
     pub scale_filter: Option<String>,
     pub source_width: Option<u32>,
     pub source_height: Option<u32>,
@@ -1880,6 +1881,19 @@ fn should_preflight_standard_size(
             <= clip_duration * SIZE_PREFLIGHT_MAX_SAMPLE_SHARE
 }
 
+// Some replay recordings report the timestamp clock (e.g. 1 MHz) as
+// r_frame_rate. VAAPI uses that rate to budget bits per frame.
+fn vaapi_rate_override(opts: &CompressOptions, encoder: &str) -> Option<f64> {
+    if encoder.ends_with("_vaapi")
+        && opts.output_fps.is_none()
+        && opts.nominal_rate? > 1000.0
+        && valid_output_fps(opts.source_fps)
+    {
+        return opts.source_fps;
+    }
+    None
+}
+
 fn target_rate_control_args(encoder: &str, bitrate_k: u32, has_target: bool) -> Vec<String> {
     if !has_target || encoder == "gif" {
         return Vec::new();
@@ -2670,6 +2684,9 @@ async fn run_ffmpeg_pass(
                 "-color_trc".into(),
                 "bt709".into(),
             ]);
+        }
+        if let Some(rate) = vaapi_rate_override(opts, &attempt.encoder) {
+            cmd_args.extend(["-r:v".into(), rate.to_string()]);
         }
         cmd_args.extend(target_rate_control_args(
             &attempt.encoder,
@@ -5346,6 +5363,7 @@ mod tests {
             crop_aspect_ratio: None,
             output_fps: None,
             source_fps: None,
+            nominal_rate: None,
             scale_filter: None,
             source_width: Some(1920),
             source_height: Some(1080),
@@ -5635,6 +5653,23 @@ mod tests {
         assert!(!valid_scale_filter(Some("scale=0:720")));
         assert!(!valid_scale_filter(Some("scale=1280:720,movie=secret")));
         assert!(!valid_scale_filter(Some("movie=/tmp/secret")));
+    }
+
+    #[test]
+    fn vaapi_uses_average_for_timestamp_clock_rates_only() {
+        let mut opts = retry_test_options("h264_vaapi", Some(20.0));
+        opts.source_fps = Some(90.003);
+        opts.nominal_rate = Some(1_000_000.0);
+        assert_eq!(vaapi_rate_override(&opts, "h264_vaapi"), opts.source_fps);
+        assert_eq!(vaapi_rate_override(&opts, "libx264"), None);
+        opts.output_fps = Some(30.0);
+        assert_eq!(vaapi_rate_override(&opts, "h264_vaapi"), None);
+        opts.output_fps = None;
+        opts.nominal_rate = Some(120.0);
+        assert_eq!(vaapi_rate_override(&opts, "h264_vaapi"), None);
+        opts.source_fps = Some(1_000_000.0);
+        opts.nominal_rate = opts.source_fps;
+        assert_eq!(vaapi_rate_override(&opts, "h264_vaapi"), None);
     }
 
     #[test]

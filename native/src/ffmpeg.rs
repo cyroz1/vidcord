@@ -569,10 +569,11 @@ fn parse_video_probe(stdout: &[u8]) -> Result<serde_json::Value, Box<dyn std::er
     let mut width = video["width"].as_u64().unwrap_or(0);
     let mut height = video["height"].as_u64().unwrap_or(0);
     let codec = video["codec_name"].as_str().unwrap_or("unknown");
+    let nominal_rate = video["r_frame_rate"].as_str().and_then(parse_rate);
     let frame_rate = video["avg_frame_rate"]
         .as_str()
         .and_then(parse_rate)
-        .or_else(|| video["r_frame_rate"].as_str().and_then(parse_rate))
+        .or(nominal_rate)
         .unwrap_or(0.0);
 
     let mut display_width = width as f64;
@@ -705,7 +706,8 @@ fn parse_video_probe(stdout: &[u8]) -> Result<serde_json::Value, Box<dyn std::er
         "display_height": display_height,
         "frame_rate": frame_rate,
         "start_time": format["start_time"].as_str().and_then(|s|s.parse::<f64>().ok()),
-        "variable_rate": video["r_frame_rate"].as_str().and_then(parse_rate).is_some_and(|rate|(rate-frame_rate).abs()>0.001),
+        "nominal_rate": nominal_rate,
+        "variable_rate": nominal_rate.is_some_and(|rate|(rate-frame_rate).abs()>0.001),
         "bitrate": bitrate,
         "codec": codec,
         "pix_fmt": video["pix_fmt"].as_str(),
