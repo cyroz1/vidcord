@@ -723,41 +723,6 @@ struct Job {
     hint: Option<FrameSender>,
     frames: mpsc::SyncSender<(f64, ColorImage)>,
 }
-// These times are cost hints only. They never determine the displayed frame.
-// Limit packet scanning even when the requested trim is shorter than the file.
-fn keyframes(path: &std::path::Path) -> Option<Vec<f64>> {
-    let mut cmd = command("ffprobe");
-    cmd.args([
-        "-select_streams",
-        "V:0",
-        "-show_entries",
-        "packet=pts_time,flags",
-        "-read_intervals",
-        "%+31",
-        "-of",
-        "csv=p=0",
-    ])
-    .arg(path);
-    let out = crate::gpu::spawn_captured_command(&mut cmd)
-        .ok()?
-        .wait_for_output_with_limit(Duration::from_secs(2), 524288)
-        .ok()??;
-    if !out.status.success() {
-        return None;
-    }
-    let mut keys: Vec<f64> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|l| {
-            let (time, flags) = l.split_once(',')?;
-            if !flags.starts_with('K') {
-                return None;
-            }
-            time.parse::<f64>().ok().filter(|t| t.is_finite())
-        })
-        .collect();
-    keys.sort_unstable_by(f64::total_cmp);
-    Some(keys)
-}
 fn resume_from(keys: &[f64], target: f64, cursor: Option<f64>) -> bool {
     let Some(pos) = cursor else { return false };
     let i = keys.partition_point(|&k| k <= target);
@@ -927,7 +892,7 @@ impl Worker {
                         let path = path.clone();
                         let tx = keys_tx.clone();
                         std::thread::spawn(move || {
-                            let _ = tx.send(keyframes(&path).unwrap_or_default());
+                            let _ = tx.send(keyframes(&path, "%+31").unwrap_or_default());
                         });
                     }
                     if let Ok(k) = keys_rx.try_recv() {

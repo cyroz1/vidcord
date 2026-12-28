@@ -894,21 +894,27 @@ fn variable_rate_playback_and_steps() {
     std::sync::Arc::make_mut(&mut e.clips[0].data)["pix_fmt"] = json!("portable");
     e.preview.reset();
     e.seek(0., true);
-    let mut seen = vec![];
-    let start = Instant::now();
-    while e.preview.playing && start.elapsed() < Duration::from_secs(5) {
-        e.tick();
-        if let Some(t) = e.preview.last_frame {
-            if seen.last() != Some(&t) {
-                seen.push(t);
+    // Poll faster than the 60 Hz presentation interval. The generic 10 ms
+    // wait can miss a frame when a wake is delayed and playback catches up.
+    let collect = |e: &mut Editor| {
+        let mut seen = vec![];
+        let start = Instant::now();
+        while e.preview.playing && start.elapsed() < Duration::from_secs(5) {
+            e.tick();
+            if let Some(t) = e.preview.last_frame {
+                if seen.last() != Some(&t) {
+                    seen.push(t);
+                }
             }
+            std::thread::sleep(Duration::from_millis(2));
         }
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    assert!(!e.preview.error && !e.preview.playing);
+        assert!(!e.preview.error && !e.preview.playing);
+        (seen, start.elapsed())
+    };
+    let (seen, elapsed) = collect(&mut e);
     assert_eq!(seen.len(), 26, "{seen:?}");
     assert!((seen[2] - 0.16).abs() < 0.00001);
-    assert!(start.elapsed() >= Duration::from_millis(1900));
+    assert!(elapsed >= Duration::from_millis(1900));
 
     e.preview.step(&e.app.1, &e.clips[0], -1);
     wait(&mut e, |e| !e.preview.pending());
@@ -938,9 +944,12 @@ fn variable_rate_playback_and_steps() {
     std::sync::Arc::make_mut(&mut e.clips[0].data)["pix_fmt"] = json!("portable");
     e.preview.reset();
     e.seek(0.5, true);
-    wait(&mut e, |e| !e.preview.playing);
-    assert!(!e.preview.error);
+    let (seen, _) = collect(&mut e);
     assert_eq!(e.preview.rendered, 30);
+    assert_eq!(seen.len(), 30, "{seen:?}");
+    for (i, t) in seen.iter().enumerate() {
+        assert!((*t - (i + 30) as f64 / 60.).abs() < 0.00001, "{seen:?}");
+    }
     assert!((e.preview.last_frame.unwrap() - 59. / 60.).abs() < 0.00001);
 }
 

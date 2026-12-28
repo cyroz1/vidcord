@@ -5,6 +5,48 @@ Windows OBS and Apple M4 comparisons track improvements during 8.0 development.
 The historical WebView comparison uses a separate synthetic fixture. None of
 these figures is a general speedup over 7.9.
 
+## VP9 and AV1 long-GOP seeks on Apple M4
+
+Compared with [e491a8c](https://github.com/cyroz1/vidcord/commit/e491a8c)
+using FFmpeg 9.1. Each synthetic 1080p60 fixture has only one keyframe.
+The 6-second clips contain 360 frames and the 15-second clips contain 900.
+Both release binaries ran four times per fixture in alternating order.
+Each run requested five distinct positions at 71.7%, 31%, 85%, 12% and 58%
+of the duration. No background preview cache was started. The timer ends
+when the application receives the frame. OS file caches stayed intact.
+
+| Clip | Median before | Median after | First jump before | First jump after |
+| --- | ---: | ---: | ---: | ---: |
+| VP9, 6 s | 168.93 ms | 65.06 ms | 225.22 ms | 224.14 ms |
+| VP9, 15 s | 395.82 ms | 177.42 ms | 509.89 ms | 510.43 ms |
+| AV1, 6 s | 313.04 ms | 120.63 ms | 404.65 ms | 163.02 ms |
+| AV1, 15 s | 762.74 ms | 269.70 ms | 958.16 ms | 345.78 ms |
+
+The first jump starts with no prepared decoder. AV1 benefits on that
+first jump from greater frame parallelism. VP9 benefits only when a later
+jump can continue from a retained decoder in the same GOP. On the 15-second
+VP9 clip, the third and fifth requests took 86 and 177 ms, down from 576
+and 396 ms. The other three changed by less than 1 ms each. More frequent
+keyframes or pauses longer than two seconds can reduce the benefit.
+
+In a separate run on the 15-second fixtures, the peak summed RSS of the
+test process and children sampled every 10 ms rose from 74 to 196 MiB for
+VP9 and from 109 to 267 MiB for AV1. Shared pages may be counted more than
+once. The extra memory holds decoder state and in-flight frames. The
+existing 24-frame history and 96 MiB JPEG cache limits are unchanged.
+
+Use the FFmpeg commands and encoder options in the next section for the
+six-second clips. For the longer test, create a separate directory and
+change the duration to 15 seconds and GOP size to 900. Run these commands
+from the repository root with that directory named `longer`.
+
+```sh
+for clip in longer/vp9.webm longer/av1.mp4; do
+  VIDCORD_BENCH_COLD=1 VIDCORD_AV1_SAMPLE="$PWD/$clip" cargo test --manifest-path native/Cargo.toml --release --locked --features e2e benchmark_av1_scrubbing -- --ignored --nocapture
+done
+VIDCORD_LONG_GOP_DIR="$PWD/longer" cargo test --manifest-path native/Cargo.toml --release --locked --features e2e long_gop_jumps_match_independent_frames -- --ignored
+```
+
 ## Uncached random jumps across four codecs on Apple M4
 
 This comparison starts from the updated 8.0 working tree in the H.264

@@ -130,8 +130,7 @@ FFmpeg can retain up to 20 earlier frames from the same seek in the existing
 24-frame history. This requires a constant-rate, zero-start SDR recording
 with unambiguous frame keys. The decoder checks consecutive presentation
 timestamps and the target frame before publishing any pixels. A mismatch
-retries with a single accurate seek. Long jumps and history misses still
-start a new FFmpeg process.
+retries with a single accurate seek.
 Set `VIDCORD_SOFTWARE_PREVIEW=1` before launch to disable accelerated preview.
 This leaves export encoder selection unchanged.
 
@@ -144,6 +143,22 @@ ordinary single-frame request. If it is unavailable, the regular path
 runs immediately. A failed standby request retries with ordinary `-ss`
 and disables standby for that clip. High-resolution HEVC seeks now use
 automatic thread selection, as H.264 seeks already do.
+
+On systems with at least six available CPU threads, AV1 random seeks can
+use a deeper dav1d decode queue. The cap is 24 frames for 8-bit 4:2:0 up
+to 1080p, 12 for other inputs up to 1440p and eight above that. The queue
+applies to the standby worker only. FFmpeg builds without this option
+fall back to the ordinary seek path.
+
+For constant-rate VP9 at up to 60 fps with a zero start time, the portable
+worker can retain up to two decoder positions for two seconds on 8-bit
+4:2:0 inputs up to 1080p, or one on other inputs up to 1440p. Above that
+size it retains none. A bounded FFprobe packet scan estimates whether
+continuing from an earlier position in the same GOP will save work.
+FFmpeg reports the presentation timestamp of every candidate frame.
+The worker advances until it reaches the requested stream tick, without
+estimating frame counts from nominal fps. Playback, changing sources or
+finishing the preview cache releases the retained positions.
 
 The [portable preview cache](src/preview/proxy.rs) builds independent JPEG
 frames in RAM on macOS and Linux, and on Windows when Media Foundation

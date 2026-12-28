@@ -143,6 +143,67 @@ fn launch(
     });
     decoder
 }
+// These times are cost hints only. They never determine the displayed frame.
+// Limit packet scanning even when the requested trim is shorter than the file.
+fn keyframes(path: &std::path::Path, interval: &str) -> Option<Vec<f64>> {
+    let mut cmd = command("ffprobe");
+    cmd.args([
+        "-select_streams",
+        "V:0",
+        "-show_entries",
+        "packet=pts_time,flags",
+        "-read_intervals",
+        interval,
+        "-of",
+        "csv=p=0",
+    ])
+    .arg(path);
+    let out = crate::gpu::spawn_captured_command(&mut cmd)
+        .ok()?
+        .wait_for_output_with_limit(Duration::from_secs(2), 524288)
+        .ok()??;
+    if !out.status.success() {
+        return None;
+    }
+    let mut keys: Vec<f64> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let (time, flags) = l.split_once(',')?;
+            if !flags.starts_with('K') {
+                return None;
+            }
+            time.parse::<f64>().ok().filter(|t| t.is_finite())
+        })
+        .collect();
+    keys.sort_unstable_by(f64::total_cmp);
+    Some(keys)
+}
+
+fn presentation_times(stderr: std::process::ChildStderr) -> Receiver<i64> {
+    use std::io::{BufRead, BufReader};
+    let (tx, rx) = mpsc::sync_channel(64);
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(stderr);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if !matches!(reader.read_line(&mut line), Ok(1..)) {
+                break;
+            }
+            if line.contains("showinfo") {
+                if let Some(pts) = line
+                    .split_once(" pts:")
+                    .and_then(|(_, rest)| rest.split_whitespace().next()?.parse::<i64>().ok())
+                {
+                    if tx.send(pts).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    rx
+}
 struct Session {
     _decoder: Option<Decoder>,
     audible: bool,
@@ -324,6 +385,8 @@ pub struct Preview {
     forward: Option<Forward>,
     backward: Option<Receiver<BackFrames>>,
     idle_seek: Option<standby::Standby>,
+    active_seek: Option<standby::Standby>,
+    vp9: standby::Pool,
     using_idle_seek: bool,
     disable_idle_seek: bool,
     #[cfg(windows)]
@@ -518,6 +581,8 @@ impl Preview {
         self.backward = None;
         self.using_idle_seek = false;
         self.idle_seek = None;
+        self.active_seek = None;
+        self.vp9 = Default::default();
         self.queued_drag = None;
         self.forward = None;
         #[cfg(windows)]
@@ -591,10 +656,12 @@ impl Preview {
         self.thumbnails.push_back((t, Arc::new(thumb)));
     }
     pub fn poll(&mut self, ctx: &Context, clip: &Clip) {
+        self.vp9.expire(ctx);
         if let Some(proxy) = &mut self.proxy {
             proxy.reap(ctx, clip);
             if self.idle_seek.is_some() && proxy.covers(proxy::Proxy::last_target(clip)) {
                 self.idle_seek = None;
+                self.vp9 = Default::default();
             }
         }
         // Leave queued frames untouched. The bounded channels backpressure
@@ -672,6 +739,9 @@ impl Preview {
                 }
                 if !self.playing {
                     self.using_idle_seek = false;
+                    if let Some(worker) = self.active_seek.take() {
+                        self.vp9.park(ctx, clip, t, worker);
+                    }
                     self.session = None;
                 }
                 if self.playing && t + 2. / clip.fps() >= clip.end {
@@ -690,6 +760,7 @@ impl Preview {
                     // Older FFmpeg builds may reject -/ss. Retry once with
                     // ordinary -ss and disable the optimization for this clip.
                     self.disable_idle_seek = true;
+                    self.vp9 = Default::default();
                     self.idle_seek = None;
                     let target = self.queued_drag.take().unwrap_or(self.at);
                     self.request(ctx, clip, target, false, false);
@@ -836,12 +907,16 @@ impl Preview {
                     .is_some_and(|clock| clock.start == c.start)
         });
         let idle_seek = self.idle_seek.take();
+        let vp9 = std::mem::take(&mut self.vp9);
         let forward = self.forward.take();
         let previous = self.at;
         let shown = self.hint_time.or(self.last_frame);
         let defer = !self.hardware || self.pending() || self.settle.is_some();
         self.stop();
         self.idle_seek = idle_seek;
+        if !play {
+            self.vp9 = vp9;
+        }
         #[cfg(windows)]
         while let Some((stamp, image)) = self
             .worker
@@ -997,16 +1072,28 @@ impl Preview {
             && !self.exact
             && (fine_reverse || (seek == Seek::Release && time == c.end && previous != t))
             && backward_window(c, t);
-        if !play && !advancing && !backward && t > 0. {
-            let session = self
-                .idle_seek
-                .take()
-                .and_then(|worker| worker.request(c, t, audible));
-            if let Some(session) = session {
+        if !play && !advancing && !backward && t > 0. && !self.disable_idle_seek {
+            let reusable = standby::capacity(c) > 0;
+            if reusable {
+                self.vp9.index(c, t);
+            }
+            if reusable || standby::av1_threads(c).is_some() {
                 self.prepare_seek(ctx, c);
-                self.using_idle_seek = true;
-                self.session = Some(session);
-                return;
+            }
+            let worker = self
+                .vp9
+                .resume(t, c.fps())
+                .or_else(|| self.idle_seek.take());
+            if let Some(worker) = worker {
+                if let Some(session) = worker.request(c, t, audible) {
+                    self.prepare_seek(ctx, c);
+                    self.using_idle_seek = true;
+                    if reusable {
+                        self.active_seek = Some(worker);
+                    }
+                    self.session = Some(session);
+                    return;
+                }
             }
         }
         let video_start = c.video_seek(t);
@@ -1115,30 +1202,7 @@ impl Preview {
         let decoder = launch(ctx, decoder, move |mut pipe, stderr, ctx| {
             // Rawvideo has no timestamps. Read the matching post-seek presentation
             // times from the filter graph instead of manufacturing a constant rate.
-            let stamps = stderr.map(|stderr| {
-                use std::io::{BufRead, BufReader};
-                let (tx, rx) = mpsc::sync_channel(64);
-                std::thread::spawn(move || {
-                    let mut reader = BufReader::new(stderr);
-                    let mut line = String::new();
-                    loop {
-                        line.clear();
-                        if !matches!(reader.read_line(&mut line), Ok(1..)) {
-                            break;
-                        }
-                        if line.contains("showinfo") {
-                            if let Some(pts) = line.split_once(" pts:").and_then(|(_, rest)| {
-                                rest.split_whitespace().next()?.parse::<i64>().ok()
-                            }) {
-                                if tx.send(pts).is_err() {
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                });
-                rx
-            });
+            let stamps = stderr.map(presentation_times);
             // FFmpeg outputs the same premultiplied RGBA layout as Color32.
             // Read into the final allocation and reuse it when skipping a frame.
             let mut pixels = vec![egui::Color32::TRANSPARENT; size[0] * size[1]];
