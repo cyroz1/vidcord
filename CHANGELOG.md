@@ -3,18 +3,6 @@
 Release dates are taken from the corresponding repository release tags. The duplicate
 numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
-## WIP
-
-- Faster Open With shortly after launching an empty Windows editor and lower 1080p seek latency.
-- Faster source-resolution H.264 exports on eligible Windows AMF systems by using four CPU decoder threads. This uses more CPU and RAM during export.
-- On Windows, start loading Open With videos while the window opens and avoid unnecessary decoder setup during 4K seeks.
-- Faster folder scans and batch export setup for clips with matching filenames.
-- Reduced playback memory on short Windows clips and avoided redundant redraws when scrubbing cached frames.
-- Preview of high-frame-rate clips now drops frames before scaling instead of scaling every frame.
-- On Linux, reveal the exported file when copying it to the clipboard fails.
-- VAAPI exports now use the average frame rate for recordings that report a clock rate instead of a real frame rate.
-- The Linux editor uses Noto Sans Regular and Medium for interface text.
-
 ## v8.0
 
 - Speed up repeated jumps across short Windows videos by keeping recent hardware decoder positions during scrubbing and reusing one GPU readback surface.
@@ -101,6 +89,13 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
   FFmpeg jobs and a software-rendered interface. See the [Windows comparison](native/BENCHMARKS.md)
   and [screenshots and remaining differences](native/README.md).
 
+- On Linux, reveal the exported file when copying it to the clipboard fails.
+
+- VAAPI exports now use the average frame rate for recordings that report a
+  clock rate instead of a real frame rate.
+
+- The Linux editor uses Noto Sans Regular and Medium for interface text.
+
 ### Performance
 
 - Desktop video exports under 30 seconds go straight to encoding and check the
@@ -113,6 +108,12 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 - Browser scrubbing skips intermediate pointer positions and reuses a canvas for paused frames.
 - Browser exports limit FFmpeg thread counts to prevent stalls on high-core-count devices
   and show encoding speed sooner on short clips.
+- Faster Open With shortly after launching an empty Windows editor and lower 1080p seek latency.
+- Faster source-resolution H.264 exports on eligible Windows AMF systems by using four CPU decoder threads. This uses more CPU and RAM during export.
+- On Windows, start loading Open With videos while the window opens and avoid unnecessary decoder setup during 4K seeks.
+- Faster folder scans and batch export setup for clips with matching filenames.
+- Reduced playback memory on short Windows clips and avoided redundant redraws when scrubbing cached frames.
+- Preview of high-frame-rate clips now drops frames before scaling instead of scaling every frame.
 
 ## v7.9
 
