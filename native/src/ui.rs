@@ -460,6 +460,15 @@ fn option_switch(ui: &mut Ui, name: &str, enabled: &mut bool) {
         C::WHITE,
     );
 }
+// A modifier may already have been released by the time the frame is drawn.
+fn shortcut_pressed(ui: &Ui, key: Key, shortcut: Modifiers) -> bool {
+    ui.input(|input| {
+        input.events.iter().any(|event| {
+            matches!(event, Event::Key { key: pressed, pressed: true, modifiers, .. }
+                if *pressed == key && modifiers.matches_exact(shortcut))
+        })
+    })
+}
 fn control_row(ui: &mut Ui, height: f32) -> Rect {
     ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover())
         .0
@@ -719,6 +728,7 @@ impl Editor {
         let audible = self.audible_track();
         let ctx = ui.ctx().clone();
         if !self.busy && self.panel.is_empty() {
+            #[cfg(feature = "glow")]
             if !ctx.egui_wants_keyboard_input()
                 && ctx.input(|i| i.modifiers.command && i.key_pressed(Key::V))
             {
@@ -1230,7 +1240,7 @@ impl Editor {
             && self.panel.is_empty()
         {
             let key = |k| ui.input(|i| i.key_pressed(k));
-            if key(Key::S) && ui.input(|i| i.modifiers.command && i.modifiers.shift) {
+            if shortcut_pressed(ui, Key::S, Modifiers::COMMAND | Modifiers::SHIFT) {
                 self.snapshot(false);
             }
             if key(Key::Space) {
@@ -1246,11 +1256,12 @@ impl Editor {
             if key(Key::L) {
                 self.seek(self.preview.at, true)
             }
-            let shift = ui.input(|i| i.modifiers.shift);
-            if key(Key::Comma) || (!shift && key(Key::ArrowLeft)) {
+            let nudge_left = shortcut_pressed(ui, Key::ArrowLeft, Modifiers::SHIFT);
+            let nudge_right = shortcut_pressed(ui, Key::ArrowRight, Modifiers::SHIFT);
+            if key(Key::Comma) || (!nudge_left && key(Key::ArrowLeft)) {
                 self.preview.step(ui.ctx(), &self.clips[self.index], -1)
             }
-            if key(Key::Period) || (!shift && key(Key::ArrowRight)) {
+            if key(Key::Period) || (!nudge_right && key(Key::ArrowRight)) {
                 self.preview.step(ui.ctx(), &self.clips[self.index], 1)
             }
             let change = if key(Key::R) || key(Key::U) {
@@ -1263,8 +1274,8 @@ impl Editor {
                 Some((start - 0.1, end, false))
             } else if key(Key::CloseBracket) {
                 Some((start, end + 0.1, true))
-            } else if shift && (key(Key::ArrowLeft) || key(Key::ArrowRight)) {
-                let step = if key(Key::ArrowLeft) { -0.02 } else { 0.02 };
+            } else if nudge_left || nudge_right {
+                let step = if nudge_left { -0.02 } else { 0.02 };
                 Some(if self.active_end {
                     (start, end + step, true)
                 } else {
@@ -1362,17 +1373,13 @@ impl Editor {
         let undo = button(ui, row(396., 32.), "↶", false)
             .on_hover_text("Undo")
             .clicked()
-            || (shortcuts
-                && ui
-                    .input(|i| i.modifiers.command && !i.modifiers.shift && i.key_pressed(Key::Z)));
+            || (shortcuts && shortcut_pressed(ui, Key::Z, Modifiers::COMMAND));
         let redo = button(ui, row(436., 32.), "↷", false)
             .on_hover_text("Redo")
             .clicked()
             || (shortcuts
-                && ui.input(|i| {
-                    i.modifiers.command
-                        && (i.key_pressed(Key::Y) || i.modifiers.shift && i.key_pressed(Key::Z))
-                }));
+                && (shortcut_pressed(ui, Key::Y, Modifiers::COMMAND)
+                    || shortcut_pressed(ui, Key::Z, Modifiers::COMMAND | Modifiers::SHIFT)));
         if button(ui, row(476., 32.), "⇄", self.repeat)
             .on_hover_text("Loop playback")
             .clicked()
@@ -2382,10 +2389,28 @@ impl Editor {
                 ui.separator();
                 ScrollArea::vertical().id_salt("dialog content").max_height(max_height).show(ui,|ui|match title.as_str(){
                 "Keyboard shortcuts"=>{
-                    for (action,keys) in [("Play or pause","Space"),("Step one frame",",  /  ."),("Go to start or end","J  /  K"),("Set trim in or out","I  /  O"),("Expand selection","[  /  ]"),("Nudge trim handle","Shift + ← / →"),("Reset trim","R  /  U"),("Undo","Ctrl / ⌘ + Z"),("Redo","Ctrl / ⌘ + Shift + Z"),("Save frame","Ctrl / ⌘ + Shift + S")]{
-                        ui.horizontal(|ui|{
-                            ui.add_sized([196.,31.],Label::new(action).halign(Align::Min));
-                            Frame::new().fill(bg(ui)).corner_radius(6).inner_margin(Margin::symmetric(10,5)).show(ui,|ui|{
+                    let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
+                    let undo = format!("{modifier} + Z");
+                    let redo = format!("{modifier} + Shift + Z");
+                    let save = format!("{modifier} + Shift + S");
+                    ui.set_min_width(ui.available_width());
+                    for (action, keys) in [
+                        ("Play or pause", "Space"),
+                        ("Resume playback", "L"),
+                        ("Step one frame", ",  /  ."),
+                        ("Go to start or end", "J  /  K"),
+                        ("Set trim in or out", "I  /  O"),
+                        ("Expand selection", "[  /  ]"),
+                        ("Nudge trim handle", "Shift + ← / →"),
+                        ("Reset trim", "R  /  U"),
+                        ("Undo", &undo),
+                        ("Redo", &redo),
+                        ("Save frame", &save),
+                        ("Paste video", &format!("{modifier} + V")),
+                    ] {
+                        ui.horizontal(|ui| {
+                            ui.add_sized([178., 31.], Label::new(action).halign(Align::Min));
+                            Frame::new().fill(bg(ui)).corner_radius(6).inner_margin(Margin::symmetric(10, 5)).show(ui, |ui| {
                                 ui.label(RichText::new(keys).color(blue(ui)));
                             });
                         });

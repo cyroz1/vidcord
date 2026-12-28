@@ -163,6 +163,30 @@ impl ApplicationHandler<Wake> for App {
         if window.id() != id {
             return;
         }
+        // egui-winit consumes paste shortcuts even when the clipboard only
+        // contains files. Leave text fields and modal dialogs to egui.
+        if let WindowEvent::KeyboardInput {
+            event: key,
+            is_synthetic: false,
+            ..
+        } = &event
+        {
+            let mods = view.state.egui_input().modifiers;
+            if key.state.is_pressed()
+                && !key.repeat
+                && mods.command
+                && !mods.alt
+                && !mods.shift
+                && matches!(&key.logical_key, winit::keyboard::Key::Character(c) if c.eq_ignore_ascii_case("v"))
+                && !view.editor.busy
+                && view.editor.panel.is_empty()
+                && !view.state.egui_ctx().egui_wants_keyboard_input()
+            {
+                view.editor.paste();
+                window.request_redraw();
+                return;
+            }
+        }
         let response = view.state.on_window_event(window, &event);
         match event {
             WindowEvent::CloseRequested => el.exit(),

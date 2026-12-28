@@ -162,6 +162,30 @@ fn click(e: &mut Editor, x: f32, y: f32) {
     }
 }
 #[test]
+fn trim_shortcuts_use_modifiers_at_keydown() {
+    let mut editor = Editor::new(Context::default());
+    editor.clips.push(clip());
+    frame(&mut editor, vec![]);
+    editor.clips[0].trim(3., 18., false);
+    for (shift, expected) in [(false, 0.), (true, 3.)] {
+        frame(
+            &mut editor,
+            vec![Event::Key {
+                key: egui::Key::Z,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers {
+                    command: true,
+                    shift,
+                    ..Default::default()
+                },
+            }],
+        );
+        assert_eq!(editor.clips[0].start, expected);
+    }
+}
+#[test]
 fn reference_layout_routes_mode_and_audio_clicks() {
     let mut e = Editor::new(Context::default());
     frame(&mut e, vec![]);
