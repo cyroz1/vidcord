@@ -57,12 +57,17 @@ root, version = sys.argv[1:]
 rpm.addMacro("_dbpath", "/var/lib/rpm")
 with dnf.Base() as base:
     base.conf.installroot = root + "/rpm"
+    # The isolated database only contains vidcord, so there is no distro
+    # release RPM for libdnf to infer this mandatory string from.
+    base.conf.substitutions["releasever"] = "1"
     base.conf.cachedir = root + "/cache"
     base.repos.add_new_repo("vidcord", base.conf, baseurl=["file://" + root + "/repo"])
     base.fill_sack()
     query = base.sack.query().filter(name="vidcord")
-    assert [p.version for p in query.installed()] == ["7.9.0"]
-    assert [p.version for p in query.upgrades()] == [version]
+    installed = [p.version for p in query.installed()]
+    candidates = [p.version for p in query.upgrades()]
+    print("DNF installed:", installed, "upgrade candidates:", candidates)
+    assert installed == ["7.9.0"] and candidates == [version]
 PY
   fi
 done
