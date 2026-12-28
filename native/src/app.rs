@@ -1109,6 +1109,12 @@ impl Editor {
                             self.mode = 4
                         }
                         self.switch_with_preview(0, preview);
+                    let mode:usize=std::env::var("MODE").unwrap().parse().unwrap();
+                    if mode < 4 {
+                        self.change_mode(mode);
+                        self.clips[0].trim(4.,20.,false);
+                        self.seek(9., false);
+                    }
                     } else if self.mode == 2
                         && self
                             .clips

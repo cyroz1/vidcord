@@ -1,0 +1,57 @@
+name: Capture 8.0 macOS windows
+on:
+  push:
+    branches: [capture/macos-8]
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          workspaces: native
+      - name: Build the native 8.0 desktop with the mode driver
+        run: |
+          cargo build --manifest-path native/Cargo.toml --locked --release --features e2e &
+          build=$!
+          brew install ffmpeg
+          wait "$build"
+      - name: Capture the front window including its macOS shadow
+        run: |
+          mkdir captures
+          clang -fobjc-arc -dynamiclib -framework Cocoa -framework CoreGraphics capture.m -o capture.dylib
+          ffmpeg -v error -loop 1 -i lake.png -f lavfi -i anullsrc=r=48000:cl=stereo -vf "scale=1920:1080,setsar=1" -t 24 -pix_fmt yuv420p -g 50 -c:v libx264 -preset ultrafast -crf 14 -c:a aac "Alpine Lake.mp4"
+          for clip in "Morning Light" "Canoe Trip" "Summit Trail"; do cp "Alpine Lake.mp4" "$clip.mp4"; done
+          for theme in dark light; do
+            for mode in 4; do
+              args=("Alpine Lake.mp4")
+              if [ "$mode" = 4 ]; then args+=("Morning Light.mp4" "Canoe Trip.mp4"); fi
+              if [ "$mode" = 5 ]; then args=(); fi
+              export SHOT="$PWD/captures/$theme-$mode" MODE="$mode" THEME="$theme"
+              DYLD_INSERT_LIBRARIES="$PWD/capture.dylib" native/target/release/vidcord-native "${args[@]}" &
+              pid=$!
+              for n in {1..80}; do
+                if [ -s "$SHOT.id" ]; then break; fi
+                sleep .1
+              done
+              if [ -s "$SHOT.id" ]; then
+                screencapture -x -o -l "$(cat "$SHOT.id")" "$SHOT-flat.png" || true
+                screencapture -x -l "$(cat "$SHOT.id")" "$SHOT-native.png" || true
+              fi
+              kill "$pid" || true
+              wait "$pid" || true
+              ls -l "$SHOT"*
+            done
+          done
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: macos-window-captures
+          path: captures
+          if-no-files-found: error
