@@ -122,6 +122,9 @@ pub fn load_fonts() -> FontDefinitions {
             "system",
             [
                 "C:/Windows/Fonts/segoeui.ttf",
+                "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+                "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+                "/usr/share/fonts/google-noto-sans-fonts/NotoSans-Regular.ttf",
                 "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             ],
         ),
@@ -130,7 +133,10 @@ pub fn load_fonts() -> FontDefinitions {
             "bold",
             [
                 "C:/Windows/Fonts/seguisb.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                "/usr/share/fonts/truetype/noto/NotoSans-Medium.ttf",
+                "/usr/share/fonts/noto/NotoSans-Medium.ttf",
+                "/usr/share/fonts/google-noto-sans-fonts/NotoSans-Medium.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             ],
         ),
     ] {
