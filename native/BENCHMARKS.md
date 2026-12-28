@@ -1,3 +1,35 @@
+## Windows 8.0 OBS replay checks
+
+Compared c791a3e with the Windows D3D11VA decode path on a Ryzen 7 7800X3D
+and Radeon RX 7900 GRE, FFmpeg 9.1. Ran `native/bench.py --flow` with
+release e2e builds and 2560×1440 60 fps AV1 recordings with three AAC
+tracks. The immediate export used libx264, 854×480, source FPS, 20 MB
+and first-track audio. These are single fresh-process measurements with
+normal OS caching. They do not measure AMF encoding.
+
+| Launch through saved video | Baseline | With bitrate guard |
+| --- | ---: | ---: |
+| 26.03 s replay, 36.23 Mbps | 16.473 s | 4.616 s |
+| 28.32 s replay, 8.97 Mbps | 5.266 s | 4.405 s |
+
+Both retained the expected video packet counts (1,562 and 1,699) and audio.
+The first four seconds of each replay produced identical raw YUV hashes
+on CPU and GPU decode, both before and after software scaling. On the
+first replay, full-export SSIM against the scaled source was 0.960768
+with CPU decode and 0.960783 with D3D11VA in the decoder comparison.
+Encoded files can differ.
+
+A 10 s trim starting at 1,965 s in a 0.79 Mbps recording took 0.843 s
+with software decode and 2.093 s with D3D11VA. The 8 Mbps lower bound
+keeps this case on software decode (0.818–0.981 s in two runs). The
+threshold is a heuristic. Hardware and source complexity affect the crossover.
+
+On the first replay the 20-position cold drag test measured 2.38 ms median
+to initial feedback and 128 ms median to exact pixels (378 ms p95).
+The corresponding baseline was 2.47 ms and 128 ms (378 ms p95).
+These random jumps do not exercise coalescing within one frame. The
+hardware seek test separately checked pixels against continuous decode.
+
 ## Apple M4 — AV1 replay, launch through saved video
 
 Compared 56a52ca with the same optional trim and normalization harness against

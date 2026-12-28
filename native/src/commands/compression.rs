@@ -1642,12 +1642,17 @@ fn device_graph(opts: &CompressOptions, encoder: &str) -> Option<DeviceGraph> {
     }
     let (device, scaler) = match encoder.rsplit('_').next()? {
         // Download decoded NV12 before the ordinary software scaler. Keep
-        // libx264, its input pixel format and rate control unchanged.
+        // libx264, its input pixel format and rate control unchanged. On
+        // low-bitrate captures dav1d beats the GPU readback cost, especially
+        // when a trim requires decoding from an earlier keyframe.
         #[cfg(windows)]
         "libx264"
             if opts.source_codec.as_deref() == Some("av1")
                 && opts.source_pix_fmt.as_deref() == Some("yuv420p")
                 && opts.source_height.is_some_and(|h| h >= 1080)
+                && opts
+                    .source_video_bitrate_k
+                    .is_some_and(|kbps| kbps >= 8_000)
                 && opts.scale_filter.is_some() =>
         {
             ("d3d11va", "scale")
@@ -5558,6 +5563,10 @@ mod tests {
         o.source_pix_fmt = Some("yuv420p".into());
         assert!(device_graph(&o, &o.encoder).is_none());
         o.scale_filter = Some("scale=854:480".into());
+        assert!(device_graph(&o, &o.encoder).is_none());
+        o.source_video_bitrate_k = Some(790);
+        assert!(device_graph(&o, &o.encoder).is_none());
+        o.source_video_bitrate_k = Some(8_000);
         let plan = device_graph(&o, &o.encoder).unwrap();
         assert_eq!(plan.device, "d3d11va");
         assert_eq!(plan.filter.as_deref(), Some("format=yuv420p,scale=854:480"));
