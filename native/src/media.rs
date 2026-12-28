@@ -430,7 +430,7 @@ impl Clip {
             scale_filter: scale,
             source_width: self.data["width"].as_u64().map(|n| n as u32),
             source_height: self.data["height"].as_u64().map(|n| n as u32),
-            #[cfg(any(windows, test))]
+            #[cfg(any(windows, target_os = "macos", test))]
             source_codec: field("codec"),
             source_pix_fmt: field("pix_fmt"),
             source_color_transfer: field("color_transfer"),

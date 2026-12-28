@@ -303,7 +303,58 @@ fn contains_apple_chip_token(text: &str) -> bool {
         })
 }
 
+#[cfg(any(windows, test))]
+fn adapter_vendors(ids: impl IntoIterator<Item = u32>) -> Option<HashMap<String, bool>> {
+    let mut vendors = HashMap::new();
+    for id in ids {
+        let name = match id {
+            0x10de => "nvidia",
+            0x1002 | 0x1022 => "amd",
+            0x8086 => "intel",
+            // Unknown or virtual hardware may hide the vendor. Ask WMI.
+            _ => return None,
+        };
+        vendors.insert(name.to_owned(), true);
+    }
+    (!vendors.is_empty()).then_some(vendors)
+}
+
+#[cfg(windows)]
+fn dxgi_vendors() -> Option<HashMap<String, bool>> {
+    use windows::Win32::Graphics::Dxgi::{
+        CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_NOT_FOUND,
+    };
+    // SAFETY: DXGI owns the returned interfaces. Keep them on this thread
+    // and release them before starting any FFmpeg driver validation.
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+        let mut ids = Vec::new();
+        for index in 0..32 {
+            let adapter = match factory.EnumAdapters1(index) {
+                Ok(adapter) => adapter,
+                Err(e) if e.code() == DXGI_ERROR_NOT_FOUND => return adapter_vendors(ids),
+                Err(_) => return None,
+            };
+            let desc = adapter.GetDesc1().ok()?;
+            if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0 {
+                ids.push(desc.VendorId);
+            }
+        }
+    }
+    None
+}
+
 fn detect_gpus() -> Option<HashMap<String, bool>> {
+    #[cfg(windows)]
+    if let Some(vendors) = dxgi_vendors() {
+        return Some(vendors);
+    }
+    // Apple Silicon has an integrated GPU and no eGPU support. The codec
+    // probes still validate VideoToolbox on the actual FFmpeg installation.
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        return Some(HashMap::from([("apple".to_owned(), true)]));
+    }
+
     let deadline = Instant::now()
         .checked_add(GPU_DISCOVERY_TIMEOUT)
         .unwrap_or_else(Instant::now);
@@ -329,7 +380,7 @@ fn detect_gpus() -> Option<HashMap<String, bool>> {
     #[cfg(target_os = "windows")]
     let (nvidia, amd, intel, apple) = {
         use std::os::windows::process::CommandExt;
-        // Primary: PowerShell Get-CimInstance (Windows 10+)
+        // Fallback: PowerShell Get-CimInstance (Windows 10+)
         let mut powershell = Command::new("powershell");
         powershell
             .args([
@@ -439,6 +490,15 @@ mod tests {
             command.arg("2");
             command
         }
+    }
+
+    #[test]
+    fn hybrid_adapters_preserve_all_vendors_and_fall_back_on_partial_results() {
+        let vendors = adapter_vendors([0x8086, 0x10de, 0x1002, 0x10de]).unwrap();
+        assert_eq!(vendors.len(), 3);
+        assert!(vendors["nvidia"] && vendors["intel"] && vendors["amd"]);
+        assert!(adapter_vendors([]).is_none());
+        assert!(adapter_vendors([0x8086, 0xffff]).is_none());
     }
 
     #[test]

@@ -5,6 +5,7 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ## v8.0
 
+- Detect Windows graphics adapters directly and accelerate AV1 exports on Macs with hardware AV1 decoding.
 - Open videos and show the first frame sooner, reduce CPU work during playback and skip unnecessary sample encodes when the source bitrate is well below the size limit.
 - Speed up repeated jumps across short Windows videos by keeping recent hardware decoder positions during scrubbing and reusing one GPU readback surface.
 

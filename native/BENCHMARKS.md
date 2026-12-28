@@ -1,3 +1,26 @@
+## Apple M4 — AV1 replay, launch through saved video
+
+Compared 56a52ca with the same optional trim and normalization harness against
+direct first presentation, native GPU identification and VideoToolbox AV1
+decode. Both used release e2e builds, FFmpeg 9.1, the same 2560×1440 60 fps
+AV1 MP4 (28.45 seconds, 32.95 Mbps, three AAC tracks), H.264 VideoToolbox,
+20 MB, 480p, source FPS, no crop and normalized first-track audio.
+
+| Median, fresh process | Runs per build | Before | After |
+| --- | ---: | ---: | ---: |
+| Empty window presentation | 8 | 253.5 ms | 225 ms |
+| First replay frame presented | 6 | 287.5 ms | 199 ms |
+| Launch to saved trim, 15.5–19.6 s | 3 | 5.230 s | 2.526 s |
+| Launch to full saved video | 3 | 42.297 s | 14.058 s |
+
+All twelve exports matched decoded video and PCM SHA-256 hashes within
+each selection. The trim retained 246 frames and the full video retained
+1,707, both 854×480 at 60 fps. Runs used fresh directories with normal OS
+file caching. Background load varied, particularly during the first baseline
+full export (89.406 s), which overlapped decoder experiments. The remaining
+baseline full runs were 34.671 and 42.297 s. Accelerated runs were 13.637,
+14.058 and 14.677 s. These figures describe this Mac only.
+
 ## Windows follow-up — forwarded opens, exact seeks and AMF exports
 
 This pass compares the 8.0 working tree from the previous section of work

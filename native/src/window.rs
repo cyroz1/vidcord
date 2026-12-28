@@ -113,6 +113,12 @@ impl ApplicationHandler<Wake> for App {
             first: true,
         });
         window.set_visible(true);
+        // Present immediately on Win32 and AppKit. Keep compositor-driven
+        // initial sizing on Wayland, and retain the OS redraw on all backends.
+        #[cfg(any(windows, target_os = "macos"))]
+        if let Some(view) = self.view.as_mut() {
+            view.draw(el);
+        }
         window.request_redraw();
     }
     fn user_event(&mut self, _: &ActiveEventLoop, event: Wake) {

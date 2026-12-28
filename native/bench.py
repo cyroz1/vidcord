@@ -27,7 +27,7 @@ def flow(binary, fixture):
         def streams(path):
             return json.loads(subprocess.check_output([
                 "ffprobe", "-v", "error", "-count_packets", "-show_entries",
-                "stream=codec_type,codec_name,nb_read_packets,width,height",
+                "stream=codec_type,codec_name,nb_read_packets,width,height,r_frame_rate",
                 "-of", "json", path
             ]))["streams"]
 
@@ -35,7 +35,16 @@ def flow(binary, fixture):
         saved = streams(output)
         video = next(s for s in saved if s["codec_type"] == "video")
         assert any(s["codec_type"] == "audio" for s in saved)
-        assert video["nb_read_packets"] == source["nb_read_packets"], video
+        expected = int(source["nb_read_packets"])
+        if trim := os.getenv("VIDCORD_BENCH_TRIM"):
+            from fractions import Fraction
+            start, end = map(Fraction, trim.split(","))
+            fps = Fraction(source["r_frame_rate"])
+            assert 0 <= start < end <= expected / fps
+            # Use frame-aligned trim points on the CFR fixture.
+            assert (start * fps).denominator == (end * fps).denominator == 1
+            expected = int((end - start) * fps)
+        assert int(video["nb_read_packets"]) == expected, video
         assert video["height"] == min(480, source["height"]), video
         assert 0 < output.stat().st_size <= 20 * 1024 * 1024
         print("window_ms", times["window"], "first_frame_ms", times["first_frame"],

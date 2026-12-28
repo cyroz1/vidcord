@@ -90,7 +90,10 @@ frame-rate conversion, color normalization and animation keep their existing
 filter paths. A failed device graph retries with software decoding and the
 same encoder before normal fallback. Set VIDCORD_SOFTWARE_EXPORT=1 to disable
 these new graphs. Audio, muxing and the preview UI still use the CPU.
-Only the AMF graph has been measured on physical hardware.
+Windows enumerates physical adapters through DXGI and falls back to WMI
+when that list is incomplete. On Macs with hardware AV1 decoding, compatible
+8-bit AV1 exports to VideoToolbox use the hardware decoder and the existing
+software scaler. AMF and VideoToolbox have been tested on physical hardware.
 
 ## Preview
 
@@ -141,6 +144,8 @@ VIDCORD_BENCH_ENCODER=libx264 python3 native/bench.py --flow native/target/relea
 
 Times start just before process creation. A new process can still use the OS
 file cache. Compare repeated runs on the same machine with the same encoder.
+Set `VIDCORD_BENCH_TRIM=15.5,19.6` for a frame-aligned selection in seconds
+and `VIDCORD_BENCH_NORMALIZE=1` for peak normalization.
 Omit `VIDCORD_BENCH_ENCODER` to test automatic encoder selection. For renderer
 timings independent of decoding, see the [software renderer benchmark](renderer/README.md).
 

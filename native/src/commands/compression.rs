@@ -637,7 +637,7 @@ pub struct CompressOptions {
     pub scale_filter: Option<String>,
     pub source_width: Option<u32>,
     pub source_height: Option<u32>,
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "macos", test))]
     pub source_codec: Option<String>,
     pub source_pix_fmt: Option<String>,
     pub source_color_transfer: Option<String>,
@@ -1610,8 +1610,20 @@ impl Drop for TemporaryOutput {
     }
 }
 
-// Only replace the complete video graph when the source can stay on the
-// encoder's device throughout. The existing retry retains the same encoder.
+// Hardware decode plans retain the same encoder on software decode retry.
+// VideoToolbox downloads NV12 to keep the normal software scaler.
+#[cfg(target_os = "macos")]
+fn av1_hardware_available() -> bool {
+    #[link(name = "VideoToolbox", kind = "framework")]
+    unsafe extern "C" {
+        fn VTIsHardwareDecodeSupported(codec: u32) -> u8;
+    }
+    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    // SAFETY: this query takes only the CoreMedia AV1 FourCC by value.
+    *SUPPORTED
+        .get_or_init(|| unsafe { VTIsHardwareDecodeSupported(u32::from_be_bytes(*b"av01")) != 0 })
+}
+
 struct DeviceGraph {
     device: &'static str,
     filter: Option<String>,
@@ -1629,6 +1641,14 @@ fn device_graph(opts: &CompressOptions, encoder: &str) -> Option<DeviceGraph> {
         return None;
     }
     let (device, scaler) = match encoder.rsplit('_').next()? {
+        #[cfg(target_os = "macos")]
+        "videotoolbox"
+            if opts.source_codec.as_deref() == Some("av1")
+                && opts.source_pix_fmt.as_deref() == Some("yuv420p")
+                && av1_hardware_available() =>
+        {
+            ("videotoolbox", "scale")
+        }
         "amf" => ("amf", "vpp_amf"),
         "nvenc" => ("cuda", "scale_cuda"),
         "qsv" => ("qsv", "scale_qsv"),
@@ -1644,7 +1664,11 @@ fn device_graph(opts: &CompressOptions, encoder: &str) -> Option<DeviceGraph> {
         if w == 0 || h == 0 || (w | h) & 1 != 0 {
             return None;
         }
-        Some(format!("{scaler}=w={w}:h={h}:format=nv12"))
+        if device == "videotoolbox" {
+            Some(format!("scale={w}:{h},format=yuv420p"))
+        } else {
+            Some(format!("{scaler}=w={w}:h={h}:format=nv12"))
+        }
     } else {
         None
     };
@@ -2569,6 +2593,15 @@ async fn run_ffmpeg_pass(
         };
         if let Some(threads) = decode_threads {
             cmd_args.extend(["-threads:v".into(), threads.to_string()]);
+        } else if g.device == "videotoolbox" {
+            // libdav1d cannot submit to VideoToolbox. Select FFmpeg's AV1
+            // decoder only for this attempt and keep the default CPU output.
+            cmd_args.extend([
+                "-hwaccel".into(),
+                "videotoolbox".into(),
+                "-c:v:0".into(),
+                "av1".into(),
+            ]);
         } else {
             cmd_args.extend([
                 "-hwaccel".into(),
@@ -5502,6 +5535,27 @@ mod tests {
         o.scale_filter = None;
         o.source_codec = Some("hevc".into());
         assert_eq!(split_avc_decode(&o, &o.encoder, 16), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn videotoolbox_decode_requires_supported_sdr_av1() {
+        let mut opts = retry_test_options("h264_videotoolbox", None);
+        opts.scale_filter = Some("854:480".into());
+        opts.source_pix_fmt = Some("yuv420p".into());
+        assert!(device_graph(&opts, &opts.encoder).is_none());
+        opts.source_codec = Some("av1".into());
+        let plan = device_graph(&opts, &opts.encoder);
+        assert_eq!(plan.is_some(), av1_hardware_available());
+        if let Some(plan) = plan {
+            assert_eq!(plan.device, "videotoolbox");
+            assert_eq!(plan.filter.as_deref(), Some("scale=854:480,format=yuv420p"));
+        }
+        opts.source_color_transfer = Some("smpte2084".into());
+        assert!(device_graph(&opts, &opts.encoder).is_none());
+        opts.source_color_transfer = None;
+        opts.source_pix_fmt = Some("yuv420p10le".into());
+        assert!(device_graph(&opts, &opts.encoder).is_none());
     }
 
     #[test]

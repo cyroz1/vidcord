@@ -96,6 +96,10 @@ impl Bench {
                 encoder != "libx264"
             };
             self.log("first_frame", usize::from(hardware));
+            if let Ok(range) = std::env::var("VIDCORD_BENCH_TRIM") {
+                let (start, end) = range.split_once(',').expect("start,end in seconds");
+                e.clips[e.index].trim(start.parse().unwrap(), end.parse().unwrap(), false);
+            }
             self.stage = 22;
             e.export();
             e.app.1.request_repaint();
@@ -109,6 +113,7 @@ impl Bench {
                 destination: 3,
                 action: 2,
                 folder: self.dir.clone(),
+                normalize: std::env::var_os("VIDCORD_BENCH_NORMALIZE").is_some(),
                 encoder: std::env::var("VIDCORD_BENCH_ENCODER").unwrap_or_default(),
                 ..Default::default()
             };
