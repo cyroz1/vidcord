@@ -214,7 +214,21 @@ and `VIDCORD_BENCH_NORMALIZE=1` for peak normalization.
 Omit `VIDCORD_BENCH_ENCODER` to test automatic encoder selection. For renderer
 timings independent of decoding, see the [software renderer benchmark](renderer/README.md).
 
-## Historical Windows layout references
+## Desktop screenshots
+
+These macOS captures show the five modes in the native 8.0 editor.
+
+| Compress | Advanced |
+| :---: | :---: |
+| <picture><source media="(prefers-color-scheme: light)" srcset="../site/marketing-assets/window-light-574.webp"><img src="../site/marketing-assets/window.png" alt="vidcord 8.0 Compress with a 20 MB target, video preview and trim handles"></picture> | <picture><source media="(prefers-color-scheme: light)" srcset="../site/marketing-assets/advancedmode-light-574.webp"><img src="../site/marketing-assets/advancedmode.png" alt="vidcord 8.0 Advanced with custom size, resolution and encoder settings"></picture> |
+
+| Lossless Trim | GIF | Batch |
+| :---: | :---: | :---: |
+| <picture><source media="(prefers-color-scheme: light)" srcset="../site/marketing-assets/losslesstrim-light-574.webp"><img src="../site/marketing-assets/losslesstrim.png" alt="vidcord 8.0 Lossless Trim with a keyframe-aligned selection and the Keep audio control"></picture> | <picture><source media="(prefers-color-scheme: light)" srcset="../site/marketing-assets/gifmode-light-574.webp"><img src="../site/marketing-assets/gifmode.png" alt="vidcord 8.0 GIF export with a 5 MB target and 15 fps selected"></picture> | <picture><source media="(prefers-color-scheme: light)" srcset="../site/marketing-assets/batchmode-light-574.webp"><img src="../site/marketing-assets/batchmode.png" alt="vidcord 8.0 Batch with three queued videos, ordering controls and shared trim offsets"></picture> |
+
+<details>
+<summary>Historical Windows layout references for regression tests</summary>
+
 
 The layout regression test uses the earlier WebView prototype as a reference. The native column shows the running
 Rust window. Both use Windows dark mode at 125% scaling with a generated FFmpeg
@@ -234,6 +248,8 @@ The software layout tests cover 100%, 125%, 150% and 200% scale factors.
 | ![GIF in Tauri](screenshots/tauri-gif.png)                   | ![GIF in Rust](screenshots/native-gif.png)                   |
 | ![Batch in Tauri](screenshots/tauri-batch.png)               | ![Batch in Rust](screenshots/native-batch.png)               |
 | ![Empty in Tauri](screenshots/tauri-empty.png)               | ![Empty in Rust](screenshots/native-empty.png)               |
+
+</details>
 
 ## Runtime behavior and hardware checks
 

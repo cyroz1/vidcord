@@ -97,7 +97,7 @@ file intact. Check the version in the footer, open a familiar preset and try
 a short export. If the app still shows 7.9, check the path of your pinned
 shortcut or application launcher. See [upgrade troubleshooting](docs/UPGRADING.md).
 
-![vidcord native desktop Compress mode with video preview, trim timeline, and Discord target controls](site/marketing-assets/window.png)
+<picture><source media="(prefers-color-scheme: light)" srcset="site/marketing-assets/window-light-574.webp"><img src="site/marketing-assets/window.png" alt="vidcord 8.0 Compress with a 20 MB target, video preview and trim handles"></picture>
 
 > **At a glance** — Native desktop app at [vidcord.app](https://vidcord.app/) ·
 > Windows 10/11, macOS 11+, and Linux · x86_64 + aarch64 · Native installers ·
@@ -436,14 +436,18 @@ browser demo.
 
 ## Screenshots
 
-The screenshots below show the native desktop app that headlines the website.
-The browser demo at [vidcord.app/#web-editor](https://vidcord.app/#web-editor)
-uses the same light editor visual language and supported core workflow, with the
-desktop-only controls listed in the capability matrix removed.
+These are the five desktop modes in vidcord 8.0 on macOS. The
+[browser editor](https://vidcord.app/#web-editor) has a different set of
+controls. See the [desktop and browser comparison](#browser-and-desktop-capability-matrix)
+for the differences.
 
-| Compress mode                                                                                                         | Advanced mode                                                                                                                        | Lossless Trim                                                                                                                      | GIF mode                                                                                                                          | Batch mode                                                                                                             |
-| --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| ![vidcord Compress mode with Discord target, crop, FPS, encoder, and trim controls](site/marketing-assets/window.png) | ![vidcord Advanced mode: custom target size, output resolution, and FFmpeg encoder override](site/marketing-assets/advancedmode.png) | ![vidcord Lossless Trim mode with keyframe-aligned trim controls and no video re-encoding](site/marketing-assets/losslesstrim.png) | ![vidcord GIF mode with Discord size target, FPS picker, trim timeline, and Create GIF button](site/marketing-assets/gifmode.png) | ![vidcord Batch mode with a multi-video queue and aggregate compression progress](site/marketing-assets/batchmode.png) |
+| Compress | Advanced |
+| :---: | :---: |
+| <picture><source media="(prefers-color-scheme: light)" srcset="site/marketing-assets/window-light-574.webp"><img src="site/marketing-assets/window.png" alt="vidcord 8.0 Compress with a 20 MB target, video preview and trim handles"></picture> | <picture><source media="(prefers-color-scheme: light)" srcset="site/marketing-assets/advancedmode-light-574.webp"><img src="site/marketing-assets/advancedmode.png" alt="vidcord 8.0 Advanced with custom size, resolution and encoder settings"></picture> |
+
+| Lossless Trim | GIF | Batch |
+| :---: | :---: | :---: |
+| <picture><source media="(prefers-color-scheme: light)" srcset="site/marketing-assets/losslesstrim-light-574.webp"><img src="site/marketing-assets/losslesstrim.png" alt="vidcord 8.0 Lossless Trim with a keyframe-aligned selection and the Keep audio control"></picture> | <picture><source media="(prefers-color-scheme: light)" srcset="site/marketing-assets/gifmode-light-574.webp"><img src="site/marketing-assets/gifmode.png" alt="vidcord 8.0 GIF export with a 5 MB target and 15 fps selected"></picture> | <picture><source media="(prefers-color-scheme: light)" srcset="site/marketing-assets/batchmode-light-574.webp"><img src="site/marketing-assets/batchmode.png" alt="vidcord 8.0 Batch with three queued videos, ordering controls and shared trim offsets"></picture> |
 
 | Output file                                                                                           | Windows context menu                                                                                                      | macOS Finder                                                                                                    |
 | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
