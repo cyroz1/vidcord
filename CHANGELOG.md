@@ -10,6 +10,10 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 - On Windows, start loading Open With videos while the window opens and avoid unnecessary decoder setup during 4K seeks.
 - Faster folder scans and batch export setup for clips with matching filenames.
 - Reduced playback memory on short Windows clips and avoided redundant redraws when scrubbing cached frames.
+- Preview of high-frame-rate clips now drops frames before scaling instead of scaling every frame.
+- On Linux, reveal the exported file when copying it to the clipboard fails.
+- VAAPI exports now use the average frame rate for recordings that report a clock rate instead of a real frame rate.
+- The Linux editor uses Noto Sans Regular and Medium for interface text.
 
 ## v8.0
 
@@ -24,6 +28,8 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
   previews and snap lossless handles while leaving the playhead free.
 - Added a frame capture button, a scrolling Batch queue, larger menus, trim reset,
   shortcut help and top-right notices. Crop guides follow the rounded preview.
+- Zoom into the timeline and pan with the wheel, type a time to jump to it, and
+  show time labels in h:m:s.
 - Compress picks one audio track independently of the Advanced mixer. Both modes
   share mute. The browser reads track sizes from supported MP4 files locally.
 - Windows setup retires the Vidcord Rust prototype shortcuts. Linux updates
