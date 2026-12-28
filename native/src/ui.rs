@@ -81,6 +81,7 @@ fn mac_editor_has_distinct_system_weights() {
     assert!(weight(true) > weight(false));
 }
 pub fn setup(ctx: &Context, fonts: FontDefinitions) {
+    ctx.set_theme(if std::env::var("THEME").unwrap()=="dark" {egui::Theme::Dark} else {egui::Theme::Light});
     ctx.set_zoom_factor(0.8);
     ctx.all_styles_mut(|style| {
         style
