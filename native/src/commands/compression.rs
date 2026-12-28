@@ -1641,6 +1641,17 @@ fn device_graph(opts: &CompressOptions, encoder: &str) -> Option<DeviceGraph> {
         return None;
     }
     let (device, scaler) = match encoder.rsplit('_').next()? {
+        // Download decoded NV12 before the ordinary software scaler. Keep
+        // libx264, its input pixel format and rate control unchanged.
+        #[cfg(windows)]
+        "libx264"
+            if opts.source_codec.as_deref() == Some("av1")
+                && opts.source_pix_fmt.as_deref() == Some("yuv420p")
+                && opts.source_height.is_some_and(|h| h >= 1080)
+                && opts.scale_filter.is_some() =>
+        {
+            ("d3d11va", "scale")
+        }
         #[cfg(target_os = "macos")]
         "videotoolbox"
             if opts.source_codec.as_deref() == Some("av1")
@@ -1664,7 +1675,9 @@ fn device_graph(opts: &CompressOptions, encoder: &str) -> Option<DeviceGraph> {
         if w == 0 || h == 0 || (w | h) & 1 != 0 {
             return None;
         }
-        if device == "videotoolbox" {
+        if device == "d3d11va" {
+            Some(format!("format=yuv420p,scale={w}:{h}"))
+        } else if device == "videotoolbox" {
             Some(format!("scale={w}:{h},format=yuv420p"))
         } else {
             Some(format!("{scaler}=w={w}:h={h}:format=nv12"))
@@ -2593,12 +2606,12 @@ async fn run_ffmpeg_pass(
         };
         if let Some(threads) = decode_threads {
             cmd_args.extend(["-threads:v".into(), threads.to_string()]);
-        } else if g.device == "videotoolbox" {
-            // libdav1d cannot submit to VideoToolbox. Select FFmpeg's AV1
+        } else if matches!(g.device, "videotoolbox" | "d3d11va") {
+            // libdav1d cannot submit to these devices. Select FFmpeg's AV1
             // decoder only for this attempt and keep the default CPU output.
             cmd_args.extend([
                 "-hwaccel".into(),
-                "videotoolbox".into(),
+                g.device.into(),
                 "-c:v:0".into(),
                 "av1".into(),
             ]);
@@ -5535,6 +5548,27 @@ mod tests {
         o.scale_filter = None;
         o.source_codec = Some("hevc".into());
         assert_eq!(split_avc_decode(&o, &o.encoder, 16), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn d3d11_av1_decode_preserves_software_scale_and_encoder_fallback() {
+        let mut o = retry_test_options("libx264", None);
+        o.source_codec = Some("av1".into());
+        o.source_pix_fmt = Some("yuv420p".into());
+        assert!(device_graph(&o, &o.encoder).is_none());
+        o.scale_filter = Some("scale=854:480".into());
+        let plan = device_graph(&o, &o.encoder).unwrap();
+        assert_eq!(plan.device, "d3d11va");
+        assert_eq!(plan.filter.as_deref(), Some("format=yuv420p,scale=854:480"));
+        o.source_color_transfer = Some("smpte2084".into());
+        assert!(device_graph(&o, &o.encoder).is_none());
+        o.source_color_transfer = None;
+        o.source_pix_fmt = Some("yuv420p10le".into());
+        assert!(device_graph(&o, &o.encoder).is_none());
+        o.source_pix_fmt = Some("yuv420p".into());
+        o.source_codec = Some("h264".into());
+        assert!(device_graph(&o, &o.encoder).is_none());
     }
 
     #[cfg(target_os = "macos")]

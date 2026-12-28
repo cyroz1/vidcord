@@ -248,6 +248,7 @@ pub struct Preview {
     opening: bool,
     paused: Option<(Instant, f64)>,
     session: Option<Session>,
+    retarget: Option<f64>,
     steps: steps::Steps,
     exact: bool,
     hint: Option<Receiver<(f64, ColorImage)>>,
@@ -409,6 +410,7 @@ impl Preview {
         self.hint = None;
         self.hint_time = None;
         self.session = None;
+        self.retarget = None;
         self.forward = None;
         #[cfg(windows)]
         if let Some(w) = &self.worker {
@@ -506,6 +508,9 @@ impl Preview {
         let Some(s) = &mut self.session else { return };
         match s.frames.try_recv() {
             Ok((t, image)) => {
+                // A drag can move within the requested frame while decoding.
+                // Keep the latest playhead time without changing playback PTS.
+                let t = self.retarget.take().unwrap_or(t);
                 if self.opening && image.size != preview_size(clip) {
                     self.request(ctx, clip, clip.start, false, self.track.is_some());
                     return;
@@ -520,11 +525,11 @@ impl Preview {
                 }
                 // Indexed frames already have exact pixels on disk. Keep the RAM
                 // history for uncovered playback and explicit user seeks.
-                let indexed_playback = self.playing && self.indexed(t);
-                if !indexed_playback {
+                let indexed = self.indexed(t);
+                if !indexed {
                     self.remember(t, &image);
                 }
-                if !self.playing || (!indexed_playback && self.rendered.is_multiple_of(12)) {
+                if !self.playing || (!indexed && self.rendered.is_multiple_of(12)) {
                     let key = self.key(clip, t);
                     self.cache.retain(|(k, _)| *k != key);
                     self.cache.push_back((key, image.clone()));
@@ -587,7 +592,26 @@ impl Preview {
         self.decode(ctx, c, time, play, audible, Seek::Exact)
     }
     pub fn release(&mut self, ctx: &Context, c: &Clip, time: f64) {
+        if self.retarget_pending(c, time) {
+            return;
+        }
         self.decode(ctx, c, time, false, false, Seek::Release)
+    }
+    fn retarget_pending(&mut self, c: &Clip, time: f64) -> bool {
+        // Use the same identity as the exact frame cache. A thumbnail, a
+        // pending timestamp probe or a paused stream cannot satisfy release.
+        if !self.opening
+            && self.session.is_some()
+            && !self.playing
+            && self.paused.is_none()
+            && (0.0..c.duration).contains(&time)
+            && self.key(c, time) == self.key(c, self.at)
+        {
+            self.at = time;
+            self.retarget = Some(time);
+            return true;
+        }
+        false
     }
     fn indexed(&self, _t: f64) -> bool {
         #[cfg(windows)]
@@ -597,6 +621,9 @@ impl Preview {
         false
     }
     pub fn drag(&mut self, ctx: &Context, c: &Clip, time: f64) {
+        if self.retarget_pending(c, time) {
+            return;
+        }
         // Coalesce until the decoder has advanced beyond the keyframe, but
         // never let a pending seek block a locally available drag image.
         if self.pending()
@@ -683,7 +710,7 @@ impl Preview {
             {
                 self.present(ctx, image);
                 self.hint_time = Some(stamp);
-                ctx.request_repaint();
+                frame_ready(ctx);
                 if seek == Seek::Drag && defer && (stamp - t).abs() <= 0.14 {
                     self.settle = Some(Instant::now() + Duration::from_millis(55));
                     return;
@@ -742,7 +769,7 @@ impl Preview {
                 audible,
             });
             self.playing = play;
-            ctx.request_repaint();
+            frame_ready(ctx);
             return;
         }
         // On non-MF clips retain the rawvideo pipe during a forward drag.
@@ -853,7 +880,7 @@ impl Preview {
                         }
                     }
                     let _ = step.send.send((step.time, ColorImage::new(size, pixels)));
-                    wake.request_repaint();
+                    frame_ready(wake);
                 }
             });
             self.forward = Some(Forward {
@@ -1175,6 +1202,36 @@ mod tests {
         p.poll(&ctx, &clip);
         assert!(p.session.is_none());
         assert!(!clock.wait(0.));
+    }
+
+    #[test]
+    fn drag_release_reuses_pending_frame_and_keeps_final_time() {
+        let ctx = Context::default();
+        let clip = Clip::new(
+            "unused".into(),
+            serde_json::json!({"duration":20.,"frame_rate":60.}).into(),
+        );
+        let (tx, frames) = mpsc::sync_channel(1);
+        let mut p = Preview {
+            at: 1.001,
+            session: Some(Session {
+                _decoder: None,
+                _audio: None,
+                audible: false,
+                frames,
+                received: false,
+            }),
+            ..Preview::default()
+        };
+        p.drag(&ctx, &clip, 1.005);
+        p.release(&ctx, &clip, 1.010);
+        assert!(!p.retarget_pending(&clip, 1.020));
+        tx.send((1.001, ColorImage::filled([6, 6], egui::Color32::RED)))
+            .unwrap();
+        p.poll(&ctx, &clip);
+        assert_eq!(p.last_frame, Some(1.010));
+        assert!(!p.pending());
+        assert_eq!(p.cache.len(), 1);
     }
 
     #[test]

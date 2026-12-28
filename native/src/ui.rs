@@ -764,8 +764,9 @@ impl Editor {
             if batch {
                 self.queue(ui, offset)
             } else {
-                self.player(ui, offset);
-                self.timeline(ui, offset)
+                // Resolve timeline input before painting a cached video frame.
+                self.timeline(ui, offset);
+                self.player(ui, offset)
             }
             self.output(ui, offset);
         });
@@ -1059,6 +1060,18 @@ impl Editor {
 
         let start = c.start;
         let end = c.end;
+        let resp = ui
+            .interact(area, Id::new("preview"), Sense::click_and_drag())
+            .on_hover_cursor(CursorIcon::PointingHand);
+        if resp.dragged() || resp.drag_stopped() {
+            if let Some(pt) = resp.interact_pointer_pos() {
+                self.scrub(
+                    duration * ((pt.x - area.left()) / area.width()).clamp(0., 1.) as f64,
+                    resp.drag_stopped(),
+                )
+            }
+        }
+        let c = &self.clips[self.index];
         // Give the preview background its own mesh. A button change above
         // the video should not invalidate a video-sized cached primitive.
         ui.painter()
@@ -1155,9 +1168,6 @@ impl Editor {
             14.,
             C::WHITE,
         );
-        let resp = ui
-            .interact(area, Id::new("preview"), Sense::click_and_drag())
-            .on_hover_cursor(CursorIcon::PointingHand);
         resp.widget_info(|| {
             WidgetInfo::labeled(
                 WidgetType::Button,
@@ -1195,14 +1205,6 @@ impl Editor {
         }
         if resp.clicked() && !shot.clicked() {
             self.toggle()
-        }
-        if resp.dragged() || resp.drag_stopped() {
-            if let Some(pt) = resp.interact_pointer_pos() {
-                self.scrub(
-                    duration * ((pt.x - area.left()) / area.width()).clamp(0., 1.) as f64,
-                    resp.drag_stopped(),
-                )
-            }
         }
         resp.context_menu(|ui| {
             if ui.button("Copy frame").clicked() {
