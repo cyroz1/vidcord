@@ -216,10 +216,12 @@ fn native_round_trip() {
     e.preview.release(&e.app.1, &portable, 0.5);
     wait(&mut e, |e| e.preview.last_frame == Some(0.5));
     assert_eq!(e.preview.rendered, 1);
-    assert!(!crate::preview::snapshot(&e.clips[0], e.clips[0].duration)
-        .unwrap()
-        .is_empty());
-    let png = crate::preview::snapshot(&e.clips[0], 1.).unwrap();
+    assert!(
+        !crate::preview::snapshot(&e.clips[0], e.clips[0].duration, None)
+            .unwrap()
+            .is_empty()
+    );
+    let png = crate::preview::snapshot(&e.clips[0], 1., None).unwrap();
     assert_eq!(image::load_from_memory(&png).unwrap().width(), 320);
     for (mode, x, ext) in [
         (0, 74., "mp4"),
@@ -690,12 +692,51 @@ fn snapshot_replaces_only_the_selected_png() {
     let dst = dir.path().join("snapshot.PNG");
     std::fs::write(&src, b"source").unwrap();
     std::fs::write(&dst, b"old").unwrap();
-    assert!(media::save_snapshot(&src, &src, b"replacement").is_err());
-    assert!(media::save_snapshot(&src, &dst.with_extension("mp4"), b"replacement").is_err());
-    media::save_snapshot(&src, &dst, b"new").unwrap();
+    let mut c = clip();
+    c.path = src.clone();
+    let p = Profile {
+        destination: 2,
+        ..Profile::default()
+    };
+    let save = |path: &std::path::Path, bytes: &[u8]| {
+        media::save_snapshot(&c, &p, Some(path.into()), bytes)
+    };
+    assert!(save(&src, b"replacement").is_err());
+    assert!(save(&dst.with_extension("mp4"), b"replacement").is_err());
+    save(&dst, b"new").unwrap();
     assert_eq!(std::fs::read(src).unwrap(), b"source");
     assert_eq!(std::fs::read(dst).unwrap(), b"new");
     assert_eq!(dir.path().read_dir().unwrap().count(), 2);
+}
+
+#[test]
+fn automatic_snapshots_use_profile_and_preserve_existing_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let custom = tempfile::tempdir().unwrap();
+    let mut c = clip();
+    c.path = dir.path().join("clip.mp4");
+    let mut p = Profile {
+        destination: 1,
+        folder: custom.path().into(),
+        crop: 2,
+        ..Profile::default()
+    };
+    assert_eq!(c.crop(&p, 0), Some("1:1"));
+    assert_eq!(c.crop(&p, 2), None);
+    let first = media::save_snapshot(&c, &p, None, b"first").unwrap();
+    assert_eq!(first, dir.path().join("clip-vidcord.png"));
+    assert_ne!(
+        media::save_snapshot(&c, &p, None, b"second").unwrap(),
+        first
+    );
+    assert_eq!(std::fs::read(first).unwrap(), b"first");
+    p.destination = 3;
+    assert_eq!(
+        media::save_snapshot(&c, &p, None, b"custom")
+            .unwrap()
+            .parent(),
+        Some(custom.path())
+    );
 }
 
 #[test]
@@ -721,16 +762,18 @@ fn hdr_preview_and_snapshot() {
     wait(&mut e, |e| e.preview.rendered > 0 || e.preview.error);
     assert!(!e.preview.error);
     let c = &e.clips[0];
-    assert!(!crate::preview::snapshot(&e.clips[0], e.clips[0].duration)
-        .unwrap()
-        .is_empty());
-    let png = crate::preview::snapshot(c, 0.).unwrap();
+    assert!(
+        !crate::preview::snapshot(&e.clips[0], e.clips[0].duration, None)
+            .unwrap()
+            .is_empty()
+    );
+    let png = crate::preview::snapshot(c, 0., None).unwrap();
     let image = image::load_from_memory(&png).unwrap();
     assert_eq!(image.width() as u64, c.data["width"]);
     assert_eq!(image.height() as u64, c.data["height"]);
     let mut raw = c.clone();
     std::sync::Arc::make_mut(&mut raw.data)["tone_map_preview"] = false.into();
-    let original = crate::preview::snapshot(&raw, 0.).unwrap();
+    let original = crate::preview::snapshot(&raw, 0., None).unwrap();
     assert_ne!(
         image.to_rgb8(),
         image::load_from_memory(&original).unwrap().to_rgb8()
@@ -766,6 +809,15 @@ fn variable_rate_playback_and_steps() {
     let mut e = Editor::new(Context::default());
     e.load(vec![path], false);
     wait(&mut e, |e| e.ready() && e.preview.rendered > 0);
+    e.prefs.current.destination = 1;
+    e.prefs.current.action = 2;
+    e.prefs.current.crop = 2;
+    e.snapshot(false);
+    wait(&mut e, |e| !e.capturing);
+    assert_eq!(
+        image::image_dimensions(dir.path().join("variable-vidcord.png")).unwrap(),
+        (180, 180)
+    );
     for (delta, want) in [(1, 0.04), (1, 0.16), (1, 0.20), (-1, 0.16), (-1, 0.04)] {
         e.preview.step(&e.app.1, &e.clips[0], delta);
         wait(&mut e, |e| !e.preview.pending());
@@ -796,6 +848,10 @@ fn variable_rate_playback_and_steps() {
     assert_eq!(seen.len(), 26, "{seen:?}");
     assert!((seen[2] - 0.16).abs() < 0.00001);
     assert!(start.elapsed() >= Duration::from_millis(1900));
+
+    e.preview.step(&e.app.1, &e.clips[0], -1);
+    wait(&mut e, |e| !e.preview.pending());
+    assert!((e.preview.at - 1.96).abs() < 0.00001);
 
     // A 120 fps source should retain every other original timestamp on
     // the portable preview path, including when playback starts mid-clip.

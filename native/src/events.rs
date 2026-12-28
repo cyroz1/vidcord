@@ -9,6 +9,15 @@ pub enum ClipboardInput {
     Video(tempfile::NamedTempFile),
 }
 
+pub enum Snapshot {
+    Copied(arboard::Clipboard),
+    Saved {
+        path: PathBuf,
+        action: usize,
+        close: bool,
+    },
+}
+
 pub enum Event {
     Open(Vec<PathBuf>),
     Pasted(u64, Result<ClipboardInput, String>),
@@ -18,7 +27,7 @@ pub enum Event {
     CheckRelease,
     Update(Result<Value, String>),
     Scan(u64, String),
-    Snapshot(Result<Option<arboard::Clipboard>, String>),
+    Snapshot(Result<Snapshot, String>),
     Encoders(Vec<(String, String)>, String, bool),
     Imported(
         u64,

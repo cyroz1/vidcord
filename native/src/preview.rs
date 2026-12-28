@@ -955,7 +955,7 @@ impl Preview {
         self.playing = play;
     }
 }
-pub fn snapshot(c: &Clip, time: f64) -> Result<Vec<u8>, String> {
+pub fn snapshot(c: &Clip, time: f64, crop: Option<&str>) -> Result<Vec<u8>, String> {
     let time = if time >= c.duration {
         steps::probe(
             &c.path,
@@ -970,8 +970,13 @@ pub fn snapshot(c: &Clip, time: f64) -> Result<Vec<u8>, String> {
     let mut cmd = command("ffmpeg");
     cmd.args(["-nostdin", "-ss", &time.to_string(), "-i"])
         .arg(&c.path);
+    let mut filters = Vec::new();
     if c.data["tone_map_preview"] == true {
-        cmd.args(["-vf", &crate::compression::hdr_filter(None, "yuv444p")]);
+        filters.push(crate::compression::hdr_filter(None, "yuv444p"));
+    }
+    filters.extend(crop.and_then(crate::compression::crop_filter_expression));
+    if !filters.is_empty() {
+        cmd.args(["-vf", &filters.join(",")]);
     }
     cmd.args([
         "-map",

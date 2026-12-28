@@ -971,7 +971,7 @@ fn valid_crop_aspect_ratio(crop: Option<&str>) -> bool {
     )
 }
 
-fn crop_filter_expression(crop: &str) -> Option<String> {
+pub(crate) fn crop_filter_expression(crop: &str) -> Option<String> {
     match crop {
         "1:1" => Some("crop=min(iw\\,ih):min(iw\\,ih)".to_string()),
         "16:9" => Some("crop=w='min(iw\\,ih*16/9)':h='min(ih\\,iw*9/16)'".to_string()),

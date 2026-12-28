@@ -220,6 +220,18 @@ impl Clip {
         let (w, h) = self.dimensions();
         (w / h - a.parse::<f64>().unwrap() / b.parse::<f64>().unwrap()).abs() < 0.0001
     }
+    pub fn crop(&self, p: &Profile, mode: usize) -> Option<&'static str> {
+        (mode != 2 && p.crop != 0 && !self.matches_crop(p.crop)).then(|| CROPS[p.crop])
+    }
+
+    fn output_folder(&self, p: &Profile) -> Option<PathBuf> {
+        if self.pasted && p.destination == 1 {
+            dirs::download_dir().or_else(dirs::home_dir)
+        } else {
+            p.folder_for(&self.path)
+        }
+    }
+
     pub fn standard_track(&self) -> Option<usize> {
         let tracks = self.data["audio_tracks"].as_array()?;
         let score = |t: &Value| {
@@ -361,8 +373,7 @@ impl Clip {
             ),
         };
         let (mut w, mut h) = self.dimensions();
-        let crop = (!lossless && p.crop != 0 && !self.matches_crop(p.crop))
-            .then(|| CROPS[p.crop].to_owned());
+        let crop = self.crop(p, mode).map(str::to_owned);
         if let Some((a, b)) = crop.as_ref().and_then(|s| s.split_once(':')) {
             let ratio = a.parse::<f64>().unwrap() / b.parse::<f64>().unwrap();
             w = w.min(h * ratio);
@@ -678,12 +689,7 @@ pub async fn export(
                 if mode == 4 {
                     (c.start, c.end) = p.batch_range(c.duration);
                 }
-                let dir = if c.pasted && p.destination == 1 {
-                    dirs::download_dir().or_else(dirs::home_dir)
-                } else {
-                    p.folder_for(&c.path)
-                }
-                .ok_or("Choose an output folder")?;
+                let dir = c.output_folder(&p).ok_or("Choose an output folder")?;
                 let out = unique(&c.path, &dir, p.extension(mode), &mut reserved);
                 Ok(BatchCompressItem {
                     id,
@@ -802,7 +808,22 @@ pub fn size_summary(input: u64, output: u64) -> String {
     )
 }
 
-pub fn save_snapshot(source: &Path, destination: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn save_snapshot(
+    clip: &Clip,
+    profile: &Profile,
+    selected: Option<PathBuf>,
+    bytes: &[u8],
+) -> std::io::Result<PathBuf> {
+    let source = &clip.path;
+    let destination = match selected {
+        Some(path) => path,
+        None => {
+            let folder = clip
+                .output_folder(profile)
+                .ok_or_else(|| Error::new(ErrorKind::NotFound, "Choose an output folder"))?;
+            unique(source, &folder, "png", &mut HashMap::new())
+        }
+    };
     use std::io::{Error, ErrorKind, Write};
     if !destination
         .extension()
@@ -813,11 +834,15 @@ pub fn save_snapshot(source: &Path, destination: &Path, bytes: &[u8]) -> std::io
             "Choose a PNG filename for the snapshot",
         ));
     }
-    protect_input(source, destination)?;
+    protect_input(source, &destination)?;
     let mut staged =
         tempfile::NamedTempFile::new_in(destination.parent().ok_or(ErrorKind::InvalidInput)?)?;
     staged.write_all(bytes)?;
     staged.as_file().sync_all()?;
-    staged.persist(destination)?;
-    Ok(())
+    if profile.destination == 2 {
+        staged.persist(&destination)?;
+    } else {
+        staged.persist_noclobber(&destination)?;
+    }
+    Ok(destination)
 }

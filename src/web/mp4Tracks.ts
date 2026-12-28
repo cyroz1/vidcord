@@ -29,6 +29,58 @@ export async function mp4Tracks(file: File, signal?: AbortSignal) {
       }
       return box;
     }
+    // An empty edit delays the video in movie ticks. The following media
+    // edit selects a range in track ticks, often skipping B-frame preroll.
+    function timeline(track: Box) {
+      const edits = find(track, "edts", "elst");
+      if (!edits) return { delay: 0, start: 0, duration: Infinity };
+      const header = find(movie, "mvhd");
+      if (!header || header.start >= header.end || edits.start + 8 > edits.end) return;
+      const scalePos = header.start + (view.getUint8(header.start) === 1 ? 20 : 12);
+      if (scalePos + 4 > header.end) return;
+      const movieScale = view.getUint32(scalePos);
+      const version = view.getUint8(edits.start);
+      const count = view.getUint32(edits.start + 4);
+      const width = version === 1 ? 8 : 4;
+      let pos = edits.start + 8,
+        delay = 0;
+      // Repeated segments, dwell edits and rate changes need a more complex
+      // mapping. Keep average-rate stepping for those files.
+      if (!movieScale || version > 1 || count > 2 || pos + count * (2 * width + 4) > edits.end)
+        return;
+      for (let i = 0; i < count; i++) {
+        const length = version ? Number(view.getBigUint64(pos)) : view.getUint32(pos);
+        pos += width;
+        const start = version ? Number(view.getBigInt64(pos)) : view.getInt32(pos);
+        pos += width;
+        if (
+          !Number.isSafeInteger(length) ||
+          !Number.isSafeInteger(start) ||
+          view.getInt32(pos) !== 65536
+        )
+          return;
+        pos += 4;
+        if (start === -1 && i === 0) delay = length / movieScale;
+        else if (start >= 0 && i === count - 1)
+          return { delay, start, duration: length ? length / movieScale : Infinity };
+        else return;
+      }
+    }
+
+    function presentationTimes(
+      times: Float64Array,
+      scale: number,
+      edit: ReturnType<typeof timeline>
+    ) {
+      if (!edit) return;
+      let n = 0;
+      for (const pts of times.sort()) {
+        const t = (pts - edit.start) / scale;
+        if (t >= 0 && t < edit.duration) times[n++] = edit.delay + t;
+      }
+      return n ? times.subarray(0, n) : undefined;
+    }
+
     // Decode time belongs to the video track. Movie duration can include an audio tail.
     function timing(track: Box, count: number) {
       const header = find(track, "mdia", "mdhd");
@@ -68,18 +120,14 @@ export async function mp4Tracks(file: File, signal?: AbortSignal) {
       const frameRate = (count * scale) / ticks;
       const offsets = find(table, "ctts");
       if (!times || (offsets && !runs(offsets, true))) return { frameRate };
-      times.sort();
-      const origin = times[0];
-      let variable = false;
-      for (let i = 0; i < count; i++) {
-        times[i] = (times[i] - origin) / scale;
-        if (Math.abs(times[i] - i / frameRate) > 0.00001) variable = true;
-      }
-      return { frameRate, frameTimes: variable ? times : undefined };
+      const frames = presentationTimes(times, scale, timeline(track));
+      const variable = frames?.some((t, i) => Math.abs(t - i / frameRate) > 0.00001);
+      return { frameRate, frameTimes: variable ? frames : undefined };
     }
     // Fragmented MP4 keeps sample sizes and durations in moof, not stsz.
     // Limit both metadata reads and work for compressed default-size runs.
     async function fragments(movie: Box, extensions: Box) {
+      let edit: ReturnType<typeof timeline>;
       const tracks = new Map<
         number,
         { audio: boolean; scale: number; duration: number; size: number; bytes: number }
@@ -96,6 +144,7 @@ export async function mp4Tracks(file: File, signal?: AbortSignal) {
           scale = view.getUint32(scalePos),
           kind = view.getUint32(h.start + 8);
         if (!scale || tracks.has(id) || ![0x736f756e, 0x76696465].includes(kind)) return;
+        if (kind === 0x76696465) edit = timeline(track);
         tracks.set(id, { audio: kind === 0x736f756e, scale, duration: 0, size: 0, bytes: 0 });
       }
       const video = [...tracks.values()].filter((t) => !t.audio);
@@ -108,6 +157,7 @@ export async function mp4Tracks(file: File, signal?: AbortSignal) {
         track.size = view.getUint32(defaults.start + 16);
       }
       let budget = 8 * 1024 * 1024 - length,
+        nextDts = 0,
         ticks = 0,
         samples = 0;
       const pts: number[] = [];
@@ -135,7 +185,7 @@ export async function mp4Tracks(file: File, signal?: AbortSignal) {
           const bytes = flags & 16 ? view.getUint32(pos) : track.size;
           if (pos + (flags & 16 ? 4 : 0) > tf.end) return;
           const base = find(traf, "tfdt");
-          let dts = ticks;
+          let dts = nextDts;
           if (!track.audio && base) {
             const long = view.getUint8(base.start) === 1;
             if (base.start + (long ? 12 : 8) > base.end) return;
@@ -167,20 +217,18 @@ export async function mp4Tracks(file: File, signal?: AbortSignal) {
               pts.push(dts + shift);
               if (pts.length > 250000) return;
               dts += delta;
+              nextDts = dts;
               ticks += delta;
             }
           }
         }
       }
       if (offset !== file.size || !pts.length || !ticks) return;
-      const times = Float64Array.from(pts).sort(),
-        origin = times[0],
-        scale = video[0].scale;
-      for (let j = 0; j < times.length; j++) times[j] = (times[j] - origin) / scale;
+      const scale = video[0].scale;
       return {
-        frames: times.length,
-        frameRate: (times.length * scale) / ticks,
-        frameTimes: times,
+        frames: pts.length,
+        frameRate: (pts.length * scale) / ticks,
+        frameTimes: presentationTimes(Float64Array.from(pts), scale, edit),
         sizes: [...tracks.values()].filter((t) => t.audio).map((t) => t.bytes),
       };
     }

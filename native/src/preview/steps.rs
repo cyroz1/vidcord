@@ -20,9 +20,15 @@ impl Steps {
         if self.loading() {
             return None;
         }
-        if let Some(t) = adjacent(&self.times, at, self.delta) {
-            self.delta = 0;
-            return Some(t);
+        // A cached window may be left over from a distant seek. Only a
+        // fresh probe can establish that the playhead lies beyond the video.
+        if self.times.first().is_some_and(|t| at >= *t - 0.00001)
+            && self.times.last().is_some_and(|t| at <= *t + 0.00001)
+        {
+            if let Some(t) = adjacent(&self.times, at, self.delta) {
+                self.delta = 0;
+                return Some(t);
+            }
         }
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
@@ -60,11 +66,6 @@ impl Steps {
 fn adjacent(times: &[f64], at: f64, delta: i32) -> Option<f64> {
     if delta == 0 {
         return Some(at);
-    }
-    if times.first().is_none_or(|t| at < *t - 0.00001)
-        || times.last().is_none_or(|t| at > *t + 0.00001)
-    {
-        return None;
     }
     let i = if delta > 0 {
         times
@@ -120,4 +121,7 @@ fn vfr_adjacent_respects_short_frames_and_repeated_keys() {
     assert_eq!(adjacent(&times, 0.09, -1), Some(0.04));
     assert_eq!(adjacent(&times, 0.09, 1), Some(0.12));
     assert_eq!(adjacent(&times, 0., -1), None);
+    assert_eq!(adjacent(&times, 0.32, -1), Some(0.29));
+    assert_eq!(adjacent(&times, 0.32, -2), Some(0.128));
+    assert_eq!(adjacent(&times[1..], 0., 1), Some(0.04));
 }

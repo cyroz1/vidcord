@@ -10,7 +10,7 @@ function words(...values: number[]) {
 function box(name: string, ...data: number[]) {
   return [...words(data.length + 8), ...new TextEncoder().encode(name), ...data];
 }
-function movie(count: number, runs: number[], offsets: number[] = []) {
+function movie(count: number, runs: number[], offsets: number[] = [], edits: number[] = []) {
   const table = box(
     "stbl",
     ...box("stsz", ...words(0, 1, count)),
@@ -26,7 +26,11 @@ function movie(count: number, runs: number[], offsets: number[] = []) {
   return new File(
     [
       new Uint8Array(
-        box("moov", ...box("mvhd", ...words(0, 0, 0, 600, 1200)), ...box("trak", ...media))
+        box(
+          "moov",
+          ...box("mvhd", ...words(0, 0, 0, 600, 1200)),
+          ...box("trak", ...edits, ...media)
+        )
       ),
     ],
     "test.mp4"
@@ -59,7 +63,12 @@ it("indexes fragmented video and audio from default sample sizes without reading
     );
   }
   function fragment(id: number, count: number) {
-    return box("traf", ...box("tfhd", ...words(24, id, 10, 2)), ...box("trun", ...words(0, count)));
+    return box(
+      "traf",
+      ...box("tfhd", ...words(24, id, 10, 2)),
+      ...box("tfdt", ...words(0, 600)),
+      ...box("trun", ...words(0, count))
+    );
   }
   const movie = box("moov", ...track(1, 0x76696465), ...track(2, 0x736f756e), ...box("mvex"));
   const chunks = box("moof", ...fragment(1, 3), ...fragment(2, 5));
@@ -69,5 +78,24 @@ it("indexes fragmented video and audio from default sample sizes without reading
       "fragmented.mp4"
     )
   );
+  expect(index?.frameTimes?.[0]).toBe(1);
   expect(index).toMatchObject({ frames: 3, frameRate: 60, sizes: [10] });
+});
+
+it.each([0, 1])("maps version %i empty and media edits onto the movie timeline", async (v) => {
+  const entries = v
+    ? [0, 600, -1, -1, 65536, 0, 120, 0, 20, 65536]
+    : [600, -1, 65536, 120, 20, 65536];
+  const edits = box("edts", ...box("elst", ...words(v << 24, 2, ...entries)));
+  const index = await mp4Tracks(movie(4, [2, 20, 2, 40], [], edits));
+  expect(index?.frameTimes?.[0]).toBe(1);
+  expect(stepFrame(1, 1, 30, index?.frameTimes)).toBeCloseTo(1 + 20 / 600);
+  expect(stepFrame(1.1, -1, 30, index?.frameTimes)).toBeCloseTo(1 + 20 / 600);
+});
+
+it("falls back to rate stepping for unsupported edits", async () => {
+  const edits = box("edts", ...box("elst", ...words(0, 1, 120, 0, 0)));
+  const index = await mp4Tracks(movie(4, [2, 20, 2, 40], [], edits));
+  expect(index?.frameRate).toBe(20);
+  expect(index?.frameTimes).toBeUndefined();
 });

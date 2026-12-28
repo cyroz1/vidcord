@@ -1,6 +1,6 @@
 use crate::{
     compression,
-    events::{AppHandle, ClipboardInput, Event},
+    events::{AppHandle, ClipboardInput, Event, Snapshot},
     media::{self, Clip, Profile},
     preview::Preview,
 };
@@ -813,12 +813,7 @@ impl Editor {
             self.message("No output produced");
             return;
         }
-        let action = self.prefs.current.action;
-        if action == 1 || (action == 0 && self.copy_files(&paths).is_err()) {
-            let outputs = paths.clone();
-            self.runtime
-                .spawn_blocking(move || crate::desktop::reveal(&outputs));
-        }
+        self.complete_files(&paths, self.prefs.current.action);
         let summary = self
             .sizes
             .take()
@@ -844,6 +839,13 @@ impl Editor {
             && (self.mode != 4 || self.clips.iter().all(|c| c.phase == "completed"))
         {
             self.app.1.send_viewport_cmd(ViewportCommand::Close)
+        }
+    }
+    fn complete_files(&mut self, paths: &[PathBuf], action: usize) {
+        if action == 1 || (action == 0 && self.copy_files(paths).is_err()) {
+            let outputs = paths.to_vec();
+            self.runtime
+                .spawn_blocking(move || crate::desktop::reveal(&outputs));
         }
     }
     fn copy_files(&mut self, paths: &[PathBuf]) -> Result<(), arboard::Error> {
@@ -877,7 +879,9 @@ impl Editor {
         let Some(c) = self.clips.get(self.index).cloned() else {
             return;
         };
-        let out = if copy {
+        let profile = self.prefs.current.clone();
+        let crop = c.crop(&profile, self.mode);
+        let out = if copy || profile.destination != 2 {
             None
         } else {
             let Some(path) = rfd::FileDialog::new()
@@ -896,11 +900,16 @@ impl Editor {
         let at = self.preview.capture_time(&c);
         self.capturing = true;
         self.runtime.spawn_blocking(move || {
-            let capture = || -> Result<Option<arboard::Clipboard>, String> {
-                let bytes = crate::preview::snapshot(&c, at)?;
-                if let Some(path) = out {
-                    media::save_snapshot(&c.path, &path, &bytes).map_err(|e| e.to_string())?;
-                    Ok(None)
+            let capture = || -> Result<Snapshot, String> {
+                let bytes = crate::preview::snapshot(&c, at, crop)?;
+                if !copy {
+                    let path = media::save_snapshot(&c, &profile, out, &bytes)
+                        .map_err(|e| e.to_string())?;
+                    Ok(Snapshot::Saved {
+                        path,
+                        action: profile.action,
+                        close: profile.close,
+                    })
                 } else {
                     let img = image::load_from_memory(&bytes)
                         .map_err(|e| e.to_string())?
@@ -912,7 +921,7 @@ impl Editor {
                         bytes: img.into_raw().into(),
                     })
                     .map_err(|e| e.to_string())?;
-                    Ok(Some(cb))
+                    Ok(Snapshot::Copied(cb))
                 }
             };
             app.send(Event::Snapshot(capture()))
@@ -1034,13 +1043,21 @@ impl Editor {
                 Event::Snapshot(result) => {
                     self.capturing = false;
                     match result {
-                        Ok(Some(cb)) => {
+                        Ok(Snapshot::Copied(cb)) => {
                             self.clipboard = Some(cb);
                             self.message("Copied frame")
                         }
-                        Ok(None) => {
-                            self.message("Saved frame");
-                            if self.prefs.current.close && !self.busy {
+                        Ok(Snapshot::Saved {
+                            path,
+                            action,
+                            close,
+                        }) => {
+                            self.complete_files(std::slice::from_ref(&path), action);
+                            self.message(format!(
+                                "Saved frame {}",
+                                path.file_name().unwrap_or_default().to_string_lossy()
+                            ));
+                            if close && !self.busy {
                                 self.app.1.send_viewport_cmd(ViewportCommand::Close)
                             }
                         }
