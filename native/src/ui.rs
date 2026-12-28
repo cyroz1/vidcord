@@ -75,7 +75,7 @@ fn mac_editor_has_distinct_system_weights() {
     };
     assert!(weight(true) > weight(false));
 }
-pub fn setup(ctx: &Context) {
+pub fn setup(ctx: &Context, fonts: FontDefinitions) {
     ctx.set_zoom_factor(0.8);
     ctx.all_styles_mut(|style| {
         style
@@ -106,6 +106,10 @@ pub fn setup(ctx: &Context) {
         style.visuals.window_shadow = epaint::Shadow::NONE;
         style.visuals.popup_shadow = epaint::Shadow::NONE;
     });
+    ctx.set_fonts(fonts);
+}
+
+pub fn load_fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let bold = FontFamily::Name("semibold".into());
     fonts.families.insert(
@@ -154,7 +158,7 @@ pub fn setup(ctx: &Context) {
                 .insert(0, name.into());
         }
     }
-    ctx.set_fonts(fonts);
+    fonts
 }
 // The base design is 578 points wide. The zoom transform scales the whole
 // client, so hit testing, video and controls all share the same coordinates.

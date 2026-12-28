@@ -6,7 +6,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -161,20 +161,20 @@ impl Clip {
     pub fn retryable(&self) -> bool {
         matches!(self.phase.as_str(), "failed" | "cancelled")
     }
-    pub fn set_result(&mut self, phase: &str, detail: &str) {
+    pub fn set_result(&mut self, phase: &str, detail: impl Into<String>) {
         self.phase = phase.into();
         self.detail = detail.into();
         self.progress = if phase == "completed" { 100 } else { 0 };
     }
-    pub fn batch_result(&mut self, row: &Value) {
-        let phase = if row["success"] == true {
+    pub fn batch_result(&mut self, success: bool, cancelled: bool, message: String) {
+        let phase = if success {
             "completed"
-        } else if row["cancelled"] == true {
+        } else if cancelled {
             "cancelled"
         } else {
             "failed"
         };
-        self.set_result(phase, row["message"].as_str().unwrap_or_default());
+        self.set_result(phase, message);
     }
 
     pub fn new(path: PathBuf, data: Arc<Value>) -> Self {
@@ -405,7 +405,7 @@ impl Clip {
                     &self.path,
                     output.parent().unwrap(),
                     ext,
-                    &mut HashSet::new(),
+                    &mut HashMap::new(),
                 )
                 .to_string_lossy()
                 .into_owned()
@@ -429,6 +429,8 @@ impl Clip {
             scale_filter: scale,
             source_width: self.data["width"].as_u64().map(|n| n as u32),
             source_height: self.data["height"].as_u64().map(|n| n as u32),
+            #[cfg(any(windows, test))]
+            source_codec: field("codec"),
             source_pix_fmt: field("pix_fmt"),
             source_color_transfer: field("color_transfer"),
             vaapi_device: if encoder.ends_with("_vaapi") {
@@ -444,20 +446,31 @@ impl Clip {
         })
     }
 }
-pub fn unique(src: &Path, dir: &Path, ext: &str, reserved: &mut HashSet<PathBuf>) -> PathBuf {
+pub fn unique(
+    src: &Path,
+    dir: &Path,
+    ext: &str,
+    next_suffix: &mut HashMap<PathBuf, usize>,
+) -> PathBuf {
     let stem = src.file_stem().unwrap_or_default().to_string_lossy();
-    for n in 0.. {
-        let suffix = if n == 0 {
-            String::new()
+
+    // Each stem has its own suffix sequence. Probe each candidate once per batch.
+    let base = dir.join(format!("{stem}-vidcord.{ext}"));
+    let next = next_suffix.entry(base.clone()).or_default();
+    loop {
+        let n = *next;
+        *next += 1;
+        if n == 0 {
+            if base.symlink_metadata().is_err() {
+                return base;
+            }
         } else {
-            format!("-{n}")
-        };
-        let path = dir.join(format!("{stem}-vidcord{suffix}.{ext}"));
-        if path.symlink_metadata().is_err() && reserved.insert(path.clone()) {
-            return path;
+            let path = dir.join(format!("{stem}-vidcord-{n}.{ext}"));
+            if path.symlink_metadata().is_err() {
+                return path;
+            }
         }
     }
-    unreachable!()
 }
 
 fn scan(
@@ -479,10 +492,13 @@ fn scan(
         if seen.len().is_multiple_of(128) && !progress(seen.len(), folders, files.len()) {
             break;
         }
-        if path.is_symlink() || !seen.insert(path.clone()) {
+        let Ok(meta) = path.symlink_metadata() else {
+            continue;
+        };
+        if meta.is_symlink() || !seen.insert(path.clone()) {
             continue;
         }
-        if path.is_dir() {
+        if meta.is_dir() {
             folders += 1;
             match path.read_dir() {
                 Ok(entries) => {
@@ -499,7 +515,7 @@ fn scan(
                 }
                 Err(_) => skipped += 1,
             }
-        } else if path.is_file()
+        } else if meta.is_file()
             && path
                 .extension()
                 .is_some_and(|ext| VIDEO.iter().any(|v| ext.eq_ignore_ascii_case(v)))
@@ -510,6 +526,19 @@ fn scan(
     files.reverse();
     (files, skipped, limited)
 }
+#[test]
+fn folder_scan_deduplicates_overlapping_selections() {
+    let root = tempfile::tempdir().unwrap();
+    let clip = root.path().join("clip.MP4");
+    std::fs::write(&clip, []).unwrap();
+    std::fs::write(root.path().join("other.txt"), []).unwrap();
+    let (paths, skipped, limited) =
+        scan(vec![clip.clone(), root.path().to_owned()], |_, _, _| true);
+    assert_eq!(paths, vec![clip]);
+    assert_eq!(skipped, 0);
+    assert!(!limited);
+}
+
 static ACTIVE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub fn import(handle: AppHandle, paths: Vec<PathBuf>, latest: bool) -> u64 {
     let generation = ffmpeg::start_probe_generation();
@@ -627,7 +656,7 @@ pub async fn export(
     mut cancel: tokio::sync::oneshot::Receiver<()>,
 ) -> Result<Vec<PathBuf>, String> {
     let items = tokio::task::spawn_blocking(move || {
-        let mut reserved = HashSet::new();
+        let mut reserved = HashMap::new();
         clips
             .into_iter()
             .map(|(id, mut c)| {
@@ -663,25 +692,7 @@ pub async fn export(
             .await
             .map(|s| vec![s.into()]);
         }
-        let payload = serde_json::to_value(compression::compress_batch(app, items).await?)
-            .map_err(|e| e.to_string())?;
-        if payload["cancelled"] == true {
-            return Err("Cancelled".into());
-        }
-        if payload["success"] != true
-            && !payload["results"]
-                .as_array()
-                .is_some_and(|rows| rows.iter().any(|row| row["success"] == true))
-        {
-            return Err(payload["message"].as_str().unwrap_or("Batch failed").into());
-        }
-        Ok(payload["results"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|v| v["success"] == true)
-            .filter_map(|v| v["output_path"].as_str().map(PathBuf::from))
-            .collect())
+        compression::compress_batch(app, items).await
     };
     tokio::pin!(encode);
     // Only this job owns the cancellation receiver. Keep the export future

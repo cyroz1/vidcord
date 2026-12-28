@@ -33,6 +33,7 @@ def run(binary, fixture):
         proc = subprocess.Popen([binary], env=env)
         samples = []
         graphs = {}
+        decoder_threads = {}
         parent = psutil.Process(proc.pid)
         try:
             while proc.poll() is None:
@@ -46,6 +47,9 @@ def run(binary, fixture):
                                 if child.pid not in graphs and child.name().lower() in ("ffmpeg.exe", "ffmpeg"):
                                     args = child.cmdline()
                                     if "-b:v" in args:
+                                        inputs = args[:args.index("-i")] if "-i" in args else []
+                                        if "-threads:v" in inputs:
+                                            decoder_threads[child.pid] = inputs[inputs.index("-threads:v") + 1]
                                         graphs[child.pid] = [args[args.index(k)+1] if k in args else "-" for k in ("-hwaccel", "-hwaccel_output_format", "-vf", "-c:v")]
                                 cpu = child.cpu_times()
                                 processes[child.pid] = (cpu.user + cpu.system, child.memory_info().rss)
@@ -98,6 +102,13 @@ def run(binary, fixture):
                          for r in rows if r[1] == "finished"]
             assert len(starts) == len(durations) == 3 and min(durations) > 0
             print("export_ms", durations)
+            # Last observed cumulative child CPU before exit. The 25 ms sample
+            # period can miss the final interval of each process.
+            print("encoder_cpu_seconds", [
+                max((group[pid][0] for _, group in samples if pid in group), default=0)
+                for pid in graphs
+            ])
+            print("decoder_threads", list(decoder_threads.values()))
         print("export graphs", list(graphs.values()))
         print("finished_ms", [float(r[2]) for r in rows if r[1] == "finished"])
         if env.get("VIDCORD_BENCH_EXPORT_ONLY"):

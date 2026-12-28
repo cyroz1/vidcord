@@ -62,13 +62,17 @@ impl Instance {
                     if let Ok((port, key)) = serde_json::from_slice::<(u16, [u8; 32])>(
                         &std::fs::read(&endpoint).unwrap_or_default(),
                     ) {
-                        if let Ok(mut stream) = TcpStream::connect_timeout(
+                        if let Ok(stream) = TcpStream::connect_timeout(
                             &(Ipv4Addr::LOCALHOST, port).into(),
                             Duration::from_millis(150),
                         ) {
                             stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-                            stream.write_all(&key)?;
-                            serde_json::to_writer(stream, &paths)?;
+                            // Keep the same authenticated wire format, but batch
+                            // JSON tokens into a single write for typical opens.
+                            let mut request = io::BufWriter::with_capacity(1024, stream);
+                            request.write_all(&key)?;
+                            serde_json::to_writer(&mut request, &paths)?;
+                            request.flush()?;
                             return Ok(None);
                         }
                     }
@@ -84,21 +88,26 @@ impl Instance {
             .fill(&mut key)
             .map_err(|_| io::ErrorKind::Other)?;
         let address = tempfile::NamedTempFile::new_in(folder)?;
-        serde_json::to_writer(&address, &(listener.local_addr()?.port(), key))?;
+        // Serialize the small rendezvous record in memory to avoid a file
+        // write per JSON token before the first window appears.
+        let record = serde_json::to_vec(&(listener.local_addr()?.port(), key))?;
+        address.as_file().write_all(&record)?;
         address.persist(endpoint)?;
         Ok(Some(Self(owner, listener, key)))
     }
     pub fn listen(self, app: AppHandle) {
         std::thread::spawn(move || {
             let Self(_lock, listener, key) = self;
-            for mut stream in listener.incoming().flatten() {
+            for stream in listener.incoming().flatten() {
                 let mut received = [0; 32];
                 if stream
                     .set_read_timeout(Some(Duration::from_secs(1)))
                     .is_err()
-                    || stream.read_exact(&mut received).is_err()
-                    || received != key
                 {
+                    continue;
+                }
+                let mut stream = io::BufReader::with_capacity(1024, stream);
+                if stream.read_exact(&mut received).is_err() || received != key {
                     continue;
                 }
                 if let Ok(paths) =

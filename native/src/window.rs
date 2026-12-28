@@ -29,17 +29,39 @@ struct View {
     renderer: EguiSoftwareRender,
     first: bool,
 }
+#[cfg(windows)]
+struct Startup {
+    ctx: Context,
+    worker: std::thread::JoinHandle<(Editor, egui::FontDefinitions)>,
+}
 struct App {
+    #[cfg(windows)]
+    startup: Option<Startup>,
     builder: ViewportBuilder,
     proxy: EventLoopProxy<Wake>,
     next: Option<Instant>,
     view: Option<View>,
 }
 pub fn run(builder: ViewportBuilder) {
+    // Overlap settings, font reads and Open With probing with Win32
+    // initialization. Window, renderer and style setup stay on the UI thread.
+    #[cfg(windows)]
+    let startup = {
+        let ctx = Context::default();
+        let worker_ctx = ctx.clone();
+        Some(Startup {
+            ctx,
+            worker: std::thread::spawn(move || {
+                (Editor::start(worker_ctx), crate::ui::load_fonts())
+            }),
+        })
+    };
     let events = EventLoop::<Wake>::with_user_event()
         .build()
         .expect("window event loop");
     let mut app = App {
+        #[cfg(windows)]
+        startup,
         builder,
         proxy: events.create_proxy(),
         next: None,
@@ -52,6 +74,9 @@ impl ApplicationHandler<Wake> for App {
         if self.view.is_some() {
             return;
         }
+        #[cfg(windows)]
+        let Startup { ctx, worker } = self.startup.take().expect("first resume");
+        #[cfg(not(windows))]
         let ctx = Context::default();
         let window = Arc::new(
             egui_winit::create_window(&ctx, el, &self.builder.clone().with_visible(false))
@@ -76,6 +101,13 @@ impl ApplicationHandler<Wake> for App {
         });
         #[cfg(windows)]
         crate::desktop::set_window(&window);
+        #[cfg(windows)]
+        let editor = {
+            let (editor, fonts) = worker.join().expect("editor initialization");
+            editor.attach(fonts);
+            editor
+        };
+        #[cfg(not(windows))]
         let editor = Editor::new(ctx);
         self.view = Some(View {
             state,

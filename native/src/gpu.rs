@@ -12,6 +12,21 @@ const GPU_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(6);
 const DISCOVERY_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const MAX_DISCOVERY_OUTPUT_BYTES: u64 = 8 * 1024 * 1024;
 
+// Avoid optional decoder allocations when Windows is short of physical
+// memory. A failed query also retains the original on-demand/GPU path.
+#[cfg(windows)]
+pub(crate) fn decode_headroom() -> bool {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut status = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: a correctly sized, writable MEMORYSTATUSEX lives through the call.
+    unsafe {
+        GlobalMemoryStatusEx(&mut status) != 0 && status.ullAvailPhys >= 2 * 1024 * 1024 * 1024
+    }
+}
+
 struct CaptureFile {
     path: std::path::PathBuf,
     file: Option<File>,

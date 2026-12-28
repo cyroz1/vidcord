@@ -7,9 +7,12 @@ use crate::{
 use egui::{Context, ViewportCommand};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     path::PathBuf,
-    sync::mpsc::{self, Receiver},
+    sync::{
+        mpsc::{self, Receiver},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 
@@ -254,9 +257,9 @@ pub struct Editor {
     pub resume_seek: bool,
     pub active_end: bool,
     pub prefs: Preferences,
-    saved: Preferences,
+    saved: Arc<Preferences>,
     save_thread: Option<std::thread::JoinHandle<()>>,
-    save_tx: Option<mpsc::Sender<Preferences>>,
+    save_tx: Option<mpsc::Sender<Arc<Preferences>>>,
     pub clips: Vec<Clip>,
     pub index: usize,
     pub mode: usize,
@@ -292,7 +295,7 @@ pub struct Editor {
     pub all_encoders: bool,
     pasted: Vec<tempfile::NamedTempFile>,
     pub clipboard: Option<arboard::Clipboard>,
-    pending_rows: Vec<usize>,
+    pending_rows: VecDeque<usize>,
     sizes: Option<(u64, u64)>,
     pub staging: Option<tempfile::TempDir>,
     #[cfg(feature = "e2e")]
@@ -313,17 +316,22 @@ fn discover(handle: AppHandle) {
     ));
 }
 impl Editor {
+    #[cfg(any(test, not(windows), feature = "glow"))]
     pub fn new(ctx: Context) -> Self {
-        crate::ui::setup(&ctx);
+        let editor = Self::start(ctx);
+        editor.attach(crate::ui::load_fonts());
+        editor
+    }
+
+    pub(crate) fn start(ctx: Context) -> Self {
         let (tx, rx) = mpsc::channel();
-        let app = AppHandle(tx, ctx.clone());
+        let app = AppHandle(tx, ctx);
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .unwrap();
-        let handle = app.clone();
-        runtime.spawn_blocking(move || discover(handle));
+
         #[cfg(target_os = "macos")]
         if !cfg!(test) {
             crate::macos::attach(app.clone())
@@ -332,27 +340,13 @@ impl Editor {
             instance.listen(app.clone());
         }
         let prefs = Preferences::load();
-        let (save_tx, save_rx) = mpsc::channel::<Preferences>();
-        let save_thread = Preferences::path().map(|_| {
-            std::thread::spawn(move || {
-                while let Ok(mut latest) = save_rx.recv() {
-                    while let Ok(next) = save_rx.recv_timeout(Duration::from_millis(350)) {
-                        latest = next
-                    }
-                    if let Err(e) = latest.save() {
-                        crate::log::vidcord_log(&format!("Settings save failed: {e}"))
-                    }
-                }
-            })
-        });
         let mut editor = Self {
-            save_tx: save_thread.as_ref().map(|_| save_tx),
-            save_thread,
+            save_tx: None,
+            save_thread: None,
             app,
             rx,
             runtime,
-            notifications: (!cfg!(any(test, feature = "e2e")))
-                .then(|| crate::desktop::notifications(ctx.clone())),
+            notifications: None,
             pending_open: vec![],
             task_progress: None,
             installing: false,
@@ -368,7 +362,7 @@ impl Editor {
             resume_seek: false,
             active_end: false,
             mode: prefs.current.mode,
-            saved: prefs.clone(),
+            saved: Arc::new(prefs.clone()),
             prefs,
             clips: vec![],
             index: 0,
@@ -405,7 +399,7 @@ impl Editor {
             all_encoders: false,
             pasted: vec![],
             clipboard: None,
-            pending_rows: vec![],
+            pending_rows: VecDeque::new(),
             sizes: None,
             staging: None,
             #[cfg(feature = "e2e")]
@@ -426,6 +420,11 @@ impl Editor {
             editor.load(paths, false)
         }
         editor
+    }
+    pub(crate) fn attach(&self, fonts: egui::FontDefinitions) {
+        crate::ui::setup(&self.app.1, fonts);
+        let handle = self.app.clone();
+        self.runtime.spawn_blocking(move || discover(handle));
     }
     pub fn check_tools(&mut self, folder: Option<PathBuf>) {
         if self.installing || self.busy || self.importing {
@@ -472,12 +471,14 @@ impl Editor {
     }
     pub fn message(&mut self, text: impl Into<String>) {
         let text = text.into();
-        if let Some(sender) = &self.notifications {
-            if !self.app.1.input(|i| i.focused)
-                && !(text.starts_with("Saved ") && self.prefs.current.action == 2)
-            {
-                let _ = sender.send(text.clone());
-            }
+        if !cfg!(any(test, feature = "e2e"))
+            && !self.app.1.input(|i| i.focused)
+            && !(text.starts_with("Saved ") && self.prefs.current.action == 2)
+        {
+            let sender = self
+                .notifications
+                .get_or_insert_with(|| crate::desktop::notifications(self.app.1.clone()));
+            let _ = sender.send(text.clone());
         }
         self.notice = Some((text, Instant::now()));
         let ctx = self.app.1.clone();
@@ -891,12 +892,26 @@ impl Editor {
         });
     }
     pub fn autosave(&mut self) {
-        if let Some(tx) = &self.save_tx {
-            if self.saved != self.prefs {
-                self.saved = self.prefs.clone();
-                let _ = tx.send(self.saved.clone());
-            }
+        if cfg!(any(test, feature = "e2e")) || *self.saved == self.prefs {
+            return;
         }
+        // Share the snapshot with the writer and start it only on the first edit.
+        let tx = self.save_tx.get_or_insert_with(|| {
+            let (tx, save_rx) = mpsc::channel::<Arc<Preferences>>();
+            self.save_thread = Some(std::thread::spawn(move || {
+                while let Ok(mut latest) = save_rx.recv() {
+                    while let Ok(next) = save_rx.recv_timeout(Duration::from_millis(350)) {
+                        latest = next
+                    }
+                    if let Err(e) = latest.save() {
+                        crate::log::vidcord_log(&format!("Settings save failed: {e}"))
+                    }
+                }
+            }));
+            tx
+        });
+        self.saved = Arc::new(self.prefs.clone());
+        let _ = tx.send(self.saved.clone());
     }
     pub fn tick(&mut self) {
         while let Ok(event) = self.rx.try_recv() {
@@ -1004,24 +1019,39 @@ impl Editor {
                     }
                 }
                 Event::Encoders(items, auto, missing) => {
+                    #[cfg(windows)]
+                    if !cfg!(test)
+                        && !missing
+                        && !self.importing
+                        && self.clips.is_empty()
+                        && self.mode != 4
+                    {
+                        self.preview.standby(&self.app.1);
+                    }
                     if missing {
                         self.panel = "FFmpeg setup".into();
                     }
                     self.encoders = items;
                     self.auto = auto
                 }
-                Event::Imported(id, items, msg) if id == self.generation => {
+                Event::Imported(id, mut items, msg) if id == self.generation => {
                     self.importing = false;
                     if !items.is_empty() {
                         if self.mode != 4 {
                             self.clips.clear()
                         }
+                        // The import worker already deduplicates each scan. Only
+                        // compare new paths with the pre-existing batch.
+                        if !self.clips.is_empty() {
+                            let existing: std::collections::HashSet<_> =
+                                self.clips.iter().map(|c| c.path.as_path()).collect();
+                            items.retain(|(path, _)| !existing.contains(path.as_path()));
+                        }
+                        self.clips.reserve(items.len());
                         for (path, data) in items {
-                            if !self.clips.iter().any(|c| c.path == path) {
-                                let mut c = Clip::new(path, data);
-                                c.pasted = self.pasted.iter().any(|f| f.path() == c.path);
-                                self.clips.push(c)
-                            }
+                            let mut c = Clip::new(path, data);
+                            c.pasted = self.pasted.iter().any(|f| f.path() == c.path);
+                            self.clips.push(c)
                         }
                         if self.clips.len() > 1 {
                             self.mode = 4
@@ -1058,20 +1088,20 @@ impl Editor {
                 Event::BatchDone(payload) => {
                     // Results are in the same order as the returned output paths.
                     self.pending_rows.clear();
-                    for row in payload["results"].as_array().into_iter().flatten() {
-                        if let Some(id) = row["id"].as_u64().map(|id| id as usize) {
-                            let c = &mut self.clips[id];
-                            c.batch_result(row);
-                            if c.phase == "completed" && self.staging.is_some() {
-                                c.phase = "Saving".into();
-                                self.pending_rows.push(id);
-                            }
+                    for row in payload {
+                        let c = &mut self.clips[row.id];
+                        c.batch_result(row.success, row.cancelled, row.message);
+                        if row.success && self.staging.is_some() {
+                            c.phase = "Saving".into();
+                            self.pending_rows.push_back(row.id);
                         }
                     }
                 }
                 Event::SavedRow(id) => {
                     self.clips[id].phase = "completed".into();
-                    self.pending_rows.retain(|i| *i != id);
+                    // The single publisher sends successful rows in save order.
+                    let expected = self.pending_rows.pop_front();
+                    debug_assert_eq!(expected, Some(id));
                 }
                 Event::Progress(p) => {
                     if let Some(c) = p["item_id"]

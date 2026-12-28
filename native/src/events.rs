@@ -18,7 +18,7 @@ pub enum Event {
     Imported(u64, Vec<(PathBuf, Arc<Value>)>, String),
     Keys(u64, Result<Arc<Value>, String>),
     Progress(Value),
-    BatchDone(Value),
+    BatchDone(Vec<crate::compression::BatchItemResult>),
     SavedRow(usize),
     Sizes(u64, u64),
     Published(Result<Vec<PathBuf>, String>),
@@ -39,9 +39,7 @@ impl AppHandle {
         name: &str,
         payload: impl serde::Serialize,
     ) -> Result<(), serde_json::Error> {
-        if name == "batch-done" {
-            self.send(Event::BatchDone(serde_json::to_value(payload)?))
-        } else if name == "compress-done" {
+        if name == "compress-done" {
             let result = serde_json::to_value(payload)?;
             if let (Some(input), Some(output)) = (
                 result["input_size_bytes"].as_u64(),

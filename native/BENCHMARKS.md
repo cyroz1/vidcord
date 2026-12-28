@@ -1,3 +1,173 @@
+## Windows follow-up — forwarded opens, exact seeks and AMF exports
+
+This pass compares the 8.0 working tree from the previous section of work
+(documented below) with the bounded device warmup, smaller decoder pool and
+four-thread H.264 decode path. Both builds ran on a Ryzen 7 7800X3D and
+Radeon RX 7900 GRE with FFmpeg 9.1. Each input was a 24-second 30 fps
+H.264/AAC MP4. Numbers are medians except where marked p95 (nearest rank).
+
+| Measurement | Samples per build | Before | After |
+| --- | ---: | ---: | ---: |
+| Running editor Open With, 1080p | 25 | 101.68 ms | 66.38 ms |
+| Running editor Open With, 1080p p95 | 25 | 104.05 ms | 70.44 ms |
+| Running editor Open With, 4K | 25 | 127.07 ms | 89.64 ms |
+| Running editor Open With, 4K p95 | 25 | 131.85 ms | 93.39 ms |
+| Exact scrub, 1080p | 60 | 39.42 ms | 34.17 ms |
+| Exact scrub, 1080p p95 | 60 | 80.16 ms | 65.90 ms |
+| Exact scrub, 4K | 60 | 77.16 ms | 77.23 ms |
+| Exact scrub, 4K p95 | 60 | 160.36 ms | 159.94 ms |
+| 1080p to 1080p | 3 | 2.274 s | 1.527 s |
+| 4K to 4K | 3 | 6.022 s | 4.348 s |
+| 1080p to 480p | 3 | 1.620 s | 1.620 s |
+| 4K to 480p | 3 | 2.727 s | 2.741 s |
+
+Open With trials alternated launch order, forwarding a path from a second
+process 1.25 seconds after starting an empty editor. Timing ends at the first
+successful presentation with a preview texture. A ready device can serve one
+import for up to 15 seconds after tool discovery. Waiting raised median
+working set from 35.4 to 54.6 MiB. One 1080p check after 18 seconds measured
+35.0 vs 40.0 MiB and 107.9 vs 96.4 ms. That check verifies fallback only.
+Do not extrapolate the warm p95 to long-idle windows or cold launches.
+
+Exact scrubbing measured UI receipt of the requested frame across three fresh
+sessions of 20 jumps. The smaller pool helped 1080p. The existing UHD limit
+still applies and 4K timing was essentially flat. Hardware tests compared
+21 preview frames per resolution against continuous decoding pixel for pixel.
+
+Source-resolution exports finished 32.8% sooner at 1080p and 27.8% sooner at
+4K. On Windows the single-file path can decode 8-bit 4:2:0 H.264 on four CPU
+threads while AMF encodes H.264. It requires at least 12 logical CPUs up to
+1080p or 16 up to UHD. Scaling and batch jobs keep their original paths.
+The paired tests preceded the final low-memory guard. With less than 2 GiB
+available physical RAM or a failed memory query both optimizations are skipped.
+
+| Unscaled export resource cost | Before | After |
+| --- | ---: | ---: |
+| 1080p FFmpeg CPU seconds | 0.61 | 3.19 |
+| 4K FFmpeg CPU seconds | 0.97 | 11.47 |
+| 1080p peak process-tree working set | 168 MiB | 242 MiB |
+| 4K peak process-tree working set | 195 MiB | 581 MiB |
+
+The release e2e harness measured export through save, excluding import, and
+sampled the process tree every 25 ms. CPU time uses the last observed FFmpeg
+sample. All 24 exports contained audio and 720 video frames. Each of the four
+profiles had one SHA-256 digest across all six outputs. These results apply
+to this hardware, driver and footage. Small timing differences such as the
+0.5% increase for 4K to 480p need more trials to establish a trend.
+
+## Windows startup, Open With, exact seeking and export
+
+This comparison starts from the 8.0 working tree **after** the cache and batch
+changes documented below. The same Ryzen 7 7800X3D and Radeon RX 7900 GRE ran
+both builds with FFmpeg 9.1. Each input was a 24-second, 30 fps H.264/AAC MP4.
+All times are medians unless labeled otherwise.
+
+| Measurement | Samples per build | Before | After |
+| --- | ---: | ---: | ---: |
+| First launch of newly built executable | 1 | 210.96 ms | 209.01 ms |
+| Empty window, fresh process including first launch | 7 | 47.56 ms | 47.22 ms |
+| Open With, fresh process, 1080p | 7 | 133.11 ms | 128.95 ms |
+| Open With, fresh process, 4K | 7 | 171.76 ms | 145.37 ms |
+| Open With, running editor, 1080p | 20 | 100.34 ms | 99.74 ms |
+| Open With, running editor, 4K | 7 | 132.05 ms | 131.44 ms |
+| Exact scrub, 1080p | 60 | 39.24 ms | 39.24 ms |
+| Exact scrub, 1080p, p95 | 60 | 79.63 ms | 79.49 ms |
+| Exact scrub, 4K | 60 | 79.96 ms | 77.30 ms |
+| Exact scrub, 4K, p95 | 60 | 161.92 ms | 160.24 ms |
+| 1080p to 480p | 3 | 1.610 s | 1.612 s |
+| 1080p to 1080p | 3 | 2.262 s | 2.265 s |
+| 4K to 480p | 3 | 2.716 s | 2.720 s |
+| 4K to 4K | 3 | 6.000 s | 5.998 s |
+
+The clearest change was a 15.4% shorter wait for 4K Open With from a fresh
+process. Empty startup and export speed were effectively flat. The running
+editor's 1080p median varied between rounds. After 13 additional paired trials
+the pooled median was nearly unchanged, but p95 rose from 107.70 to 114.35 ms.
+Small sample sizes and changing GPU load limit conclusions about slow outliers.
+
+Launch trials alternated release builds with a temporary timestamp immediately
+after successful buffer presentation. Timing started before process creation.
+File opens passed the path on the command line and waited for presentation with
+a preview texture. The running-editor test timed a second process forwarding
+the path to an idle window. These measurements exclude Explorer menu time and
+monitor scanout. Windows file caches remained enabled throughout. The first
+launch is a single observation per executable, with no reboot or cache purge.
+
+The release e2e harness ran three fresh sessions of 20 immediate drags per
+input and build, alternating build order. Only the first seek began with a
+fresh session cache. Exact latency ends when the UI receives the requested
+frame. The p95 uses nearest rank across all 60 timings. Separate hardware
+tests compared the initial preview and 20 seeks per clip pixel for pixel at
+540 × 304 against continuous decoding. All matched.
+
+Export time starts after metadata is ready and ends at save completion.
+Each pair of builds used the same FFmpeg AMF graph, bitrate settings and
+audio handling. All 24 files passed the stream and 720-frame checks.
+The six MP4s for each input/output pair matched byte for byte by SHA-256.
+This verifies equivalence to the previous encode for these clips.
+
+## Native 8.0 before and after the cache and batch changes
+
+Compared the 8.0 working tree against `043e287` on Windows with a Ryzen 7 7800X3D,
+Radeon RX 7900 GRE and FFmpeg 9.1. The source was a 24-second, 1920 × 1080,
+30 fps H.264/AAC clip. The table shows medians unless specified otherwise.
+The strongest gains were lower playback memory and quicker initial drag feedback.
+Exact frame latency and export throughput were effectively unchanged.
+Builds ran in separate sessions, so small timing differences may reflect system load.
+
+| Measurement | Samples per build | Before | After |
+| --- | ---: | ---: | ---: |
+| First launch of a new executable to window presentation | 1 | 191.08 ms | 195.29 ms |
+| Fresh process to window presentation, including first launch | 10 | 43.45 ms | 43.43 ms |
+| Fresh process opened with a file to first preview presentation | 10 | 118.88 ms | 121.03 ms |
+| Import to metadata ready | 9 | 39.01 ms | 38.50 ms |
+| Import to first preview texture | 6 | 98.98 ms | 92.98 ms |
+| Play to first texture | 3 | 3.76 ms | 3.77 ms |
+| Immediate drag to feedback | 60 | 5.03 ms | 4.44 ms |
+| Immediate drag to exact frame | 60 | 38.26 ms | 38.30 ms |
+| Immediate drag to exact frame, p95 | 60 | 75.68 ms | 75.99 ms |
+| Repeated seeks | 60 | 1.40 ms | 1.32 ms |
+| Varied seeks after playback | 60 | 0.86 ms | 0.84 ms |
+| Short forward seeks | 60 | 0.85 ms | 0.84 ms |
+| Drag feedback after playback | 60 | 0.82 ms | 0.83 ms |
+| Playback CPU, whole machine | 7 | 0.514% | 0.488% |
+| Playback working set | 7 | 127.5 MiB | 118.5 MiB |
+| Peak playback working set | 7 | 138.2 MiB | 121.9 MiB |
+| Export through save, excluding import | 9 | 1.598 s | 1.600 s |
+
+Each startup trial launched a fresh process. Both production
+builds had the same temporary timestamp marker immediately after the first successful
+surface presentation. File launches waited for the first presentation with a preview
+texture. Windows file caching stayed enabled. These timings exclude monitor scanout.
+
+For each build, three full `bench.py` runs and three `VIDCORD_BENCH_COLD=1` runs used
+release binaries with the e2e feature. Each immediate-drag run starts on the first
+preview and visits 20 positions. Later jumps can reuse earlier decoded frames.
+Seek timing ends at the UI texture update. The p95 uses the nearest rank.
+Metadata timing uses the interval from load to export readiness on separate file
+copies. Preview timing uses the initial import of each session.
+
+Four additional playback runs per build used the same harness and closed after
+the eight-second playback interval. CPU includes child processes and is normalized
+across 16 logical processors. Memory is the combined working set sampled every 25 ms
+and excludes dedicated GPU memory. The peak row reports the median of per-run maxima.
+The highest sampled playback peaks were 138.9 MiB before and 140.7 MiB after.
+Playback CPU ranged from 0.428% to 0.597% before and 0.466% to 0.661% after.
+The median fell slightly, with considerable overlap between runs. The median
+CPU during post-import indexing rose from 2.35% to 2.48%. During the scrub
+sequence it rose from 0.19% to 0.23%.
+The benchmark decodes audio with the device clock and silences the output.
+
+All 18 exports used AMF decode, scaling and H.264 encoding at 854 × 480.
+FFprobe found audio and 720 video frames in each file. Every MP4 had the same SHA-256
+digest, `50c5e621bedd101ff011bdae265c82be741398c62dbfc5a947c72dd441314d4c`.
+The GPU queue depth stayed at four. Varying it from two to sixteen in separate FFmpeg
+trials produced no meaningful speedup.
+
+Separate filesystem tests over six runs reduced the median scan for 2,000 empty
+MP4 entries from 84 to 29.5 ms and naming 200 same-stem outputs from 137 to 1.43 ms.
+These isolate directory traversal and name selection. They exclude probing and encoding.
+
 # Windows comparison with Tauri 8.0
 
 **The persistent decoder reduced native playback CPU by 48% and cut median

@@ -636,6 +636,8 @@ pub struct CompressOptions {
     pub scale_filter: Option<String>,
     pub source_width: Option<u32>,
     pub source_height: Option<u32>,
+    #[cfg(any(windows, test))]
+    pub source_codec: Option<String>,
     pub source_pix_fmt: Option<String>,
     pub source_color_transfer: Option<String>,
     pub vaapi_device: Option<String>,
@@ -652,24 +654,12 @@ pub struct BatchCompressItem {
     pub opts: CompressOptions,
 }
 
-#[derive(Clone, serde::Serialize)]
 pub struct BatchItemResult {
-    id: usize,
-    input_path: String,
-    success: bool,
-    cancelled: bool,
-    message: String,
+    pub id: usize,
+    pub success: bool,
+    pub cancelled: bool,
+    pub message: String,
     output_path: Option<String>,
-    input_size_bytes: Option<u64>,
-    output_size_bytes: Option<u64>,
-}
-
-#[derive(serde::Serialize)]
-pub struct BatchDonePayload {
-    success: bool,
-    cancelled: bool,
-    message: String,
-    results: Vec<BatchItemResult>,
 }
 
 struct BatchProgressState {
@@ -1660,6 +1650,26 @@ fn device_graph(opts: &CompressOptions, encoder: &str) -> Option<DeviceGraph> {
     Some(DeviceGraph { device, filter })
 }
 
+// For unscaled AVC, decoding and encoding can compete for the same
+// hardware engine. Keep the AMF encoder and split work on larger CPUs.
+// Never change a scaler, color conversion, batch budget or software retry.
+#[cfg(any(windows, test))]
+fn split_avc_decode(opts: &CompressOptions, encoder: &str, cores: usize) -> Option<u32> {
+    if encoder != "h264_amf"
+        || opts.source_codec.as_deref() != Some("h264")
+        || opts.source_pix_fmt.as_deref() != Some("yuv420p")
+        || opts.scale_filter.is_some()
+        || cores < 12
+    {
+        return None;
+    }
+    match (opts.source_width?, opts.source_height?) {
+        (1..=1920, 1..=1080) => Some(4),
+        (1..=3840, 1..=2160) if cores >= 16 => Some(4),
+        _ => None,
+    }
+}
+
 fn resident_export(opts: &CompressOptions, encoder: &str) -> Option<DeviceGraph> {
     if std::env::var_os("VIDCORD_SOFTWARE_EXPORT").is_none() {
         device_graph(opts, encoder)
@@ -2115,8 +2125,6 @@ fn discard_cancelled_batch_outputs(results: &mut [BatchItemResult]) {
         }
         result.success = false;
         result.cancelled = true;
-        result.input_size_bytes = None;
-        result.output_size_bytes = None;
         result.message = "Discarded because batch processing was cancelled.".to_string();
     }
 }
@@ -2479,12 +2487,32 @@ async fn run_ffmpeg_pass(
         if g.device == "amf" {
             cmd_args.extend(["-filter_threads".into(), "1".into()]);
         }
-        cmd_args.extend([
-            "-hwaccel".into(),
-            g.device.into(),
-            "-hwaccel_output_format".into(),
-            g.device.into(),
-        ]);
+        #[cfg(not(windows))]
+        let decode_threads: Option<u32> = None;
+        #[cfg(windows)]
+        let decode_threads = if g.device == "amf"
+            && g.filter.is_none()
+            && context.batch.is_none()
+            && crate::gpu::decode_headroom()
+        {
+            split_avc_decode(
+                opts,
+                &attempt.encoder,
+                std::thread::available_parallelism().map_or(1, usize::from),
+            )
+        } else {
+            None
+        };
+        if let Some(threads) = decode_threads {
+            cmd_args.extend(["-threads:v".into(), threads.to_string()]);
+        } else {
+            cmd_args.extend([
+                "-hwaccel".into(),
+                g.device.into(),
+                "-hwaccel_output_format".into(),
+                g.device.into(),
+            ]);
+        }
         if g.device == "vaapi" {
             cmd_args.extend(["-hwaccel_device".into(), "va".into()]);
         }
@@ -2744,7 +2772,11 @@ async fn run_ffmpeg_pass(
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
+        use windows_sys::Win32::System::Threading::{
+            BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW,
+        };
+        // Apply the same priority at creation, without reopening the child by PID.
+        cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
     }
 
     let mut child = cmd.spawn().map_err(|e| {
@@ -2757,6 +2789,7 @@ async fn run_ffmpeg_pass(
     })?;
 
     let pid = child.id();
+    #[cfg(unix)]
     lower_compression_process_priority(pid);
     let registered = {
         let mut state = compression_state()
@@ -2999,28 +3032,6 @@ fn lower_compression_process_priority(pid: u32) {
             "Could not lower FFmpeg process priority: {}",
             std::io::Error::last_os_error()
         ));
-    }
-}
-
-#[cfg(windows)]
-fn lower_compression_process_priority(pid: u32) {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS,
-        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION,
-    };
-
-    unsafe {
-        let process = OpenProcess(
-            PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION,
-            0,
-            pid,
-        );
-        if process.is_null() {
-            return;
-        }
-        let _ = SetPriorityClass(process, BELOW_NORMAL_PRIORITY_CLASS);
-        CloseHandle(process);
     }
 }
 
@@ -3332,8 +3343,6 @@ fn batch_encode_threads(serial_mode: bool) -> Option<u32> {
 
 struct BatchEncodedOutput {
     output_path: String,
-    input_size_bytes: Option<u64>,
-    output_size_bytes: u64,
     message: String,
 }
 
@@ -3345,15 +3354,6 @@ async fn run_batch_item(
     encode_threads: Option<u32>,
 ) -> Result<BatchEncodedOutput, String> {
     let target_bytes = target_size_bytes(opts.target_size_mb)?;
-    let input_path = opts.input_path.clone();
-    let input_size_bytes = tokio::task::spawn_blocking(move || {
-        std::fs::metadata(input_path)
-            .ok()
-            .map(|metadata| metadata.len())
-    })
-    .await
-    .unwrap_or(None);
-
     let reservation_path = opts.output_path.clone();
     let mut output_reservation =
         tokio::task::spawn_blocking(move || OutputReservation::create(reservation_path))
@@ -3528,9 +3528,9 @@ async fn run_batch_item(
         } else {
             None
         };
-        let mut attempt_opts = opts.clone();
+        let mut attempt_opts = std::borrow::Cow::Borrowed(&opts);
         if let Some(output) = &candidate_output {
-            attempt_opts.output_path = output.as_string();
+            attempt_opts.to_mut().output_path = output.as_string();
         }
 
         emit_batch_progress(
@@ -3668,8 +3668,6 @@ async fn run_batch_item(
                 output_reservation.commit();
                 return Ok(BatchEncodedOutput {
                     output_path: opts.output_path,
-                    input_size_bytes,
-                    output_size_bytes: output_size,
                     message: format!("Compressed to {}.", format_size_mb(output_size)),
                 });
             };
@@ -3748,8 +3746,6 @@ async fn run_batch_item(
         output_reservation.commit();
         return Ok(BatchEncodedOutput {
             output_path: opts.output_path,
-            input_size_bytes,
-            output_size_bytes,
             message: format!("Compressed to {}.", format_size_mb(output_size_bytes)),
         });
     }
@@ -3769,7 +3765,7 @@ async fn run_batch_item(
 pub async fn compress_batch(
     app: AppHandle,
     items: Vec<BatchCompressItem>,
-) -> Result<BatchDonePayload, String> {
+) -> Result<Vec<PathBuf>, String> {
     if items.is_empty() {
         return Err("Batch mode requires at least one video.".to_string());
     }
@@ -3790,11 +3786,11 @@ pub async fn compress_batch(
     }
     let tracker = Arc::new(Mutex::new(tracker_state));
     let mut workers = tokio::task::JoinSet::new();
-    let mut next_index = 0usize;
+    let mut pending = items.into_iter();
     let mut active_count = 0usize;
     let mut serial_mode = false;
     let mut cancellation_requested = false;
-    let mut results = Vec::with_capacity(items.len());
+    let mut results = Vec::with_capacity(pending.len());
 
     loop {
         if tracker
@@ -3808,11 +3804,11 @@ pub async fn compress_batch(
             cancellation_requested = true;
         }
 
-        while next_index < items.len()
+        while !pending.as_slice().is_empty()
             && !cancellation_requested
             && batch_can_launch(serial_mode, active_count)
         {
-            let item = items[next_index].clone();
+            let item = pending.next().unwrap();
             let context = BatchProgressContext {
                 item_id: item.id,
                 tracker: Arc::clone(&tracker),
@@ -3835,24 +3831,18 @@ pub async fn compress_batch(
             // behind it) shares the machine, so its software encodes get an
             // explicit thread budget; an item that will run alone keeps
             // FFmpeg's default. See `batch_encode_threads`.
-            let encode_threads = if active_count > 0 || next_index + 1 < items.len() {
+            let encode_threads = if active_count > 0 || !pending.as_slice().is_empty() {
                 batch_encode_threads(serial_mode)
             } else {
                 None
             };
             let app_for_worker = app.clone();
             workers.spawn(async move {
-                let result = run_batch_item(
-                    &app_for_worker,
-                    item.opts.clone(),
-                    context,
-                    job_id,
-                    encode_threads,
-                )
-                .await;
-                (item, result)
+                let result =
+                    run_batch_item(&app_for_worker, item.opts, context, job_id, encode_threads)
+                        .await;
+                (item.id, result)
             });
-            next_index += 1;
             active_count += 1;
         }
 
@@ -3864,13 +3854,13 @@ pub async fn compress_batch(
             break;
         };
         active_count = active_count.saturating_sub(1);
-        let (item, result) = joined.map_err(|error| format!("Batch worker failed: {error}"))?;
+        let (id, result) = joined.map_err(|error| format!("Batch worker failed: {error}"))?;
         match result {
             Ok(output) => {
                 emit_batch_progress(
                     &app,
                     &BatchProgressContext {
-                        item_id: item.id,
+                        item_id: id,
                         tracker: Arc::clone(&tracker),
                     },
                     BatchProgressUpdate {
@@ -3885,14 +3875,11 @@ pub async fn compress_batch(
                     },
                 );
                 results.push(BatchItemResult {
-                    id: item.id,
-                    input_path: item.opts.input_path,
+                    id,
                     success: true,
                     cancelled: false,
                     message: output.message,
                     output_path: Some(output.output_path),
-                    input_size_bytes: output.input_size_bytes,
-                    output_size_bytes: Some(output.output_size_bytes),
                 });
             }
             Err(error) => {
@@ -3906,7 +3893,7 @@ pub async fn compress_batch(
                 emit_batch_progress(
                     &app,
                     &BatchProgressContext {
-                        item_id: item.id,
+                        item_id: id,
                         tracker: Arc::clone(&tracker),
                     },
                     BatchProgressUpdate {
@@ -3921,43 +3908,37 @@ pub async fn compress_batch(
                     },
                 );
                 results.push(BatchItemResult {
-                    id: item.id,
-                    input_path: item.opts.input_path,
+                    id,
                     success: false,
                     cancelled,
                     message: error,
                     output_path: None,
-                    input_size_bytes: None,
-                    output_size_bytes: None,
                 });
             }
         }
     }
 
     while let Some(joined) = workers.join_next().await {
-        let (item, result) = joined.map_err(|error| format!("Batch worker failed: {error}"))?;
+        let (id, result) = joined.map_err(|error| format!("Batch worker failed: {error}"))?;
         let message = result
             .err()
             .unwrap_or_else(|| "Batch worker completed after cancellation.".to_string());
         results.push(BatchItemResult {
-            id: item.id,
-            input_path: item.opts.input_path,
+            id,
             success: false,
             cancelled: true,
             message,
             output_path: None,
-            input_size_bytes: None,
-            output_size_bytes: None,
         });
     }
 
-    while next_index < items.len() {
-        let item = &items[next_index];
+    for item in pending {
+        let id = item.id;
         let message = "Skipped because batch processing was cancelled.".to_string();
         emit_batch_progress(
             &app,
             &BatchProgressContext {
-                item_id: item.id,
+                item_id: id,
                 tracker: Arc::clone(&tracker),
             },
             BatchProgressUpdate {
@@ -3972,16 +3953,12 @@ pub async fn compress_batch(
             },
         );
         results.push(BatchItemResult {
-            id: item.id,
-            input_path: item.opts.input_path.clone(),
+            id,
             success: false,
             cancelled: true,
             message,
             output_path: None,
-            input_size_bytes: None,
-            output_size_bytes: None,
         });
-        next_index += 1;
     }
 
     results.sort_by_key(|result| result.id);
@@ -3990,20 +3967,22 @@ pub async fn compress_batch(
         discard_cancelled_batch_outputs(&mut results);
     }
     let succeeded = results.iter().filter(|result| result.success).count();
-    let failed = results.len().saturating_sub(succeeded);
-    let message = if cancelled {
-        format!("Batch cancelled: {succeeded} succeeded, {failed} skipped or failed.")
+    // Move the paths to the completion handler and the ordered rows to
+    // the UI. Neither needs a serialized copy of the entire batch.
+    let paths = results
+        .iter_mut()
+        .filter(|r| r.success)
+        .filter_map(|r| r.output_path.take().map(PathBuf::from))
+        .collect();
+    let total = results.len();
+    app.send(crate::events::Event::BatchDone(results));
+    if cancelled {
+        Err("Cancelled".into())
+    } else if succeeded == 0 {
+        Err(format!("Batch complete: 0 succeeded, {total} failed."))
     } else {
-        format!("Batch complete: {succeeded} succeeded, {failed} failed.")
-    };
-    let payload = BatchDonePayload {
-        success: !cancelled && failed == 0,
-        cancelled,
-        message,
-        results,
-    };
-    let _ = app.emit("batch-done", &payload);
-    Ok(payload)
+        Ok(paths)
+    }
 }
 
 pub async fn compress_video(app: AppHandle, opts: CompressOptions) -> Result<String, String> {
@@ -4080,23 +4059,21 @@ pub async fn compress_video(app: AppHandle, opts: CompressOptions) -> Result<Str
     let job_id = begin_compression_job()?;
     let _job_guard = CompressionJobGuard(job_id);
     let input_path = opts.input_path.clone();
-    let input_size_bytes = tokio::task::spawn_blocking(move || {
-        std::fs::metadata(input_path)
-            .ok()
-            .map(|metadata| metadata.len())
-    })
-    .await
-    .unwrap_or(None);
 
     // resolve_output_path is advisory; atomically reserve the selected name
     // before FFmpeg's `-y` can touch it. The reservation remains owned across
     // adaptive retries, so another process cannot claim a retry gap. Begin the
     // owned job first so an immediate Cancel cannot race this async reservation.
     let reservation_path = opts.output_path.clone();
-    let mut output_reservation =
-        tokio::task::spawn_blocking(move || OutputReservation::create(reservation_path))
-            .await
-            .map_err(|error| error.to_string())??;
+    let (input_size_bytes, reservation) = tokio::task::spawn_blocking(move || {
+        let size = std::fs::metadata(input_path)
+            .ok()
+            .map(|metadata| metadata.len());
+        (size, OutputReservation::create(reservation_path))
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    let mut output_reservation = reservation?;
     let total_attempts = max_adaptive_attempts(&opts, target_bytes.is_some());
     let mut smallest_oversize_bytes: Option<u64> = None;
     let mut attempt = initial_attempt(&opts);
@@ -4385,9 +4362,9 @@ pub async fn compress_video(app: AppHandle, opts: CompressOptions) -> Result<Str
         } else {
             None
         };
-        let mut attempt_opts = opts.clone();
+        let mut attempt_opts = std::borrow::Cow::Borrowed(&opts);
         if let Some(output) = &candidate_output {
-            attempt_opts.output_path = output.as_string();
+            attempt_opts.to_mut().output_path = output.as_string();
         }
 
         let _ = app.emit(
@@ -5372,6 +5349,7 @@ mod tests {
             scale_filter: None,
             source_width: Some(1920),
             source_height: Some(1080),
+            source_codec: None,
             source_pix_fmt: None,
             source_color_transfer: None,
             vaapi_device: None,
@@ -5381,6 +5359,25 @@ mod tests {
             fallback_output_path: None,
             fallback_target_size_mb: None,
         }
+    }
+
+    #[test]
+    fn split_decode_preserves_device_scaling_and_limits_cpu_load() {
+        let mut o = retry_test_options("h264_amf", None);
+        o.source_codec = Some("h264".into());
+        o.source_pix_fmt = Some("yuv420p".into());
+        assert_eq!(split_avc_decode(&o, &o.encoder, 12), Some(4));
+        assert_eq!(split_avc_decode(&o, &o.encoder, 8), None);
+        assert_eq!(split_avc_decode(&o, "hevc_amf", 16), None);
+        o.source_width = Some(3840);
+        o.source_height = Some(2160);
+        assert_eq!(split_avc_decode(&o, &o.encoder, 16), Some(4));
+        assert_eq!(split_avc_decode(&o, &o.encoder, 12), None);
+        o.scale_filter = Some("854:480".into());
+        assert_eq!(split_avc_decode(&o, &o.encoder, 16), None);
+        o.scale_filter = None;
+        o.source_codec = Some("hevc".into());
+        assert_eq!(split_avc_decode(&o, &o.encoder, 16), None);
     }
 
     #[test]
@@ -6113,13 +6110,10 @@ mod tests {
 
         let mut results = vec![BatchItemResult {
             id: 1,
-            input_path: "input.mp4".to_string(),
             success: true,
             cancelled: false,
             message: "Compressed".to_string(),
             output_path: Some(output.to_string_lossy().into_owned()),
-            input_size_bytes: Some(100),
-            output_size_bytes: Some(50),
         }];
 
         discard_cancelled_batch_outputs(&mut results);

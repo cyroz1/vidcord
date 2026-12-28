@@ -125,6 +125,8 @@ pub struct Preview {
     settle: Option<Instant>,
     forward: Option<Forward>,
     #[cfg(windows)]
+    standby: Option<mf::Standby>,
+    #[cfg(windows)]
     worker: Option<mf::Worker>,
     #[cfg(windows)]
     warm: Option<(std::path::PathBuf, mf::Worker)>,
@@ -132,6 +134,7 @@ pub struct Preview {
     #[cfg(windows)]
     fallback: bool,
     cache: VecDeque<(i64, Arc<ColorImage>)>,
+    displayed: std::sync::Weak<ColorImage>,
     pub texture: Option<TextureHandle>,
     pub at: f64,
     pub playing: bool,
@@ -153,10 +156,22 @@ impl Preview {
             self.at
         }
     }
+    #[cfg(windows)]
+    pub fn standby(&mut self, ctx: &Context) {
+        if self.worker.is_none()
+            && self.warm.is_none()
+            && self.standby.is_none()
+            && crate::gpu::decode_headroom()
+            && std::env::var_os("VIDCORD_SOFTWARE_PREVIEW").is_none()
+        {
+            self.standby = Some(mf::Standby::new(ctx.clone()));
+        }
+    }
     // Overlap creating the D3D device and opening a single local clip with
     // FFprobe. The worker cannot publish frames until the import is accepted.
     #[cfg(windows)]
     pub fn prepare(&mut self, ctx: &Context, paths: &[std::path::PathBuf]) {
+        let standby = self.standby.take();
         self.warm = None;
         if let [path] = paths {
             if self.worker.is_none()
@@ -167,10 +182,12 @@ impl Preview {
                         .any(|ext| e.eq_ignore_ascii_case(ext))
                 })
                 && path.is_absolute()
-                && path.is_file()
-                && !path.is_symlink()
+                && path.symlink_metadata().is_ok_and(|m| m.is_file())
             {
-                self.warm = Some((path.clone(), mf::Worker::new(ctx.clone(), path.clone())));
+                let worker = standby
+                    .and_then(|s| s.take(path))
+                    .unwrap_or_else(|| mf::Worker::new(ctx.clone(), path.clone()));
+                self.warm = Some((path.clone(), worker));
             }
         }
     }
@@ -233,7 +250,7 @@ impl Preview {
             ..Self::default()
         }
     }
-    fn show(&mut self, ctx: &Context, t: f64, image: impl Into<egui::ImageData>) {
+    fn show(&mut self, ctx: &Context, t: f64, image: impl Into<Arc<ColorImage>>) {
         self.hint = None;
         self.hint_time = None;
         self.at = t;
@@ -241,7 +258,13 @@ impl Preview {
         self.last_frame = Some(t);
         self.present(ctx, image);
     }
-    fn present(&mut self, ctx: &Context, image: impl Into<egui::ImageData>) {
+    fn present(&mut self, ctx: &Context, image: impl Into<Arc<ColorImage>>) {
+        let image = image.into();
+        // Repeated drag hints and cache hits can share the same pixels.
+        if self.texture.is_some() && self.displayed.as_ptr() == Arc::as_ptr(&image) {
+            return;
+        }
+        self.displayed = Arc::downgrade(&image);
         // The software renderer keys cached drawing by mesh and texture ID,
         // not by pixel contents. Replace just the video handle so the next
         // frame invalidates its mesh and egui releases the previous texture.
@@ -305,8 +328,13 @@ impl Preview {
                 if (t - clip.start).abs() < 0.5 / clip.fps() {
                     self.loop_frame = Some((clip.start, image.clone()));
                 }
-                self.remember(t, &image);
-                if !self.playing || self.rendered.is_multiple_of(12) {
+                // Indexed frames already have exact pixels on disk. Keep the RAM
+                // history for uncovered playback and explicit user seeks.
+                let indexed_playback = self.playing && self.indexed(t);
+                if !indexed_playback {
+                    self.remember(t, &image);
+                }
+                if !self.playing || (!indexed_playback && self.rendered.is_multiple_of(12)) {
                     let key = self.key(clip, t);
                     self.cache.retain(|(k, _)| *k != key);
                     self.cache.push_back((key, image.clone()));
@@ -782,6 +810,17 @@ pub fn snapshot(c: &Clip, time: f64) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn repeated_cached_pixels_reuse_texture_but_update_time() {
+        let ctx = Context::default();
+        let mut preview = Preview::default();
+        let frame = Arc::new(ColorImage::filled([2, 2], egui::Color32::RED));
+        preview.show(&ctx, 0., frame.clone());
+        let id = preview.texture.as_ref().unwrap().id();
+        preview.show(&ctx, 0.01, frame);
+        assert_eq!(preview.texture.as_ref().unwrap().id(), id);
+        assert_eq!(preview.last_frame, Some(0.01));
+    }
     #[test]
     fn software_renderer_repaints_video_at_fixed_bounds() {
         use egui::{pos2, vec2, Color32, Image, RawInput, Rect};

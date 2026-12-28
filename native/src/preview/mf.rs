@@ -56,6 +56,10 @@ struct Reader {
 }
 impl Reader {
     fn open(path: &std::path::Path, size: [usize; 2]) -> Result<Self> {
+        let (attrs, runtime) = Self::device()?;
+        Self::with_device(path, size, attrs, runtime)
+    }
+    fn device() -> Result<(IMFAttributes, std::rc::Rc<Runtime>)> {
         // SAFETY: all out arguments point to initialized locals, COM references
         // are retained by the reader. No interface escapes this worker thread.
         unsafe {
@@ -94,7 +98,7 @@ impl Reader {
             // Reduce decoder buffering after a flush. Older transforms may ignore this.
             let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
 
-            Self::with_device(path, size, attrs, std::rc::Rc::new(runtime))
+            Ok((attrs, std::rc::Rc::new(runtime)))
         }
     }
     fn with_device(
@@ -162,7 +166,7 @@ impl Reader {
         if job.clock.is_none() {
             if let Some(image) = self.lookup(job.t, job.size) {
                 let _ = job.frames.try_send((job.t, image));
-                ctx.request_repaint();
+                super::frame_ready(ctx);
                 // A hit leaves the native reader at its previous cursor. Resume
                 // an interrupted scan there only when the user has stopped moving.
                 if let (Some(tx), Some(_)) = (&job.index, self.cursor) {
@@ -301,7 +305,7 @@ impl Reader {
                         .as_ref()
                         .is_some_and(|tx| tx.try_send((t, img)).is_ok())
                     {
-                        ctx.request_repaint();
+                        super::frame_ready(ctx);
                     }
                     continue;
                 }
@@ -692,6 +696,19 @@ fn resume_from(keys: &[f64], target: f64, cursor: Option<f64>) -> bool {
     i > 0 && pos >= keys[i - 1] - 0.00001 && pos + 0.00001 < target
 }
 
+// Opening another decoder is expensive, especially at UHD. A cursor near
+// a keyframe either saves little preroll or has little usable range left.
+fn worth_parking(keys: &[f64], pos: f64, end: f64, uhd: bool) -> bool {
+    let i = keys.partition_point(|&k| k <= pos);
+    if !uhd {
+        return pos > 0.45;
+    }
+    let margin = 0.65;
+    i > 0
+        && pos - keys[i - 1] >= margin
+        && keys.get(i).copied().unwrap_or(end).min(end) - pos >= margin
+}
+
 // Park only decoder state. File, preview geometry and exact cache all belong
 // to this single clip. Only one reader ever decodes on the worker thread.
 fn select_reader(
@@ -714,16 +731,16 @@ fn select_reader(
         reader.resume = true;
         return;
     }
-    // At most six 1440p cursors or two at UHD. Avoid pooling on the
+    // At most three 1440p cursors or two at UHD. Avoid pooling on the
     // Lock2D fallback, which can retain per-surface CPU allocations.
     let mut next = if let Some(i) = spare.iter().position(usable) {
         let mut next = spare.remove(i);
         next.resume = true;
         next
-    } else if reader
-        .cursor
-        .is_some_and(|t| t > 0.45 && !resume_from(keys, t, Some(job.t)))
-        && spare.len() < 5
+    } else if reader.cursor.is_some_and(|t| {
+        worth_parking(keys, t, job.end, reader.width * reader.height > 2560 * 1440)
+            && !resume_from(keys, t, Some(job.t))
+    }) && spare.len() < 2
         && (spare.len() + 2) * reader.width * reader.height <= 6 * 2560 * 1440
         && reader.staging.is_some()
         && keys.windows(2).any(|k| k[1] - k[0] > 0.75)
@@ -755,8 +772,42 @@ pub(super) struct Worker {
     current: Arc<AtomicU64>,
     thread: std::thread::Thread,
 }
+// Rendezvous only with a ready device. A timeout, unsupported GPU or
+// import during startup takes the normal open path without waiting.
+pub(super) struct Standby {
+    path: mpsc::SyncSender<std::path::PathBuf>,
+    worker: Worker,
+}
+impl Standby {
+    pub(super) fn new(ctx: Context) -> Self {
+        let (path, rx) = mpsc::sync_channel::<std::path::PathBuf>(0);
+        let worker = Worker::spawn(ctx, move || {
+            let (attrs, runtime) = Reader::device().ok()?;
+            let path = rx.recv_timeout(Duration::from_secs(15)).ok()?;
+            let reader = Reader::with_device(&path, [1, 1], attrs, runtime);
+            Some((path, reader))
+        });
+        Self { path, worker }
+    }
+
+    pub(super) fn take(self, path: &std::path::Path) -> Option<Worker> {
+        self.path.try_send(path.to_owned()).ok()?;
+        Some(self.worker)
+    }
+}
+
 impl Worker {
     pub fn new(ctx: Context, path: std::path::PathBuf) -> Self {
+        Self::spawn(ctx, move || {
+            let reader = Reader::open(&path, [1, 1]);
+            Some((path, reader))
+        })
+    }
+
+    fn spawn(
+        ctx: Context,
+        open: impl FnOnce() -> Option<(std::path::PathBuf, Result<Reader>)> + Send + 'static,
+    ) -> Self {
         let (tx, rx) = mpsc::channel::<Job>();
         let (index, thumbnails) = mpsc::sync_channel(128);
         let coverage = exact::Coverage::default();
@@ -764,7 +815,8 @@ impl Worker {
         let current = Arc::new(AtomicU64::new(0));
         let id = current.clone();
         let thread = std::thread::spawn(move || {
-            if let Ok(mut reader) = Reader::open(&path, [1, 1]) {
+            let Some((path, reader)) = open() else { return };
+            if let Ok(mut reader) = reader {
                 reader.coverage = shared;
                 let mut first = true;
                 let mut spare = Vec::new();
@@ -975,6 +1027,17 @@ fn hardware_fixture() {
     }
 }
 
+#[test]
+fn park_only_cursors_with_useful_preroll_and_room_ahead() {
+    let keys = [0., 2., 4.];
+    assert!(!worth_parking(&keys, 2.01, 6., true));
+    assert!(!worth_parking(&keys, 3.9, 6., true));
+    assert!(!worth_parking(&keys, 5., 5.1, true));
+    assert!(worth_parking(&keys, 3., 6., true));
+    assert!(!worth_parking(&keys, 3.5, 6., true));
+    assert!(worth_parking(&keys, 3.5, 6., false));
+    assert!(!worth_parking(&keys, 0.2, 6., false));
+}
 #[test]
 fn only_resume_before_target_within_keyframe_interval() {
     let keys = [0., 4.166667, 8.333333];

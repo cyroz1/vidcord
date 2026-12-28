@@ -5,6 +5,12 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ## WIP
 
+- Faster Open With shortly after launching an empty Windows editor and lower 1080p seek latency.
+- Faster source-resolution H.264 exports on eligible Windows AMF systems by using four CPU decoder threads. This uses more CPU and RAM during export.
+- On Windows, start loading Open With videos while the window opens and avoid unnecessary decoder setup during 4K seeks.
+- Faster folder scans and batch export setup for clips with matching filenames.
+- Reduced playback memory on short Windows clips and avoided redundant redraws when scrubbing cached frames.
+
 ## v8.0
 
 - Speed up repeated jumps across short Windows videos by keeping recent hardware decoder positions during scrubbing and reusing one GPU readback surface.

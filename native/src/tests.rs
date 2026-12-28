@@ -59,11 +59,35 @@ fn queue_paths_do_not_collide() {
     let d = tempfile::tempdir().unwrap();
     let mut used = Default::default();
     std::fs::write(d.path().join("source-vidcord.mp4"), b"existing").unwrap();
-    for i in [1, 2] {
+    std::fs::write(d.path().join("source-vidcord-3.mp4"), b"existing").unwrap();
+    for i in [1, 2, 4, 5] {
         let p = media::unique(&clip().path, d.path(), "mp4", &mut used);
         assert!(p.ends_with(format!("source-vidcord-{i}.mp4")));
     }
 }
+#[test]
+fn appending_a_batch_keeps_existing_trims_and_selection_order() {
+    let mut editor = Editor::new(Context::default());
+    editor.mode = 4;
+    let mut first = clip();
+    first.start = 2.;
+    editor.clips.push(first.clone());
+    editor.app.send(crate::events::Event::Imported(
+        0, // A fresh editor has no earlier import generation.
+        vec![
+            ("second.mp4".into(), first.data.clone()),
+            (first.path.clone(), first.data.clone()),
+            ("third.mp4".into(), first.data),
+        ],
+        String::new(),
+    ));
+    editor.tick();
+    assert_eq!(editor.clips.len(), 3);
+    assert_eq!(editor.clips[0].start, 2.);
+    assert_eq!(editor.clips[1].name(), "second.mp4");
+    assert_eq!(editor.clips[2].name(), "third.mp4");
+}
+
 #[test]
 fn persisted_controls_must_be_in_range() {
     assert!(!Profile {
@@ -621,8 +645,7 @@ fn cancelled_output_can_be_retried_without_touching_other_rows() {
     clips[0].set_result("completed", "");
     clips[1].set_result("failed", "bad input");
     clips[2].set_result("completed", "");
-    clips[2]
-        .batch_result(&serde_json::json!({"success":false,"cancelled":true,"message":"Removed"}));
+    clips[2].batch_result(false, true, "Removed".into());
     assert_eq!(clips[2].progress, 0);
     assert_eq!(clips[2].detail, "Removed");
     assert!(select_batch(&mut clips, Retry(0)).is_empty());
