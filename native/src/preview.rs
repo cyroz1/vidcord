@@ -4,7 +4,6 @@ mod audio;
 mod exact;
 #[cfg(windows)]
 mod mf;
-#[cfg(target_os = "macos")]
 mod proxy;
 mod steps;
 use crate::{ffmpeg, media::Clip};
@@ -247,7 +246,6 @@ impl Drop for LoopAudio {
 }
 #[derive(Default)]
 pub struct Preview {
-    #[cfg(target_os = "macos")]
     proxy: Option<proxy::Proxy>,
     opening: bool,
     paused: Option<(Instant, f64)>,
@@ -283,11 +281,27 @@ pub struct Preview {
     loop_frame: Option<(f64, Arc<ColorImage>)>,
 }
 impl Preview {
-    pub fn open(&mut self, ctx: &Context, clip: &Clip, frame: Option<OpeningFrame>) {
-        #[cfg(target_os = "macos")]
+    fn use_media_foundation(&self, clip: &Clip) -> bool {
+        #[cfg(windows)]
         {
-            self.proxy = proxy::Proxy::start(ctx, clip);
+            !self.fallback
+                && std::env::var_os("VIDCORD_SOFTWARE_PREVIEW").is_none()
+                && clip.data["tone_map_preview"] != true
+                && clip.data["pix_fmt"].as_str() == Some("yuv420p")
         }
+        #[cfg(not(windows))]
+        {
+            let _ = clip;
+            false
+        }
+    }
+
+    pub fn open(&mut self, ctx: &Context, clip: &Clip, frame: Option<OpeningFrame>) {
+        self.proxy = if self.use_media_foundation(clip) {
+            None
+        } else {
+            proxy::Proxy::start(ctx, clip)
+        };
         if let Some(frame) =
             frame.filter(|_| clip.start == 0. && clip.data["tone_map_preview"] != true)
         {
@@ -357,7 +371,13 @@ impl Preview {
         }
     }
     fn key(&self, c: &Clip, t: f64) -> i64 {
-        if self.exact || c.data["variable_rate"] == true {
+        if self.exact
+            || c.data["variable_rate"] == true
+            // Keep cache keys stable when switching from MF to FFmpeg.
+            || c.data["time_base"].as_f64().is_some_and(|tick| {
+                tick > 0.00001 && (1. / c.fps() / tick).fract().abs() > 1e-6
+            })
+        {
             (t * 1e6).round() as i64
         } else {
             frame_key(t, c.fps())
@@ -484,9 +504,8 @@ impl Preview {
         self.thumbnails.push_back((t, Arc::new(thumb)));
     }
     pub fn poll(&mut self, ctx: &Context, clip: &Clip) {
-        #[cfg(target_os = "macos")]
         if let Some(proxy) = &mut self.proxy {
-            proxy.reap();
+            proxy.reap(ctx, clip);
         }
         // Leave queued frames untouched. The bounded channels backpressure
         // both decoders while the paused playhead stays on the shown frame.
@@ -537,7 +556,7 @@ impl Preview {
                 }
                 // Indexed frames already have fast random access. Keep the RAM
                 // history for uncovered playback and explicit user seeks.
-                let indexed = self.indexed(t, clip);
+                let indexed = self.indexed(t);
                 if !indexed {
                     self.remember(t, &image);
                 }
@@ -566,15 +585,13 @@ impl Preview {
                 }
                 if s._decoder.is_none() && !s.received {
                     let audible = s.audible;
-
-                    #[cfg(target_os = "macos")]
-                    {
-                        self.proxy = None;
-                    }
+                    // A failed cached JPEG must fall through to direct FFmpeg,
+                    // not start a second cache for the same broken frame.
+                    self.proxy = None;
                     #[cfg(windows)]
-                    {
+                    if self.worker.take().is_some() {
                         self.fallback = true;
-                        self.worker = None;
+                        self.proxy = proxy::Proxy::start(ctx, clip);
                     }
                     self.request(ctx, clip, self.at, self.playing, audible);
                     return;
@@ -629,14 +646,13 @@ impl Preview {
         }
         false
     }
-    fn indexed(&self, _t: f64, _clip: &Clip) -> bool {
-        #[cfg(target_os = "macos")]
+    fn indexed(&self, t: f64) -> bool {
         if let Some(proxy) = &self.proxy {
-            return proxy.covers(_t, _clip.fps());
+            return proxy.covers(t);
         }
         #[cfg(windows)]
         if let Some(w) = &self.worker {
-            return w.coverage.offset(_t).is_some();
+            return w.coverage.offset(t).is_some();
         }
         false
     }
@@ -647,7 +663,7 @@ impl Preview {
         // Coalesce until the decoder has advanced beyond the keyframe, but
         // never let a pending seek block a locally available drag image.
         if self.pending()
-            && !self.indexed(time, c)
+            && !self.indexed(time)
             && self
                 .hint_time
                 .is_none_or(|stamp| (self.at - time).abs() < 0.75 && (self.at - stamp).abs() > 0.75)
@@ -716,7 +732,7 @@ impl Preview {
         }
         // A drag hint is never an exact cache hit. Keep the decoder idle
         // during rapid movement, and always resolve the final frame on release.
-        if seek != Seek::Exact && !self.indexed(t, c) {
+        if seek != Seek::Exact && !self.indexed(t) {
             if let Some((stamp, image)) = self
                 .thumbnails
                 .iter()
@@ -759,7 +775,6 @@ impl Preview {
                     })
             })
         };
-        #[cfg(target_os = "macos")]
         if let Some(session) = self
             .proxy
             .as_ref()
@@ -772,11 +787,7 @@ impl Preview {
         #[cfg(windows)]
         let warm = self.warm.take();
         #[cfg(windows)]
-        if !self.fallback
-            && std::env::var_os("VIDCORD_SOFTWARE_PREVIEW").is_none()
-            && c.data["tone_map_preview"] != true
-            && c.data["pix_fmt"].as_str() == Some("yuv420p")
-        {
+        if self.use_media_foundation(c) {
             let worker = self.worker.get_or_insert_with(|| {
                 warm.filter(|(p, _)| p == &c.path)
                     .map(|(_, w)| w)

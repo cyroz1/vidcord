@@ -119,6 +119,16 @@ playback and forward scrubs. A forward drag can reuse its rawvideo pipe until
 Set `VIDCORD_SOFTWARE_PREVIEW=1` before launch to disable accelerated preview.
 This leaves export encoder selection unchanged.
 
+The [portable preview cache](src/preview/proxy.rs) builds independent JPEG
+frames in RAM on macOS and Linux, and on Windows when Media Foundation
+is unavailable or fails. It accepts H.264, HEVC, VP9 and AV1 clips with at
+least 1920 × 1080 pixels, constant rates from 1 to 60 fps and up to 2,400
+frames. Clips needing HDR tone mapping use the direct decoder. The cache
+stops at 96 MiB and serves only verified timestamps. Missing frames and
+older FFmpeg versions without mux statistics use direct seeks. A failed
+hardware start gets one CPU retry. Software preview mode skips the hardware
+attempt. Snapshots and exports always use the original file.
+
 Both paths cache up to 24 preview frames, including samples from playback,
 with at most one queued frame per request. Replacing a clip clears the cache.
 Windows hardware preview can show a coarse frame up to 4.25 seconds

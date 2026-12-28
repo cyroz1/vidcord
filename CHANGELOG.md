@@ -20,8 +20,9 @@ remains available for local editing without an install.
 - **Scrub and fine-tune cuts.** Trim handles respond in the same paint as
   the input. During a drag, cached previews appear while the decoder finds
   the exact frame. On Windows, hardware decoding keeps recent frames ready
-  for backward steps, even on long OBS recordings. On macOS, short high-resolution
-  AV1 clips cache preview frames in the background for faster scrubbing and seeking.
+  for backward steps, even on long OBS recordings. On Windows, macOS and
+  Linux, eligible short, high-resolution H.264, HEVC, VP9 and AV1 clips cache
+  preview frames in the background for faster scrubbing and seeking.
 - **Resume without a restart.** Short pauses keep the audio and video decoders
   ready for up to 30 seconds. High-frame-rate previews skip excess frames
   before scaling. Export still reads the original video.

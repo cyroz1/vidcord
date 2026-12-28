@@ -252,7 +252,7 @@ and retry oversized results with safer bitrates and CPU fallback.
   to source keyframes; the desktop app prefers an MP4 stream-copy output, then
   the validated source container, and falls back to normal compression when
   neither is compatible.
-- **Desktop video preview** uses a persistent hardware decoder on eligible Windows inputs and system FFmpeg for other clips. Preview audio uses the default audio device. Snapshots read the original file.
+- **Desktop video preview** uses a persistent hardware decoder on eligible Windows inputs and system FFmpeg for other clips. On all desktop platforms, eligible short, high-resolution H.264, HEVC, VP9 and AV1 clips can cache preview frames in the background for faster seeking. Preview audio uses the default audio device. Snapshots read the original file.
 - **Desktop hardware acceleration**, auto-detected at startup:
   - NVIDIA NVENC (`h264_nvenc`, `hevc_nvenc`)
   - AMD AMF (`h264_amf`, `hevc_amf`)

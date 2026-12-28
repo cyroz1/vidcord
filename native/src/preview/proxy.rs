@@ -1,4 +1,4 @@
-//! Short, high-resolution AV1 recordings can have hundreds of frames between
+//! Short, high-resolution recordings can have hundreds of frames between
 //! keyframes. Decode once and keep independent, preview-sized JPEGs in RAM.
 use super::*;
 use std::{
@@ -7,67 +7,96 @@ use std::{
 };
 
 const LIMIT: usize = 96 * 1024 * 1024;
-type Frames = Arc<Mutex<Vec<Arc<[u8]>>>>;
+#[derive(Clone)]
+struct Frame {
+    pts: i64,
+    jpeg: Arc<[u8]>,
+}
+type Frames = Arc<Mutex<Vec<Frame>>>;
+
+// WebM timestamps are often rounded to milliseconds. Search the actual
+// presentation timeline instead of assuming an exact multiple of 1/fps.
+fn position(frames: &[Frame], t: f64) -> usize {
+    let target = (t * 1e6).round() as i64 - 10;
+    frames.partition_point(|frame| frame.pts < target)
+}
 
 pub(super) struct Proxy {
     decoder: Option<Decoder>,
     frames: Frames,
+    retry_software: bool,
 }
 
 impl Proxy {
-    pub fn start(ctx: &Context, c: &Clip) -> Option<Self> {
-        let fps = c.fps();
+    fn eligible(c: &Clip) -> bool {
         let (w, h) = c.dimensions();
-        if c.data["codec"] != "av1"
-            || c.data["tone_map_preview"] == true
-            || c.data["variable_rate"] == true
-            || w * h < 1920. * 1080.
-            || !(1.0..=60.).contains(&fps)
-            || !(1.0..=2400.).contains(&(fps * c.duration))
-            || std::env::var_os("VIDCORD_SOFTWARE_PREVIEW").is_some()
-        {
-            return None;
-        }
+        matches!(
+            c.data["codec"].as_str(),
+            Some("av1" | "h264" | "hevc" | "vp9")
+        ) && c.data["tone_map_preview"] != true
+            && c.data["variable_rate"] != true
+            && w * h >= 1920. * 1080.
+            && (1.0..=60.).contains(&c.fps())
+            && (1.0..=2400.).contains(&(c.fps() * c.duration))
+    }
+
+    pub fn start(ctx: &Context, c: &Clip) -> Option<Self> {
+        Self::eligible(c).then(|| {
+            Self::build(
+                ctx,
+                c,
+                std::env::var_os("VIDCORD_SOFTWARE_PREVIEW").is_none(),
+            )
+        })
+    }
+
+    fn build(ctx: &Context, c: &Clip, accelerate: bool) -> Self {
+        let fps = c.fps();
         let [w, h] = preview_size(c);
         let mut cmd = raw_command("ffmpeg");
         // Packet lengths and timestamps travel separately from the JPEG bytes.
         // Older FFmpeg builds without mux stats simply use the normal seek path.
-        cmd.args([
-            "-nostdin",
-            "-v",
-            "quiet",
-            "-nostats",
-            "-hwaccel",
-            "videotoolbox",
-            "-i",
-        ])
-        .arg(&c.path)
-        .args([
-            "-map",
-            "0:V:0",
-            "-filter_threads",
-            "1",
-            "-vf",
-            &format!("scale={w}:{h}:flags=fast_bilinear"),
-            "-fps_mode",
-            "passthrough",
-            "-enc_time_base",
-            "1:1000000",
-            "-c:v",
-            "mjpeg",
-            "-threads",
-            "2",
-            "-q:v",
-            "4",
-            "-stats_mux_pre",
-            "pipe:2",
-            "-stats_mux_pre_fmt",
-            "{pts} {size}",
-            "-f",
-            "image2pipe",
-            "pipe:1",
-        ])
-        .stderr(Stdio::piped());
+        cmd.args(["-nostdin", "-v", "quiet", "-nostats"]);
+        if accelerate {
+            // Use VideoToolbox explicitly on macOS. Elsewhere
+            // let FFmpeg choose a decoder available on the current device.
+            cmd.args([
+                "-hwaccel",
+                if cfg!(target_os = "macos") {
+                    "videotoolbox"
+                } else {
+                    "auto"
+                },
+            ]);
+        }
+        cmd.args(["-threads", "3", "-i"])
+            .arg(&c.path)
+            .args([
+                "-map",
+                "0:V:0",
+                "-filter_threads",
+                "1",
+                "-vf",
+                &format!("scale={w}:{h}:flags=fast_bilinear"),
+                "-fps_mode",
+                "passthrough",
+                "-enc_time_base",
+                "1:1000000",
+                "-c:v",
+                "mjpeg",
+                "-threads",
+                "2",
+                "-q:v",
+                "4",
+                "-stats_mux_pre",
+                "pipe:2",
+                "-stats_mux_pre_fmt",
+                "{pts} {size}",
+                "-f",
+                "image2pipe",
+                "pipe:1",
+            ])
+            .stderr(Stdio::piped());
         let frames = Frames::default();
         let output = frames.clone();
         let decoder = launch(ctx, cmd, move |pipe, stderr, _| {
@@ -75,23 +104,27 @@ impl Proxy {
                 collect(pipe, BufReader::new(stats), fps, &output);
             }
         });
-        Some(Self {
+        Self {
             decoder: Some(decoder),
             frames,
-        })
-    }
-
-    pub fn reap(&mut self) {
-        // Only the producer owns a second reference, dropped before launch wakes us.
-        if self.decoder.is_some() && Arc::strong_count(&self.frames) == 1 {
-            self.decoder = None;
+            retry_software: accelerate,
         }
     }
 
-    pub fn covers(&self, t: f64, fps: f64) -> bool {
+    pub fn reap(&mut self, ctx: &Context, c: &Clip) {
+        // Only the producer owns a second reference, dropped before launch wakes us.
+        if self.decoder.is_some() && Arc::strong_count(&self.frames) == 1 {
+            self.decoder = None;
+            if self.retry_software && self.frames.lock().is_ok_and(|frames| frames.is_empty()) {
+                *self = Self::build(ctx, c, false);
+            }
+        }
+    }
+
+    pub fn covers(&self, t: f64) -> bool {
         self.frames
             .lock()
-            .is_ok_and(|frames| (frame_key(t, fps) as usize) < frames.len())
+            .is_ok_and(|frames| position(&frames, t) < frames.len())
     }
 
     pub fn request(
@@ -103,32 +136,38 @@ impl Proxy {
         audible: bool,
         audio: impl FnOnce() -> Option<Arc<audio::Clock>>,
     ) -> Option<Session> {
-        let fps = c.fps();
-        let first = frame_key(t, fps) as usize;
-        let end = if play {
-            frame_key(c.end, fps) as usize
-        } else {
-            first + 1
+        let frames = {
+            let frames = self.frames.lock().ok()?;
+            let first = position(&frames, t);
+            let end = if play {
+                // Never start playback from a partially built range.
+                if frames.len() < frame_key(c.end, c.fps()) as usize {
+                    return None;
+                }
+                position(&frames, c.end)
+            } else {
+                first + 1
+            };
+            if end <= first {
+                return None;
+            }
+            frames.get(first..end)?.to_vec()
         };
-        if end <= first {
-            return None;
-        }
-        let frames = self.frames.lock().ok()?.get(first..end)?.to_vec();
         let clock = audio();
         let timing = clock.clone();
         let (tx, rx) = mpsc::sync_channel(1);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            for (i, bytes) in frames.iter().enumerate() {
+            for frame in frames {
                 let Ok(image) =
-                    image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg)
+                    image::load_from_memory_with_format(&frame.jpeg, image::ImageFormat::Jpeg)
                 else {
                     break;
                 };
                 let rgb = image.into_rgb8();
                 let pixels =
                     ColorImage::from_rgb([rgb.width() as usize, rgb.height() as usize], &rgb);
-                let stamp = if play { (first + i) as f64 / fps } else { t };
+                let stamp = if play { frame.pts as f64 / 1e6 } else { t };
                 if timing.as_ref().is_some_and(|clock| !clock.wait(stamp))
                     || tx.send((stamp, pixels)).is_err()
                 {
@@ -160,7 +199,8 @@ fn collect(mut pipe: impl Read, stats: impl BufRead, fps: f64, frames: &Frames) 
             break;
         };
         // Never guess frame positions across gaps or a nonzero stream offset.
-        if (pts as f64 - index as f64 * 1e6 / fps).abs() > 10.
+        if (index == 0 && pts != 0)
+            || (pts as f64 - index as f64 * 1e6 / fps).abs() > 501.
             || len > remaining
             || !(4..=1024 * 1024).contains(&len)
         {
@@ -174,7 +214,10 @@ fn collect(mut pipe: impl Read, stats: impl BufRead, fps: f64, frames: &Frames) 
             break;
         }
         remaining -= len;
-        frames.lock().unwrap().push(bytes.into());
+        frames.lock().unwrap().push(Frame {
+            pts,
+            jpeg: bytes.into(),
+        });
     }
 }
 
@@ -191,6 +234,119 @@ mod tests {
         collect(&data[..3], &b"0 4\n"[..], 60., &frames);
         assert!(frames.lock().unwrap().is_empty());
     }
+    #[test]
+    fn webm_seek_uses_rounded_presentation_times() {
+        let frames = Frames::default();
+        let data = [255, 216, 255, 217].repeat(4);
+        collect(
+            &data[..],
+            &b"0 4\n33000 4\n67000 4\n100000 4\n"[..],
+            30.,
+            &frames,
+        );
+        let frames = frames.lock().unwrap();
+        assert_eq!(frames.len(), 4);
+        assert_eq!(position(&frames, 0.033), 1);
+        assert_eq!(position(&frames, 0.0331), 2);
+        assert_eq!(position(&frames, 0.0669), 2);
+        assert_eq!(position(&frames, 0.101), 4);
+    }
+
+    #[test]
+    fn proxy_limits_and_codec_selection() {
+        let mut c = Clip::new(
+            "unused".into(),
+            serde_json::json!({
+                "duration":40.,"frame_rate":60.,"display_width":1920,"display_height":1080
+            })
+            .into(),
+        );
+        for codec in ["av1", "h264", "hevc", "vp9", "mpeg2video"] {
+            Arc::make_mut(&mut c.data)["codec"] = codec.into();
+            assert_eq!(Proxy::eligible(&c), codec != "mpeg2video");
+        }
+        Arc::make_mut(&mut c.data)["codec"] = "hevc".into();
+        for field in ["tone_map_preview", "variable_rate"] {
+            Arc::make_mut(&mut c.data)[field] = true.into();
+            assert!(!Proxy::eligible(&c));
+            Arc::make_mut(&mut c.data)[field] = false.into();
+        }
+        c.duration = 41.;
+        assert!(!Proxy::eligible(&c));
+    }
+
+    #[test]
+    #[ignore = "requires FFmpeg with H.264, HEVC, VP9 and AV1 encoders"]
+    fn portable_preview_codecs() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Context::default();
+        for (name, encoder, options) in [
+            ("h264.mp4", "libx264", ["-preset", "ultrafast"]),
+            ("hevc.mp4", "libx265", ["-preset", "ultrafast"]),
+            ("vp9.webm", "libvpx-vp9", ["-deadline", "realtime"]),
+            ("av1.mp4", "libsvtav1", ["-preset", "11"]),
+        ] {
+            let path = dir.path().join(name);
+            assert!(
+                Command::new("ffmpeg")
+                    .args([
+                        "-v",
+                        "error",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "testsrc2=size=1920x1080:rate=30:duration=0.4",
+                        "-c:v",
+                        encoder,
+                        "-threads",
+                        "2"
+                    ])
+                    .args(options)
+                    .arg(&path)
+                    .status()
+                    .unwrap()
+                    .success(),
+                "{name}"
+            );
+            let data =
+                ffmpeg::probe_video(path.to_str().unwrap(), ffmpeg::start_probe_generation())
+                    .unwrap();
+            let c = Clip::new(path, data);
+            assert!(Proxy::eligible(&c), "{name}: {:?}", c.data);
+            // Simulate hardware startup failure without relying on the host GPU.
+            let mut retry = Proxy {
+                decoder: Some(Decoder::default()),
+                frames: Frames::default(),
+                retry_software: true,
+            };
+            retry.reap(&ctx, &c);
+            assert!(!retry.retry_software);
+            for mut proxy in [Proxy::build(&ctx, &c, true), retry] {
+                let start = Instant::now();
+                while proxy.decoder.is_some() {
+                    proxy.reap(&ctx, &c);
+                    assert!(start.elapsed().as_secs() < 20, "{name}");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                assert_eq!(proxy.frames.lock().unwrap().len(), 12, "{name}");
+                let mut previous = None;
+                for t in [0.3, 0.033, 0.2] {
+                    let session = proxy.request(&ctx, &c, t, false, false, || None).unwrap();
+                    let (stamp, image) =
+                        session.frames.recv_timeout(Duration::from_secs(2)).unwrap();
+                    assert_eq!(stamp, t);
+                    assert_eq!(image.size, preview_size(&c));
+                    assert_ne!(previous.as_ref(), Some(&image));
+                    previous = Some(image);
+                }
+                eprintln!(
+                    "{name} cached, hardware requested without retry: {}",
+                    proxy.retry_software
+                );
+            }
+        }
+    }
+
     #[test]
     #[ignore = "set VIDCORD_AV1_SAMPLE to a short 60 fps AV1 recording"]
     fn benchmark_av1_scrubbing() {
@@ -213,10 +369,15 @@ mod tests {
         eprintln!("uncached {:?}", targets.map(|t| measure(&mut p, t)));
         p.reset();
         let started = Instant::now();
+        #[cfg(windows)]
+        {
+            p.fallback = true;
+        }
         p.open(&ctx, &c, None);
-        let proxy = p.proxy.as_ref().unwrap();
+        let proxy = p.proxy.as_mut().unwrap();
         let last = c.duration - 1. / c.fps();
-        while !proxy.covers(last, c.fps()) {
+        while !proxy.covers(last) {
+            proxy.reap(&ctx, &c);
             assert!(
                 started.elapsed().as_secs() < 25,
                 "only {} frames",
@@ -232,7 +393,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .map(|f| f.len())
+                .map(|f| f.jpeg.len())
                 .sum::<usize>()
         );
         eprintln!("cached {:?}", targets.map(|t| measure(&mut p, t)));

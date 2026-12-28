@@ -46,6 +46,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --release --locked --features e2e --all-targets -- -D warnings
       - run: cargo test --release --locked --features e2e
+      - name: Check portable preview caching for H.264, HEVC, VP9 and AV1
+        run: cargo test --release --locked --features e2e portable_preview_codecs -- --ignored --nocapture
       - name: Check variable frame rate playback and bidirectional stepping
         run: cargo test --release --locked --features e2e variable_rate_playback_and_steps -- --ignored --nocapture
       - name: Import, seek, capture, trim, export and inspect every output format
