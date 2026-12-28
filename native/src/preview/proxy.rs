@@ -285,16 +285,46 @@ mod tests {
         assert!(!Proxy::eligible(&c));
     }
 
+    fn av1_fixture_encoder(encoders: &str) -> (&'static str, [&'static str; 2]) {
+        let has = |name| {
+            encoders
+                .lines()
+                .any(|line| line.split_whitespace().nth(1) == Some(name))
+        };
+        if has("libaom-av1") {
+            ("libaom-av1", ["-cpu-used", "8"])
+        } else if has("libsvtav1") {
+            ("libsvtav1", ["-preset", "11"])
+        } else {
+            panic!("AV1 fixture requires FFmpeg with libaom-av1 or libsvtav1");
+        }
+    }
+
+    #[test]
+    fn av1_fixture_accepts_both_ci_encoder_builds() {
+        assert_eq!(
+            av1_fixture_encoder(" V....D libaom-av1  AV1").0,
+            "libaom-av1"
+        );
+        assert_eq!(av1_fixture_encoder(" V..... libsvtav1 AV1").0, "libsvtav1");
+    }
+
     #[test]
     #[ignore = "requires FFmpeg with H.264, HEVC, VP9 and AV1 encoders"]
     fn portable_preview_codecs() {
         let dir = tempfile::tempdir().unwrap();
         let ctx = Context::default();
+        let encoders = Command::new("ffmpeg")
+            .args(["-hide_banner", "-encoders"])
+            .output()
+            .unwrap();
+        assert!(encoders.status.success());
+        let (av1, options) = av1_fixture_encoder(&String::from_utf8_lossy(&encoders.stdout));
         for (name, encoder, options) in [
             ("h264.mp4", "libx264", ["-preset", "ultrafast"]),
             ("hevc.mp4", "libx265", ["-preset", "ultrafast"]),
             ("vp9.webm", "libvpx-vp9", ["-deadline", "realtime"]),
-            ("av1.mp4", "libsvtav1", ["-preset", "11"]),
+            ("av1.mp4", av1, options),
         ] {
             let path = dir.path().join(name);
             assert!(
@@ -322,6 +352,11 @@ mod tests {
                 ffmpeg::probe_video(path.to_str().unwrap(), ffmpeg::start_probe_generation())
                     .unwrap();
             let c = Clip::new(path, data);
+            assert_eq!(
+                c.data["codec"],
+                name.split_once('.').unwrap().0,
+                "{encoder}"
+            );
             assert!(Proxy::eligible(&c), "{name}: {:?}", c.data);
             // Simulate hardware startup failure without relying on the host GPU.
             let mut retry = Proxy {

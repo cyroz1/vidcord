@@ -374,6 +374,10 @@ pub struct Preview {
     opening: bool,
     paused: Option<(Instant, f64)>,
     session: Option<Session>,
+    // The cadence integration test needs a deterministic consumer even
+    // when the CI scheduler suspends the UI thread between paints.
+    #[cfg(test)]
+    pub frame_ack: Option<Receiver<()>>,
     retarget: Option<f64>,
     queued_drag: Option<f64>,
     steps: steps::Steps,
@@ -1199,6 +1203,8 @@ impl Preview {
             send
         });
         let timing = clock.clone();
+        #[cfg(test)]
+        let frame_ack = self.frame_ack.take();
         let decoder = launch(ctx, decoder, move |mut pipe, stderr, ctx| {
             // Rawvideo has no timestamps. Read the matching post-seek presentation
             // times from the filter graph instead of manufacturing a constant rate.
@@ -1262,6 +1268,12 @@ impl Preview {
                     break;
                 }
                 frame_ready(ctx);
+                #[cfg(test)]
+                if let Some(ack) = &frame_ack {
+                    if ack.recv_timeout(Duration::from_secs(2)).is_err() {
+                        break;
+                    }
+                }
             }
         });
         self.session = Some(Session {

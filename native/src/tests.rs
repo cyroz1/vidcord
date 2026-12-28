@@ -893,10 +893,12 @@ fn variable_rate_playback_and_steps() {
     // Exercise the portable rawvideo pipe even on machines with D3D11.
     std::sync::Arc::make_mut(&mut e.clips[0].data)["pix_fmt"] = json!("portable");
     e.preview.reset();
-    e.seek(0., true);
-    // Poll faster than the 60 Hz presentation interval. The generic 10 ms
-    // wait can miss a frame when a wake is delayed and playback catches up.
-    let collect = |e: &mut Editor| {
+    // Observe every due frame before allowing the next one to replace it.
+    // The slow-paint test separately exercises real-time frame coalescing.
+    let collect = |e: &mut Editor, from: f64| {
+        let (ack, rx) = std::sync::mpsc::sync_channel(1);
+        e.preview.frame_ack = Some(rx);
+        e.seek(from, true);
         let mut seen = vec![];
         let start = Instant::now();
         while e.preview.playing && start.elapsed() < Duration::from_secs(5) {
@@ -904,6 +906,7 @@ fn variable_rate_playback_and_steps() {
             if let Some(t) = e.preview.last_frame {
                 if seen.last() != Some(&t) {
                     seen.push(t);
+                    ack.try_send(()).unwrap();
                 }
             }
             std::thread::sleep(Duration::from_millis(2));
@@ -911,9 +914,12 @@ fn variable_rate_playback_and_steps() {
         assert!(!e.preview.error && !e.preview.playing);
         (seen, start.elapsed())
     };
-    let (seen, elapsed) = collect(&mut e);
+    let (seen, elapsed) = collect(&mut e, 0.);
     assert_eq!(seen.len(), 26, "{seen:?}");
-    assert!((seen[2] - 0.16).abs() < 0.00001);
+    for (i, t) in seen.iter().enumerate() {
+        let source_index = 4 * (i / 2) + i % 2;
+        assert!((*t - source_index as f64 / 25.).abs() < 0.00001, "{seen:?}");
+    }
     assert!(elapsed >= Duration::from_millis(1900));
 
     e.preview.step(&e.app.1, &e.clips[0], -1);
@@ -943,8 +949,7 @@ fn variable_rate_playback_and_steps() {
     assert_eq!(e.clips[0].fps(), 120.);
     std::sync::Arc::make_mut(&mut e.clips[0].data)["pix_fmt"] = json!("portable");
     e.preview.reset();
-    e.seek(0.5, true);
-    let (seen, _) = collect(&mut e);
+    let (seen, _) = collect(&mut e, 0.5);
     assert_eq!(e.preview.rendered, 30);
     assert_eq!(seen.len(), 30, "{seen:?}");
     for (i, t) in seen.iter().enumerate() {
