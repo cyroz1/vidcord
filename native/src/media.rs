@@ -209,6 +209,22 @@ impl Clip {
             .filter(|v| *v > 0.)
             .unwrap_or(30.)
     }
+    // FFmpeg rounds input -ss to the nearest stream tick. Match the GPU
+    // reader's first frame at or after the playhead with 10 µs tolerance.
+    pub fn video_seek(&self, time: f64) -> f64 {
+        let Some(tick) = self.data["time_base"]
+            .as_f64()
+            .filter(|v| v.is_finite() && *v > 0.)
+        else {
+            return time;
+        };
+        let next = ((time - 0.00001).max(0.) / tick).ceil() * tick;
+        if next < self.duration {
+            next
+        } else {
+            time
+        }
+    }
     pub fn dimensions(&self) -> (f64, f64) {
         let dim = |k: &str| self.data[k].as_f64().unwrap_or(1.).max(1.);
         (dim("display_width"), dim("display_height"))
@@ -401,8 +417,18 @@ impl Clip {
         } else {
             128 * tracks.len()
         };
+        // Keep frames in [start, end). Snap both boundaries so a three-second
+        // selection between frames still spans three seconds on coarse time bases.
+        let (start_time, end_time) = if lossless {
+            (self.start, self.end)
+        } else {
+            (self.video_seek(self.start), self.video_seek(self.end))
+        };
+        if end_time <= start_time {
+            return Err("Select at least one video frame".into());
+        }
         let budget = target
-            .map(|mb| (mb * 8192. / (self.end - self.start) - audio as f64).max(100.) as u32)
+            .map(|mb| (mb * 8192. / (end_time - start_time) - audio as f64).max(100.) as u32)
             .unwrap_or(source.unwrap_or(4000));
         let field = |s: &str| self.data[s].as_str().map(str::to_owned);
         let fallback = self
@@ -428,8 +454,8 @@ impl Clip {
             video_bitrate_k: budget.min(source.unwrap_or(u32::MAX)).max(100),
             source_video_bitrate_k: source,
             target_size_mb: target,
-            start_time: self.start,
-            end_time: self.end,
+            start_time,
+            end_time,
             remove_audio: silent,
             audio_track_indices: (!silent && !lossless).then_some(tracks),
             audio_normalize: Some(!silent && !lossless && p.normalize),
@@ -468,7 +494,13 @@ pub fn unique(
 
     // Each stem has its own suffix sequence. Probe each candidate once per batch.
     let base = dir.join(format!("{stem}-vidcord.{ext}"));
-    let next = next_suffix.entry(base.clone()).or_default();
+    // Keep suffixes deterministic on the default Windows and macOS filesystems.
+    // The atomic reservation also handles aliases on case-insensitive mounts.
+    #[cfg(any(windows, target_os = "macos"))]
+    let key = dir.join(format!("{}-vidcord.{ext}", stem.to_lowercase()));
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let key = base.clone();
+    let next = next_suffix.entry(key).or_default();
     loop {
         let n = *next;
         *next += 1;
@@ -485,11 +517,40 @@ pub fn unique(
     }
 }
 
+#[derive(Default)]
+struct Skipped {
+    unreadable: usize,
+    folder_links: usize,
+    unsupported: usize,
+}
+
+impl Skipped {
+    fn summary(&self, imported: usize, detail: String) -> String {
+        let mut parts = vec![];
+        for (count, reason) in [
+            (self.unreadable, "unreadable"),
+            (self.folder_links, "linked folders skipped"),
+            (self.unsupported, "unsupported files skipped"),
+        ] {
+            if count != 0 {
+                parts.push(format!("{count} {reason}"));
+            }
+        }
+        if parts.is_empty() {
+            return detail;
+        }
+        if !detail.is_empty() {
+            parts.push(detail);
+        }
+        format!("{imported} imported · {}", parts.join(" · "))
+    }
+}
+
 fn scan(
     mut paths: Vec<PathBuf>,
     mut progress: impl FnMut(usize, usize, usize) -> bool,
-) -> (Vec<PathBuf>, usize, bool) {
-    let mut skipped = 0;
+) -> (Vec<PathBuf>, Skipped, bool) {
+    let mut skipped = Skipped::default();
     let mut folders = 0;
     let mut limited = false;
     let mut files = vec![];
@@ -500,14 +561,64 @@ fn scan(
             limited = true;
             break;
         }
+        let visited = 100_000 - remaining;
         remaining -= 1;
-        if seen.len().is_multiple_of(128) && !progress(seen.len(), folders, files.len()) {
+        if visited.is_multiple_of(128) && !progress(visited, folders, files.len()) {
             break;
         }
-        let Ok(meta) = path.symlink_metadata() else {
+        let Ok(mut meta) = path.symlink_metadata() else {
+            skipped.unreadable += 1;
             continue;
         };
-        if meta.is_symlink() || !seen.insert(path.clone()) {
+        // Follow individual video links as in 7.9, never recurse into linked
+        // directories. Only resolve links to keep regular scans inexpensive.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            // Directory junctions are reparse points but need not be symlinks.
+            if meta.is_dir() && meta.file_attributes() & 0x400 != 0 {
+                skipped.folder_links += 1;
+                continue;
+            }
+        }
+        let linked = meta.is_symlink();
+        if linked {
+            let Ok(target) = path.metadata() else {
+                skipped.unreadable += 1;
+                continue;
+            };
+            if target.is_dir() {
+                skipped.folder_links += 1;
+                continue;
+            }
+            meta = target;
+        }
+        if !meta.is_dir()
+            && !(meta.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|ext| VIDEO.iter().any(|v| ext.eq_ignore_ascii_case(v))))
+        {
+            skipped.unsupported += 1;
+            continue;
+        }
+        let key = if linked {
+            let Ok(resolved) = path.canonicalize() else {
+                skipped.unreadable += 1;
+                continue;
+            };
+            #[cfg(windows)]
+            // canonicalize returns a verbatim path, unlike ordinary picker paths.
+            let resolved = match resolved.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+                Some(p) if p.starts_with(r"UNC\") => PathBuf::from(format!(r"\\{}", &p[4..])),
+                Some(p) => PathBuf::from(p),
+                None => resolved,
+            };
+            resolved
+        } else {
+            path.clone()
+        };
+        if !seen.insert(key) {
             continue;
         }
         if meta.is_dir() {
@@ -521,17 +632,13 @@ fn scan(
                         }
                         match entry {
                             Ok(e) => paths.push(e.path()),
-                            Err(_) => skipped += 1,
+                            Err(_) => skipped.unreadable += 1,
                         }
                     }
                 }
-                Err(_) => skipped += 1,
+                Err(_) => skipped.unreadable += 1,
             }
-        } else if meta.is_file()
-            && path
-                .extension()
-                .is_some_and(|ext| VIDEO.iter().any(|v| ext.eq_ignore_ascii_case(v)))
-        {
+        } else {
             files.push(path)
         }
     }
@@ -547,7 +654,40 @@ fn folder_scan_deduplicates_overlapping_selections() {
     let (paths, skipped, limited) =
         scan(vec![clip.clone(), root.path().to_owned()], |_, _, _| true);
     assert_eq!(paths, vec![clip]);
-    assert_eq!(skipped, 0);
+    assert_eq!(skipped.unsupported, 1);
+    assert_eq!(skipped.unreadable, 0);
+    assert!(!limited);
+}
+
+#[test]
+fn scan_reports_missing_files_alongside_successes() {
+    let dir = tempfile::tempdir().unwrap();
+    let good = dir.path().join("valid.mp4");
+    std::fs::write(&good, []).unwrap();
+    let (files, skipped, _) = scan(vec![good, dir.path().join("missing.mp4")], |_, _, _| true);
+    assert_eq!(
+        skipped.summary(files.len(), String::new()),
+        "1 imported · 1 unreadable"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn file_links_import_once_and_folder_links_are_reported() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let file = root.join("video.mp4");
+    std::fs::write(&file, []).unwrap();
+    let link = root.join("linked.mov");
+    symlink(&file, &link).unwrap();
+    symlink(&root, root.join("loop")).unwrap();
+    symlink("missing", root.join("broken.mp4")).unwrap();
+    assert_eq!(scan(vec![link.clone()], |_, _, _| true).0, vec![link]);
+    let (files, skipped, limited) = scan(vec![root], |_, _, _| true);
+    assert_eq!(files.len(), 1);
+    assert_eq!(skipped.folder_links, 1);
+    assert_eq!(skipped.unreadable, 1);
     assert!(!limited);
 }
 
@@ -612,7 +752,7 @@ pub fn import(handle: AppHandle, paths: Vec<PathBuf>, latest: bool, single_mode:
                 clips.push((path, data))
             }
             other => {
-                skipped += 1;
+                skipped.unreadable += 1;
                 error = other.err().unwrap_or_else(|| "No playable duration".into());
             }
         };
@@ -660,9 +800,7 @@ pub fn import(handle: AppHandle, paths: Vec<PathBuf>, latest: bool, single_mode:
         if !clips.is_empty() {
             error.clear()
         }
-        if skipped > 0 {
-            error = format!("{} imported · {skipped} unreadable  {error}", clips.len())
-        }
+        error = skipped.summary(clips.len(), error);
         if limited {
             error.push_str(" Scan incomplete · 100,000 item limit")
         }

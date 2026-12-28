@@ -185,22 +185,47 @@ struct OutputReservation {
 
 impl OutputReservation {
     fn create(path: String) -> Result<Self, String> {
-        let path = std::path::PathBuf::from(path);
-        match std::fs::OpenOptions::new()
+        Self::reserve(PathBuf::from(path)).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                "The output filename became unavailable. Try Compress again to choose a new name."
+                    .into()
+            } else {
+                format!("Could not reserve the output file: {error}")
+            }
+        })
+    }
+
+    // The filesystem decides which names alias, including on network shares.
+    // Never open an existing file, even if the earlier planning pass saw it free.
+    fn batch(path: PathBuf) -> Result<Self, String> {
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .ok_or("Invalid batch filename")?;
+        for n in 0..10000 {
+            let candidate = if n == 0 {
+                path.clone()
+            } else {
+                path.with_file_name(format!("{stem}-{n}.mp4"))
+            };
+            match Self::reserve(candidate) {
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("Could not reserve the output file: {e}")),
+                Ok(file) => return Ok(file),
+            }
+        }
+        Err("No free batch output filename".into())
+    }
+
+    fn reserve(path: PathBuf) -> std::io::Result<Self> {
+        std::fs::OpenOptions::new()
             .create_new(true)
             .write(true)
-            .open(&path)
-        {
-            Ok(_) => Ok(Self {
-                path,
-                committed: false,
-            }),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(
-                "The output filename became unavailable. Try Compress again to choose a new name."
-                    .to_string(),
-            ),
-            Err(error) => Err(format!("Could not reserve the output file: {error}")),
-        }
+            .open(&path)?;
+        Ok(Self {
+            path,
+            committed: false,
+        })
     }
 
     fn commit(&mut self) {
@@ -2392,8 +2417,8 @@ fn measure_audio_peak_gains_db(
         return Err("Cancelled".to_string());
     }
 
-    let duration = format!("{:.3}", opts.end_time - opts.start_time);
-    let start_time = format!("{:.3}", opts.start_time);
+    let duration = format!("{:.6}", opts.end_time - opts.start_time);
+    let start_time = format!("{:.6}", opts.start_time);
     let mut cmd_args = vec![
         "-hide_banner".to_string(),
         "-nostdin".to_string(),
@@ -2635,8 +2660,8 @@ async fn run_ffmpeg_pass(
         cmd_args.extend(["-hwaccel".into(), "auto".into()]);
     }
 
-    let duration = format!("{:.3}", context.clip_duration);
-    let start_time = format!("{:.3}", opts.start_time);
+    let duration = format!("{:.6}", context.clip_duration);
+    let start_time = format!("{:.6}", opts.start_time);
 
     if opts.lossless_trim {
         cmd_args.extend([
@@ -3466,17 +3491,18 @@ struct BatchEncodedOutput {
 
 async fn run_batch_item(
     app: &AppHandle,
-    opts: CompressOptions,
+    mut opts: CompressOptions,
     context: BatchProgressContext,
     job_id: u64,
     encode_threads: Option<u32>,
 ) -> Result<BatchEncodedOutput, String> {
     let target_bytes = target_size_bytes(opts.target_size_mb)?;
-    let reservation_path = opts.output_path.clone();
+    let reservation_path = PathBuf::from(&opts.output_path);
     let mut output_reservation =
-        tokio::task::spawn_blocking(move || OutputReservation::create(reservation_path))
+        tokio::task::spawn_blocking(move || OutputReservation::batch(reservation_path))
             .await
             .map_err(|error| error.to_string())??;
+    opts.output_path = output_reservation.path.to_string_lossy().into_owned();
     let clip_duration = opts.end_time - opts.start_time;
     let total_attempts = max_adaptive_attempts(&opts, target_bytes.is_some());
     let mut smallest_oversize_bytes: Option<u64> = None;
@@ -6297,6 +6323,22 @@ mod tests {
         assert_eq!(tracker.active.len(), 1);
         assert_eq!(tracker.update(0, 100, "completed"), (50, 0, 1, 1.0));
         assert_eq!(tracker.update(1, 100, "failed"), (100, 0, 2, 2.0));
+    }
+
+    #[test]
+    fn batch_retries_collisions_and_only_cleans_its_own_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("clip-vidcord.mp4");
+        std::fs::write(&base, b"keep").unwrap();
+        let first = OutputReservation::batch(base.clone()).unwrap();
+        let second = OutputReservation::batch(base.clone()).unwrap();
+        assert!(first.path.ends_with("clip-vidcord-1.mp4"));
+        assert!(second.path.ends_with("clip-vidcord-2.mp4"));
+        let path = second.path.clone();
+        drop(second);
+        assert!(!path.exists());
+        assert!(first.path.exists());
+        assert_eq!(std::fs::read(base).unwrap(), b"keep");
     }
 
     #[test]

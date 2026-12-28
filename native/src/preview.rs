@@ -760,7 +760,14 @@ impl Preview {
                 tx
             });
             let clock = audio();
-            let frames = worker.request(t, c.end, clock.clone(), size, hint);
+            let frames = worker.request(
+                t,
+                c.end,
+                clock.clone(),
+                size,
+                hint,
+                c.data["color_range"] == "pc",
+            );
             self.session = Some(Session {
                 _decoder: None,
                 _audio: clock,
@@ -805,6 +812,7 @@ impl Preview {
                 return;
             }
         }
+        let video_start = c.video_seek(t);
         let mut decoder = raw_command("ffmpeg");
         let mut filter = if c.data["tone_map_preview"] == true {
             crate::compression::hdr_filter(Some(size), "yuv444p")
@@ -836,7 +844,7 @@ impl Preview {
                 "-threads",
                 if play || t == 0. { "3" } else { "6" },
                 "-ss",
-                &t.to_string(),
+                &video_start.to_string(),
                 "-i",
             ])
             .arg(&c.path)
@@ -945,7 +953,7 @@ impl Preview {
                     let Ok(pts) = stamps.recv_timeout(Duration::from_secs(2)) else {
                         break;
                     };
-                    let delta = pts as f64 / 1e6;
+                    let delta = pts as f64 / 1e6 + (video_start - t);
                     if delta >= duration {
                         break;
                     }
@@ -995,7 +1003,7 @@ pub fn snapshot(c: &Clip, time: f64, crop: Option<&str>) -> Result<Vec<u8>, Stri
         time
     };
     let mut cmd = command("ffmpeg");
-    cmd.args(["-nostdin", "-ss", &time.to_string(), "-i"])
+    cmd.args(["-nostdin", "-ss", &c.video_seek(time).to_string(), "-i"])
         .arg(&c.path);
     let mut filters = Vec::new();
     if c.data["tone_map_preview"] == true {

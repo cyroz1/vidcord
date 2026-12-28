@@ -498,7 +498,7 @@ fn probe_video_once(
         // Select the stream-specific container with all its children. FFprobe
         // 4.x has no stream_side_data alias, and generic side_data also enables
         // packet/frame decoding (with malformed JSON in older versions).
-        "format=duration,start_time,bit_rate,format_name:stream=index,codec_name,codec_type,width,height,avg_frame_rate,r_frame_rate,sample_aspect_ratio,display_aspect_ratio,bit_rate,channels,duration,size,pix_fmt,color_space,color_transfer,color_primaries:stream_tags=title,name,language,handler_name:stream_side_data_list:stream_disposition=attached_pic",
+        "format=duration,start_time,bit_rate,format_name:stream=index,codec_name,codec_type,width,height,avg_frame_rate,r_frame_rate,time_base,color_range,sample_aspect_ratio,display_aspect_ratio,bit_rate,channels,duration,size,pix_fmt,color_space,color_transfer,color_primaries:stream_tags=title,name,language,handler_name:stream_side_data_list:stream_disposition=attached_pic",
         "--",
         path,
     ]);
@@ -707,6 +707,8 @@ fn parse_video_probe(stdout: &[u8]) -> Result<serde_json::Value, Box<dyn std::er
         "frame_rate": frame_rate,
         "start_time": format["start_time"].as_str().and_then(|s|s.parse::<f64>().ok()),
         "nominal_rate": nominal_rate,
+        "time_base": video["time_base"].as_str().and_then(parse_rate),
+        "color_range": video["color_range"].as_str(),
         "variable_rate": nominal_rate.is_some_and(|rate|(rate-frame_rate).abs()>0.001),
         "bitrate": bitrate,
         "codec": codec,

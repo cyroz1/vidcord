@@ -55,6 +55,40 @@ fn keyframe_alignment_cannot_leak_filters() {
     assert_eq!(o.audio_normalize, Some(false));
 }
 #[test]
+fn seek_uses_video_ticks_without_moving_lossless_boundaries() {
+    let mut c = clip();
+    std::sync::Arc::make_mut(&mut c.data)["time_base"] = json!(1. / 60.);
+    assert_eq!(c.video_seek(0.), 0.);
+    assert_eq!(c.video_seek(6.72), 404. / 60.);
+    assert_eq!(c.video_seek(6.733334), 404. / 60.);
+    c.trim(6.72, 9.72, false);
+    let opts = |c: &Clip, mode| {
+        c.options(&Profile::default(), mode, "libx264", "out.mp4".into())
+            .unwrap()
+    };
+    let standard = opts(&c, 0);
+    assert_eq!(standard.start_time, 404. / 60.);
+    assert!((standard.end_time - standard.start_time - 3.).abs() < 1e-8);
+    c.keys = Some(json!({"keyframe_times":[0.,6.72,9.72]}).into());
+    assert_eq!(opts(&c, 2).start_time, 6.72);
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn batch_plans_distinct_names_for_case_variants() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut used = Default::default();
+    for (input, expected) in [
+        ("A/Clip.mp4", "Clip-vidcord.mp4"),
+        ("B/clip.mkv", "clip-vidcord-1.mp4"),
+    ] {
+        let path = media::unique(input.as_ref(), dir.path(), "mp4", &mut used);
+        assert!(path.ends_with(expected));
+        std::fs::File::create_new(path).unwrap();
+    }
+}
+
+#[test]
 fn queue_paths_do_not_collide() {
     let d = tempfile::tempdir().unwrap();
     let mut used = Default::default();
@@ -174,6 +208,8 @@ fn native_round_trip() {
             "libx264",
             "-g",
             "30",
+            "-video_track_timescale",
+            "30",
             "-pix_fmt",
             "yuv420p",
             "-c:a",
@@ -223,6 +259,10 @@ fn native_round_trip() {
     );
     let png = crate::preview::snapshot(&e.clips[0], 1., None).unwrap();
     assert_eq!(image::load_from_memory(&png).unwrap().width(), 320);
+    // On a coarse 1/30 time base, nearest-tick rounding used to save frame 30.
+    let between = crate::preview::snapshot(&e.clips[0], 1.006, None).unwrap();
+    let next = crate::preview::snapshot(&e.clips[0], 31. / 30., None).unwrap();
+    assert!(between == next && between != png);
     for (mode, x, ext) in [
         (0, 74., "mp4"),
         (1, 181., "mp4"),
@@ -260,6 +300,7 @@ fn native_round_trip() {
         if mode == 0 {
             assert_eq!(e.panel, "Keep original quality?");
             e.panel.clear();
+            e.clips[0].trim(0.006, 2.006, false);
             e.export()
         }
         assert!(e.busy, "export click ignored in mode {mode}");
@@ -286,6 +327,26 @@ fn native_round_trip() {
         );
         if ext == "mp4" {
             assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "h264")
+        }
+        if mode == 0 {
+            let packets = Command::new("ffprobe")
+                .args([
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "v:0",
+                    "-count_packets",
+                    "-show_entries",
+                    "stream=nb_read_packets",
+                    "-of",
+                    "csv=p=0",
+                ])
+                .arg(&file)
+                .output()
+                .unwrap();
+            assert!(packets.status.success());
+            assert_eq!(String::from_utf8_lossy(&packets.stdout).trim(), "60");
+            e.clips[0].trim(0., 3., false);
         }
         if mode == 4 {
             let second = root.join("second-vidcord.mp4");

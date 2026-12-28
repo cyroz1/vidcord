@@ -52,6 +52,7 @@ struct Reader {
     height: usize,
     size: [usize; 2],
     hd: bool,
+    full: bool,
     attrs: IMFAttributes,
     runtime: std::rc::Rc<Runtime>,
 }
@@ -150,6 +151,8 @@ impl Reader {
                 height,
                 size,
                 hd,
+                full: fmt.GetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE).ok()
+                    == Some(MFNominalRange_0_255.0 as u32),
                 attrs,
                 runtime,
             })
@@ -179,6 +182,11 @@ impl Reader {
     }
 
     fn stream(&mut self, job: &Job, current: &AtomicU64, ctx: &Context) -> Result<()> {
+        // Some drivers omit the nominal range. Refuse a limited-range
+        // conversion of explicitly full-range input and use the software fallback.
+        if job.full_range && !self.full {
+            return Err(windows::Win32::Foundation::E_FAIL.into());
+        }
         self.resize(job.size);
         let mut scan = None;
         if job.clock.is_none() {
@@ -377,7 +385,7 @@ impl Reader {
     }
     fn lookup(&mut self, t: f64, size: [usize; 2]) -> Option<ColorImage> {
         let yuv = self.exact.as_mut()?.get(t, size)?;
-        let color = Self::color(self.hd);
+        let color = Self::color(self.hd, self.full);
         Some(ColorImage::new(
             size,
             yuv.as_chunks::<3>().0.iter().map(|&px| color(px)).collect(),
@@ -411,10 +419,10 @@ impl Reader {
         cache.put(previous, pts);
         // Match Preview::thumbnail's sampling grid without reading back the
         // cache file or converting pixels that the thumbnail discards.
-        Ok(thumbnail.then(|| Self::index_thumbnail(&cache.yuv, self.size, self.hd)))
+        Ok(thumbnail.then(|| Self::index_thumbnail(&cache.yuv, self.size, self.hd, self.full)))
     }
-    fn index_thumbnail(data: &[u8], [w, h]: [usize; 2], hd: bool) -> ColorImage {
-        let color = Self::color(hd);
+    fn index_thumbnail(data: &[u8], [w, h]: [usize; 2], hd: bool, full: bool) -> ColorImage {
+        let color = Self::color(hd, full);
         let mut pixels = Vec::with_capacity(w.div_ceil(3) * h.div_ceil(3));
         for row in data.as_chunks::<3>().0.chunks_exact(w).step_by(3) {
             pixels.extend(row.iter().step_by(3).map(|&px| color(px)));
@@ -425,7 +433,13 @@ impl Reader {
         self.map(buffer, |reader, pixels, stride, rows| {
             ColorImage::new(reader.size, {
                 let mut out = vec![egui::Color32::TRANSPARENT; reader.size[0] * reader.size[1]];
-                reader.sample_into(pixels, stride, rows, &mut out, Self::color(reader.hd));
+                reader.sample_into(
+                    pixels,
+                    stride,
+                    rows,
+                    &mut out,
+                    Self::color(reader.hd, reader.full),
+                );
                 out
             })
         })
@@ -562,15 +576,20 @@ impl Reader {
         }
         Ok(convert(self, &self.pixels, self.stride, self.rows))
     }
-    fn color(hd: bool) -> impl Fn([u8; 3]) -> egui::Color32 {
-        let (rv, gu, gv, bu) = if hd {
-            (459, 55, 136, 541)
-        } else {
-            (409, 100, 208, 516)
+    fn color(hd: bool, full: bool) -> impl Fn([u8; 3]) -> egui::Color32 {
+        let (rv, gu, gv, bu) = match (hd, full) {
+            (true, false) => (459, 55, 136, 541),
+            (false, false) => (409, 100, 208, 516),
+            (true, true) => (403, 48, 120, 475),
+            (false, true) => (359, 88, 183, 454),
         };
         move |[y, u, v]| {
             let byte = |v: i32| (v >> 8).clamp(0, 255) as u8;
-            let l = 298 * (y as i32 - 16) + 128;
+            let l = if full {
+                256 * y as i32
+            } else {
+                298 * (y as i32 - 16)
+            } + 128;
             let u = u as i32 - 128;
             let v = v as i32 - 128;
             egui::Color32::from_rgb(
@@ -602,11 +621,24 @@ impl Reader {
     }
 }
 #[test]
+fn nominal_range_preserves_full_range_shadows_and_highlights() {
+    for hd in [false, true] {
+        let full = Reader::color(hd, true);
+        let limited = Reader::color(hd, false);
+        for y in [0, 16, 128, 235, 255] {
+            assert_eq!(full([y, 128, 128]), egui::Color32::from_gray(y));
+        }
+        assert_eq!(limited([16, 128, 128]), egui::Color32::BLACK);
+        assert_eq!(limited([235, 128, 128]), egui::Color32::WHITE);
+    }
+}
+
+#[test]
 fn index_thumbnails_match_decoded_grid() {
     for size in [[1, 1], [11, 7], [540, 304]] {
         let bytes: Vec<u8> = (0..size[0] * size[1] * 3).map(|n| n as u8).collect();
-        for hd in [false, true] {
-            let color = Reader::color(hd);
+        for (hd, full) in [(false, false), (true, false), (false, true), (true, true)] {
+            let color = Reader::color(hd, full);
             let image = ColorImage::new(
                 size,
                 bytes
@@ -617,7 +649,7 @@ fn index_thumbnails_match_decoded_grid() {
                     .collect(),
             );
             assert_eq!(
-                Reader::index_thumbnail(&bytes, size, hd),
+                Reader::index_thumbnail(&bytes, size, hd, full),
                 Preview::thumbnail(&image)
             );
         }
@@ -675,6 +707,7 @@ fn drag_preroll_limits_readbacks_and_includes_a_nearby_sample() {
 }
 struct Job {
     index: Option<FrameSender>,
+    full_range: bool,
     size: [usize; 2],
     id: u64,
     t: f64,
@@ -778,7 +811,9 @@ fn select_reader(
         else {
             return;
         };
-        if (next.width, next.height, next.hd) != (reader.width, reader.height, reader.hd) {
+        if (next.width, next.height, next.hd, next.full)
+            != (reader.width, reader.height, reader.hd, reader.full)
+        {
             return;
         }
         next
@@ -945,10 +980,12 @@ impl Worker {
         clock: Option<Arc<audio::Clock>>,
         size: [usize; 2],
         hint: Option<FrameSender>,
+        full_range: bool,
     ) -> Receiver<(f64, ColorImage)> {
         let (frames, rx) = mpsc::sync_channel(1);
         let id = self.current.fetch_add(1, Ordering::AcqRel) + 1;
         let _ = self.tx.send(Job {
+            full_range,
             index: None,
             size,
             hint,
@@ -974,6 +1011,13 @@ fn hardware_fixture() {
         return;
     };
     let mut reader = Reader::open(std::path::Path::new(&path), [540, 304]).unwrap();
+    let meta = ffmpeg::probe_video(
+        &std::path::Path::new(&path).to_string_lossy(),
+        ffmpeg::start_probe_generation(),
+    )
+    .unwrap();
+    let clip = Clip::new(std::path::PathBuf::from(&path), meta);
+    assert_eq!(reader.full, clip.data["color_range"] == "pc");
     reader.opening = Some(reader.read_sample().unwrap());
     for t in [0., 6.72, 17.28, 0.5] {
         let (index, thumbs) = mpsc::sync_channel(4);
@@ -982,6 +1026,7 @@ fn hardware_fixture() {
         reader
             .stream(
                 &Job {
+                    full_range: clip.data["color_range"] == "pc",
                     index: (t == 0.).then_some(index),
                     size: [540, 304],
                     hint: Some(hint),
@@ -1015,6 +1060,7 @@ fn hardware_fixture() {
             reader
                 .stream(
                     &Job {
+                        full_range: clip.data["color_range"] == "pc",
                         index: None,
                         size: [540, 304],
                         hint: None,
@@ -1032,7 +1078,7 @@ fn hardware_fixture() {
             assert!(indexed.pixels == decoded.pixels);
         }
         let reference = command("ffmpeg")
-            .args(["-ss", &t.to_string(), "-i"])
+            .args(["-ss", &clip.video_seek(t).to_string(), "-i"])
             .arg(&path)
             .args([
                 "-map",
@@ -1051,6 +1097,29 @@ fn hardware_fixture() {
             .output()
             .unwrap();
         assert!(reference.status.success());
+        // Compare the app's actual full-resolution PNG too. This exercises
+        // the snapshot command independently of the raw reference pipeline.
+        let png = super::snapshot(&clip, t, None).unwrap();
+        let saved = image::load_from_memory(&png)
+            .unwrap()
+            .resize_exact(540, 304, image::imageops::FilterType::Nearest)
+            .into_rgb8();
+        let snapshot_diff = image
+            .pixels
+            .iter()
+            .zip(saved.pixels())
+            .map(|(a, b)| {
+                a.r().abs_diff(b[0]) as u64
+                    + a.g().abs_diff(b[1]) as u64
+                    + a.b().abs_diff(b[2]) as u64
+            })
+            .sum::<u64>() as f64
+            / saved.as_raw().len() as f64;
+        eprintln!("frame {time}, snapshot difference {snapshot_diff:.2}");
+        assert!(
+            snapshot_diff < 5.,
+            "GPU preview differs from saved PNG at {time} seconds"
+        );
         assert_eq!(reference.stdout.len(), image.pixels.len() * 3);
         let diff = image
             .pixels
@@ -1116,7 +1185,7 @@ fn cold_seeks_match_continuous_decode() {
         .chain((0..20).map(|n| span * 0.72 - n as f64 / 60.))
     {
         worker.cancel();
-        let rx = worker.request(t, duration, None, size, None);
+        let rx = worker.request(t, duration, None, size, None, meta["color_range"] == "pc");
         let (stamp, img) = rx.recv_timeout(Duration::from_secs(8)).unwrap();
         assert_eq!(stamp, t);
         received.push((t, img));
@@ -1131,6 +1200,7 @@ fn cold_seeks_match_continuous_decode() {
         reference
             .stream(
                 &Job {
+                    full_range: meta["color_range"] == "pc",
                     index: None,
                     size,
                     id: 1,
