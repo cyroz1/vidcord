@@ -91,10 +91,13 @@ async function formatGeneratedIndex(directory) {
     for (const dependency of chunk.imports ?? []) visit(dependency);
   };
   visit("src/web/WebApp.tsx");
-  hints.push(`    <link rel="preload" as="image" type="image/webp" fetchpriority="high"
-    media="(min-width: 761px)"
-    imagesrcset="/marketing-assets/window-480.webp 480w, /marketing-assets/window-578.webp 578w"
+  for (const theme of ["light", "dark"]) {
+    const base = theme === "light" ? "window-light" : "window";
+    hints.push(`    <link rel="preload" as="image" type="image/webp" fetchpriority="high"
+    media="(min-width: 761px) and (prefers-color-scheme: ${theme})"
+    imagesrcset="/marketing-assets/${base}-480.webp 480w, /marketing-assets/${base}-574.webp 574w"
     imagesizes="(max-width: 760px) calc(100vw - 36px), (max-width: 1040px) 560px, 500px" />`);
+  }
   sourceWithMarketingStylesheet = sourceWithMarketingStylesheet.replace(
     "  </head>",
     `${hints.join("\n")}\n  </head>`

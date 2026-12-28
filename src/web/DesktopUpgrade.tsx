@@ -139,6 +139,7 @@ type ImageVariant = { file: string; width: number };
 type ScreenshotProps = {
   fallback: string;
   variants?: readonly ImageVariant[];
+  lightVariants?: readonly ImageVariant[];
   width: number;
   height: number;
   alt: string;
@@ -354,18 +355,46 @@ function DownloadIcon() {
   );
 }
 
-function Screenshot({ fallback, variants, width, height, alt, sizes, loading }: ScreenshotProps) {
+function windowScreenshot(name: string, alt: string): ScreenshotProps {
+  const variants = (base: string) =>
+    [480, 574].map((width) => ({ file: base + "-" + width + ".webp", width }));
+  return {
+    fallback: name + ".png",
+    variants: variants(name),
+    lightVariants: variants(name + "-light"),
+    width: 574,
+    height: 835,
+    alt,
+  };
+}
+
+function Screenshot({
+  fallback,
+  variants,
+  lightVariants,
+  width,
+  height,
+  alt,
+  sizes,
+  loading,
+}: ScreenshotProps) {
+  function source(images?: readonly ImageVariant[], media?: string) {
+    if (!images?.length) return null;
+    return (
+      <source
+        type="image/webp"
+        media={media}
+        srcSet={images
+          .map(({ file, width: variantWidth }) => asset(file) + " " + variantWidth + "w")
+          .join(", ")}
+        sizes={sizes ?? "(max-width: 760px) calc(100vw - 36px), (max-width: 1040px) 560px, 500px"}
+      />
+    );
+  }
   return (
     <picture>
-      {variants && variants.length > 0 ? (
-        <source
-          type="image/webp"
-          srcSet={variants
-            .map(({ file, width: variantWidth }) => `${asset(file)} ${variantWidth}w`)
-            .join(", ")}
-          sizes={sizes ?? "(max-width: 760px) calc(100vw - 36px), (max-width: 1040px) 560px, 500px"}
-        />
-      ) : null}
+      {source(lightVariants, "(prefers-color-scheme: light)")}
+      {source(variants)}
       <img
         src={asset(fallback)}
         width={width}
@@ -861,25 +890,12 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
         </div>
 
         <div className="hero-product" aria-label="vidcord desktop application screenshot">
-          <div className="product-window">
-            <div className="window-bar" aria-hidden="true">
-              <span />
-              <span />
-              <span />
-            </div>
-            <Screenshot
-              fallback="window.png"
-              variants={[
-                { file: "window-480.webp", width: 480 },
-                { file: "window-578.webp", width: 578 },
-              ]}
-              width={578}
-              height={869}
-              loading="lazy"
-              alt="vidcord desktop app with Compress mode, video preview, trim timeline, and Discord target controls"
-              sizes="(max-width: 760px) calc(100vw - 36px), (max-width: 1040px) 560px, 500px"
-            />
-          </div>
+          <Screenshot
+            {...windowScreenshot(
+              "window",
+              "vidcord desktop app with Compress mode, video preview, trim timeline, and Discord target controls"
+            )}
+          />
         </div>
       </section>
 
@@ -1044,16 +1060,10 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
           "A separate desktop setting can close the app after successful exports, snapshots, and batches.",
           "User-approved desktop updates verify GitHub’s published SHA-256 digest and an independent Ed25519 release signature before opening.",
         ]}
-        image={{
-          fallback: "advancedmode.png",
-          variants: [
-            { file: "advancedmode-480.webp", width: 480 },
-            { file: "advancedmode-578.webp", width: 578 },
-          ],
-          width: 578,
-          height: 869,
-          alt: "vidcord advanced mode with target size, resolution, and encoder controls",
-        }}
+        image={windowScreenshot(
+          "advancedmode",
+          "vidcord advanced mode with target size, resolution, and encoder controls"
+        )}
       />
 
       <DetailSection
@@ -1063,16 +1073,10 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
           "Trim edges snap outward to keyframes; keep audio or remove every track without re-encoding.",
           "Desktop can offer it when a size target should fit, then falls back to compression if copy fails.",
         ]}
-        image={{
-          fallback: "losslesstrim.png",
-          variants: [
-            { file: "losslesstrim-480.webp", width: 480 },
-            { file: "losslesstrim-578.webp", width: 578 },
-          ],
-          width: 578,
-          height: 869,
-          alt: "vidcord Lossless Trim mode with keyframe-aligned trim controls and no video re-encoding",
-        }}
+        image={windowScreenshot(
+          "losslesstrim",
+          "vidcord Lossless Trim mode with keyframe-aligned trim controls and no video re-encoding"
+        )}
       />
 
       <DetailSection
@@ -1083,16 +1087,10 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
           "Palette or quality optimization and size retries preserve the selected rate; animated images are silent.",
         ]}
         reverse
-        image={{
-          fallback: "gifmode.png",
-          variants: [
-            { file: "gifmode-480.webp", width: 480 },
-            { file: "gifmode-578.webp", width: 578 },
-          ],
-          width: 578,
-          height: 869,
-          alt: "vidcord GIF mode with Discord size targets, frame-rate control, trim timeline, and animated image export controls",
-        }}
+        image={windowScreenshot(
+          "gifmode",
+          "vidcord GIF mode with Discord size targets, frame-rate control, trim timeline, and animated image export controls"
+        )}
       />
 
       <DetailSection
@@ -1104,16 +1102,10 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
           "Continue after failures, retry failed browser jobs, or cancel and skip queued work.",
           "Browser Batch uses one Compress profile; desktop adds per-file trims and collision-safe MP4 outputs.",
         ]}
-        image={{
-          fallback: "batchmode.png",
-          variants: [
-            { file: "batchmode-480.webp", width: 480 },
-            { file: "batchmode-578.webp", width: 578 },
-          ],
-          width: 578,
-          height: 769,
-          alt: "vidcord Batch mode with a multi-video queue, per-file status, and aggregate compression progress",
-        }}
+        image={windowScreenshot(
+          "batchmode",
+          "vidcord Batch mode with a multi-video queue, per-file status, and aggregate compression progress"
+        )}
       />
 
       <section

@@ -581,3 +581,40 @@ test.describe("codec compatibility popover", () => {
     await expect(page.locator(".web-export-button")).toBeEnabled();
   });
 });
+
+test("desktop screenshots follow the system theme without reloading", async ({ page }) => {
+  const heroRequests = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/marketing-assets/window")) heroRequests.push(request.url());
+  });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/");
+  const windows = page.locator(".hero-product img, .detail-image img");
+  await expect(windows).toHaveCount(5);
+  await windows.evaluateAll((images) => {
+    for (const image of images) image.loading = "eager";
+  });
+  for (const [index, colorScheme] of ["light", "dark", "light"].entries()) {
+    if (index > 0) await page.emulateMedia({ colorScheme });
+    await expect
+      .poll(() =>
+        windows.evaluateAll(
+          (images, light) =>
+            images.every(
+              (image) =>
+                image.complete &&
+                image.naturalWidth > 0 &&
+                image.currentSrc.endsWith(".webp") &&
+                image.currentSrc.includes("-light-") === light
+            ),
+          colorScheme === "light"
+        )
+      )
+      .toBe(true);
+    if (index === 0) {
+      // The test server uses no-store, so preload and render may request the same URL twice.
+      expect(new Set(heroRequests).size).toBe(1);
+      expect(heroRequests[0]).toContain("window-light-");
+    }
+  }
+});

@@ -272,6 +272,11 @@ fn icon(ui: &Ui, rect: Rect, s: &str, color: C) -> bool {
             line(&[(-6., 0.), (6., 0.)]);
             line(&[(0., -6.), (0., 6.)]);
         }
+        "↑" | "↓" => {
+            let tip = if s == "↑" { -6. } else { 6. };
+            line(&[(0., -tip), (0., tip)]);
+            line(&[(-5., 0.), (0., tip), (5., 0.)]);
+        }
         "Camera" => {
             line(&[
                 (-9., -5.),
