@@ -18,6 +18,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+// Allow 10 microseconds of timestamp jitter at the 60 Hz display limit.
+const MIN_FRAME_INTERVAL_US: i64 = 16_657;
+
 // FFmpeg and the MF reader both return the first frame at or after
 // the target. Rounding down would serve the previous image near boundaries.
 fn frame_key(time: f64, fps: f64) -> i64 {
@@ -591,7 +594,16 @@ impl Preview {
             format!("scale={}:{}:flags=fast_bilinear", size[0], size[1])
         };
         if play {
-            filter.push_str(",settb=AVTB,showinfo=checksum=0");
+            // Apply the display interval before scaling, HDR conversion and
+            // pipe transfer. Keep source PTS for the audio clock and VFR.
+            if c.fps() > 60. {
+                filter = format!(
+                    "settb=AVTB,select='isnan(prev_selected_pts)+gte(pts-prev_selected_pts,{MIN_FRAME_INTERVAL_US})',{filter}"
+                );
+            } else {
+                filter.push_str(",settb=AVTB");
+            }
+            filter.push_str(",showinfo=checksum=0");
             decoder
                 .args(["-v", "info", "-nostats"])
                 .stderr(Stdio::piped());
@@ -649,16 +661,17 @@ impl Preview {
             });
             let wake = ctx.clone();
             std::thread::spawn(move || {
-                let mut bytes = vec![0; size[0] * size[1] * 4];
                 'next: while let Ok(step) = steps.recv_timeout(KEEP_ALIVE) {
+                    let mut pixels = vec![egui::Color32::TRANSPARENT; size[0] * size[1]];
                     for _ in 0..step.skip {
-                        if pipe.read_exact(&mut bytes).is_err() {
+                        if pipe
+                            .read_exact(bytemuck::cast_slice_mut(&mut pixels))
+                            .is_err()
+                        {
                             break 'next;
                         }
                     }
-                    let _ = step
-                        .send
-                        .send((step.time, ColorImage::from_rgba_premultiplied(size, &bytes)));
+                    let _ = step.send.send((step.time, ColorImage::new(size, pixels)));
                     wake.request_repaint();
                 }
                 drop(steps);
@@ -701,7 +714,7 @@ impl Preview {
                         if let Some(pts) = line.split_once(" pts:").and_then(|(_, rest)| {
                             rest.split_whitespace().next()?.parse::<i64>().ok()
                         }) {
-                            if tx.send(pts as f64 / 1e6).is_err() {
+                            if tx.send(pts).is_err() {
                                 break;
                             }
                         }
@@ -714,7 +727,7 @@ impl Preview {
             // FFmpeg outputs the same premultiplied RGBA layout as Color32.
             // Read into the final allocation and reuse it when skipping a frame.
             let mut pixels = vec![egui::Color32::TRANSPARENT; size[0] * size[1]];
-            let mut last = -1.;
+            let mut last = None;
             loop {
                 pixels.resize(size[0] * size[1], egui::Color32::TRANSPARENT);
                 if pipe
@@ -724,16 +737,17 @@ impl Preview {
                     break;
                 }
                 let delta = if let Some(stamps) = &stamps {
-                    let Ok(delta) = stamps.recv_timeout(Duration::from_secs(2)) else {
+                    let Ok(pts) = stamps.recv_timeout(Duration::from_secs(2)) else {
                         break;
                     };
+                    let delta = pts as f64 / 1e6;
                     if delta >= duration {
                         break;
                     }
-                    if delta - last < 1. / 60. - 0.00001 {
+                    if last.is_some_and(|prev| pts.saturating_sub(prev) < MIN_FRAME_INTERVAL_US) {
                         continue;
                     }
-                    last = delta;
+                    last = Some(pts);
                     delta
                 } else {
                     0.

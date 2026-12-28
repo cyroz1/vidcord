@@ -786,6 +786,35 @@ fn variable_rate_playback_and_steps() {
     assert_eq!(seen.len(), 26, "{seen:?}");
     assert!((seen[2] - 0.16).abs() < 0.00001);
     assert!(start.elapsed() >= Duration::from_millis(1900));
+
+    // A 120 fps source should retain every other original timestamp on
+    // the portable preview path, including when playback starts mid-clip.
+    let fast = dir.path().join("fast.mp4");
+    assert!(Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=120:duration=1",
+            "-c:v",
+            "libx264",
+        ])
+        .arg(&fast)
+        .status()
+        .unwrap()
+        .success());
+    e.load(vec![fast], false);
+    wait(&mut e, |e| e.ready() && e.preview.rendered > 0);
+    assert_eq!(e.clips[0].fps(), 120.);
+    std::sync::Arc::make_mut(&mut e.clips[0].data)["pix_fmt"] = json!("portable");
+    e.preview.reset();
+    e.seek(0.5, true);
+    wait(&mut e, |e| !e.preview.playing);
+    assert!(!e.preview.error);
+    assert_eq!(e.preview.rendered, 30);
+    assert!((e.preview.last_frame.unwrap() - 59. / 60.).abs() < 0.00001);
 }
 
 #[test]

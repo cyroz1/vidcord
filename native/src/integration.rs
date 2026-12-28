@@ -86,7 +86,10 @@ pub fn serve_clipboard() -> Result<(), arboard::Error> {
         .map(std::path::PathBuf::from)
         .collect::<Vec<_>>();
     if !paths.is_empty() && paths.iter().all(|p| p.is_absolute() && p.is_file()) {
-        arboard::Clipboard::new()?.set().wait().file_list(&paths)?;
+        // The editor may already have exited when clipboard ownership fails.
+        arboard::Clipboard::new()
+            .and_then(|mut clipboard| clipboard.set().wait().file_list(&paths))
+            .inspect_err(|_| crate::desktop::reveal(&paths))?;
     }
     Ok(())
 }
