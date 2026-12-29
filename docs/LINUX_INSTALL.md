@@ -6,6 +6,10 @@ associations, install their declared runtime dependencies, and can receive
 updates through the distribution package manager when the vidcord repository
 is configured.
 
+[APT](#debian-and-ubuntu-repository) · [DNF](#fedora-and-dnf-systems) · [pacman](#arch-linux-and-arch-linux-arm) · [AppImage](#appimage)
+
+[Live 8.0 install tests](https://github.com/cyroz1/vidcord/actions/runs/52575100424) covered fresh installs and upgrades from 7.9 on both architectures. The tests used Ubuntu 24.04, Fedora 43 with RPM Fusion Free, Arch Linux and Arch Linux ARM.
+
 ## Release files
 
 For release version `<version>`, the workflow publishes these Linux installable
@@ -63,7 +67,7 @@ matching release file in the current directory:
 # Debian or Ubuntu
 sudo apt install ./vidcord_*_amd64.deb
 
-# Fedora (replace x86_64 with aarch64 for ARM64)
+# Fedora (enable RPM Fusion Free first, use aarch64 for ARM64)
 sudo dnf install ./vidcord_*_x86_64.rpm
 
 # Arch Linux or Arch Linux ARM
@@ -133,6 +137,14 @@ delete `/etc/apt/sources.list.d/vidcord.list` and
 
 ## Fedora and DNF systems
 
+The RPM requires the full `ffmpeg` package. On Fedora, enable RPM Fusion
+Free before installing or upgrading vidcord, including one-off RPM installs.
+Without it, DNF can skip the upgrade and leave 7.9 installed.
+
+```sh
+sudo dnf install "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm"
+```
+
 Download the repository key and inspect its fingerprint. Compare it with the
 maintainer-published value through an independent, trusted channel before
 accepting it in DNF:
@@ -178,7 +190,7 @@ sudo pacman-key --add /tmp/vidcord-repo-key.asc
 sudo pacman-key --lsign-key "$fingerprint"
 ```
 
-Add the repository to `/etc/pacman.conf` before the standard repositories,
+Add the repository to `/etc/pacman.conf`,
 then install vidcord:
 
 ```sh

@@ -40,7 +40,7 @@ The [upgrade guide](UPGRADING.md) describes installation paths and the
 
 ## Verification
 
-Run the [quality gates](../README.md#quality-gates), then use the
+Run the [quality gates](../CONTRIBUTING.md#quality-gates), then use the
 [native test instructions](../native/README.md) and [browser scenarios](../scripts/e2e/README.md).
 CI checks every installer against 7.9 and verifies the complete set of
 release filenames and AppImage indexes before signing.

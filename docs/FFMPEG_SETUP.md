@@ -11,7 +11,7 @@ readable by the browser and are limited to 512 MB per file; performance depends
 on the browser, device, available memory, and source format. The browser encoder
 is fixed to `libx264`, Browser Batch uses one full-duration Compress profile for
 up to 12 files, and the browser controls the download location. See the
-[README browser capability matrix](../README.md#browser-and-desktop-capability-matrix)
+[editor comparison](EDITOR.md#desktop-and-browser-comparison)
 for the complete browser/desktop boundary.
 
 If you are [upgrading from 7.9](UPGRADING.md), keep your working FFmpeg installation.

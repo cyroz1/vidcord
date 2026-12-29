@@ -5,10 +5,7 @@ installation method, user account and location to keep one working copy.
 Finish any exports and close vidcord before replacing it. Keep FFmpeg and
 FFprobe installed. No video conversion or account migration is required.
 
-**Release candidates** are available from the
-[build workflow](https://github.com/cyroz1/vidcord/actions/workflows/build.yml?query=branch%3A8.0).
-The [public updater](RELEASE_SIGNING.md) offers published versions only.
-A branch build does not change the public update feed.
+[Download 8.0](https://github.com/cyroz1/vidcord/releases/tag/v8.0) or use the [verified updater](RELEASE_SIGNING.md).
 
 The 7.9 prompt checks GitHub for a newer release. It needs the matching
 installer, its SHA-256 digest and its detached signature. It opens setup
@@ -43,7 +40,7 @@ of the download before granting macOS permission to open it.
 | Existing installation | Replacement |
 | --- | --- |
 | Official APT repository | `sudo apt update && sudo apt install --only-upgrade vidcord` |
-| Official DNF repository | `sudo dnf upgrade vidcord` |
+| Official DNF repository | [Enable RPM Fusion Free on Fedora](LINUX_INSTALL.md#fedora-and-dnf-systems), then run `sudo dnf upgrade vidcord`. |
 | Official pacman repository | `sudo pacman -Syu` updates the whole system, including `vidcord-bin`. |
 | Direct package download | [Install the newer package](LINUX_INSTALL.md#one-off-package-installation) with the original package manager. Keep the same format and architecture. |
 | AppImage | Make the new file executable. Replace the old file in its original folder, keeping its filename, and launch it. |
@@ -71,7 +68,7 @@ migration and recovery.
   destination, preview a short clip and export it.
 - On first launch without an existing native profile, the editor reads
   compatible 7.9 settings and presets. It writes to a [separate settings
-  file](../README.md#troubleshooting). An existing 8.0 profile takes precedence.
+  file](EDITOR.md#troubleshooting). An existing 8.0 profile takes precedence.
   Keep the original settings file until you have checked the migration.
 - For missing tools, click the version, open **FFmpeg setup** and select
   **Check again**. See [FFmpeg setup](FFMPEG_SETUP.md) for platform instructions.
