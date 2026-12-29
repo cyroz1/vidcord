@@ -1681,6 +1681,20 @@ fn device_graph(opts: &CompressOptions, encoder: &str) -> Option<DeviceGraph> {
         {
             ("d3d11va", "scale")
         }
+        // For large, high-bitrate scaled AV1 jobs, offload decode even
+        // when x264 encodes. Short clips rarely amortize device startup.
+        #[cfg(target_os = "macos")]
+        "libx264"
+            if opts.source_codec.as_deref() == Some("av1")
+                && opts.source_pix_fmt.as_deref() == Some("yuv420p")
+                && opts.source_height.is_some_and(|h| h >= 1080)
+                && opts.source_video_bitrate_k.is_some_and(|k| k >= 8_000)
+                && opts.end_time - opts.start_time >= 1.0
+                && opts.scale_filter.is_some()
+                && av1_hardware_available() =>
+        {
+            ("videotoolbox", "scale")
+        }
         #[cfg(target_os = "macos")]
         "videotoolbox"
             if opts.source_codec.as_deref() == Some("av1")
@@ -1724,7 +1738,13 @@ fn device_graph(opts: &CompressOptions, encoder: &str) -> Option<DeviceGraph> {
                 .output_fps
                 .map(|rate| format!("fps={},", format_fps_filter_value(rate)))
                 .unwrap_or_default();
-            Some(format!("{fps}scale={w}:{h},format=yuv420p"))
+            // Give the CPU scaler the same planar input as software AV1 decode.
+            let planar = if encoder == "libx264" {
+                "format=yuv420p,"
+            } else {
+                ""
+            };
+            Some(format!("{fps}{planar}scale={w}:{h},format=yuv420p"))
         } else {
             Some(format!("{scaler}=w={w}:h={h}:format=nv12"))
         }
@@ -5619,6 +5639,41 @@ mod tests {
         assert!(device_graph(&o, &o.encoder).is_none());
         o.source_pix_fmt = Some("yuv420p".into());
         o.source_codec = Some("h264".into());
+        assert!(device_graph(&o, &o.encoder).is_none());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn scaled_x264_mac_decode_preserves_filter_order_and_software_fallback() {
+        let mut o = retry_test_options("libx264", None);
+        o.source_codec = Some("av1".into());
+        o.source_pix_fmt = Some("yuv420p".into());
+        o.source_video_bitrate_k = Some(32_000);
+        o.source_fps = Some(60.);
+        assert!(device_graph(&o, &o.encoder).is_none());
+        o.scale_filter = Some("854:480".into());
+        for (rate, prefix) in [(None, ""), (Some(24.), "fps=24,")] {
+            o.output_fps = rate;
+            let plan = device_graph(&o, &o.encoder);
+            assert_eq!(plan.is_some(), av1_hardware_available());
+            if let Some(g) = plan {
+                assert_eq!(g.device, "videotoolbox");
+                assert_eq!(
+                    g.filter.unwrap(),
+                    format!("{prefix}format=yuv420p,scale=854:480,format=yuv420p")
+                );
+            }
+        }
+        o.output_fps = Some(90.);
+        assert!(device_graph(&o, &o.encoder).is_none());
+        o.output_fps = None;
+        o.end_time = 0.5;
+        assert!(device_graph(&o, &o.encoder).is_none());
+        o.end_time = 10.;
+        o.source_video_bitrate_k = Some(7999);
+        assert!(device_graph(&o, &o.encoder).is_none());
+        o.source_video_bitrate_k = Some(32_000);
+        o.source_color_transfer = Some("smpte2084".into());
         assert!(device_graph(&o, &o.encoder).is_none());
     }
 

@@ -934,6 +934,14 @@ impl EguiSoftwareRender {
     }
 }
 
+// Check transparency in blocks so LLVM can vectorize the alpha reduction
+// while sparse layers still stop after the first non-opaque block.
+fn fully_opaque(pixels: &[[u8; 4]]) -> bool {
+    pixels
+        .chunks(256)
+        .all(|block| block.iter().fold(255u8, |alpha, pixel| alpha & pixel[3]) == 255)
+}
+
 fn update_canvas_tile(
     simd_impl: AvailableImpl,
     sorted_prim_cache: &[&CachedPrimitive],
@@ -1113,9 +1121,8 @@ impl CachedPrimitive {
 
     fn update_occupied_tiles(&mut self, tiles_wide: usize, tiles_tall: usize) {
         // list which tiles contain a pixel with that isn't fully transparent (also containing not color info)
-        self.opaque = self.width >= TILE_SIZE
-            && self.height >= TILE_SIZE
-            && self.buffer.iter().all(|pixel| pixel[3] == 255);
+        self.opaque =
+            self.width >= TILE_SIZE && self.height >= TILE_SIZE && fully_opaque(&self.buffer);
         self.occupied_tiles.clear();
         let max_x = self.min_x + self.width;
         let max_y = self.min_y + self.height;

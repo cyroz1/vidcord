@@ -1072,7 +1072,7 @@ fn hardware_fixture() {
         assert!(reference.status.success());
         // Compare the app's actual full-resolution PNG too. This exercises
         // the snapshot command independently of the raw reference pipeline.
-        let png = super::snapshot(&clip, t, None).unwrap();
+        let png = super::snapshot(&clip, t, None, false).unwrap();
         let saved = image::load_from_memory(&png)
             .unwrap()
             .resize_exact(540, 304, image::imageops::FilterType::Nearest)

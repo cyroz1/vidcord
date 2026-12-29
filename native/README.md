@@ -96,7 +96,9 @@ these new graphs. Audio, muxing and the preview UI still use the CPU.
 Windows enumerates physical adapters through DXGI and falls back to WMI
 when that list is incomplete. On Macs with hardware AV1 decoding, compatible
 8-bit AV1 exports to VideoToolbox use the hardware decoder and the existing
-software scaler. AMF and VideoToolbox have been tested on physical hardware.
+software scaler. Scaled SDR AV1 clips of at least 1080p, 8 Mbps and one second
+can also use VideoToolbox decoding with libx264. The CPU encoder and rate
+control remain unchanged. AMF and VideoToolbox have been tested on physical hardware.
 
 ## Preview
 

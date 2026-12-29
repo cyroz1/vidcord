@@ -124,7 +124,7 @@ fn draw_rect_impl<const vert_col_vary: bool, const vert_uvs_vary: bool, const al
                 && draw.const_vert_color_u8x4 == [255; 4]
                 && texture.options.wrap_mode == egui::TextureWrapMode::ClampToEdge
                 && texture.options.magnification == egui::TextureFilter::Linear
-                && texture.data.iter().all(|p| p[3] == 255)
+                && crate::fully_opaque(&texture.data)
             {
                 opaque_image(buffer, texture, min_x..max_x, min_y..max_y, min_uv, uv_step);
                 return;
@@ -161,7 +161,7 @@ fn opaque_image(
     origin: Vec2,
     step: Vec2,
 ) {
-    use crate::color::{u8x4_to_vec4, vec4_to_u8x4};
+    use crate::color::u8x4_to_vec4;
     use crate::math::vec4::Vec4;
     use alloc::vec::Vec;
     let axis = |uv: f32, size: usize| {
@@ -214,7 +214,10 @@ fn opaque_image(
                 + bottom[l] * ((1. - fx) * fy)
                 + top[r] * (fx * (1. - fy))
                 + bottom[r] * (fx * fy);
-            *pixel = vec4_to_u8x4(&value);
+            // Rust's float-to-byte cast saturates. All four samples are opaque,
+            // so the interpolated alpha always rounds to 255.
+            let v = value * 255.0 + 0.5;
+            *pixel = [v.x as u8, v.y as u8, v.z as u8, 255];
         }
     }
 }

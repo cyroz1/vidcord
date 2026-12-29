@@ -939,7 +939,7 @@ impl Editor {
         self.capturing = true;
         self.runtime.spawn_blocking(move || {
             let capture = || -> Result<Snapshot, String> {
-                let bytes = crate::preview::snapshot(&c, at, crop)?;
+                let bytes = crate::preview::snapshot(&c, at, crop, copy)?;
                 if !copy {
                     let path = media::save_snapshot(&c, &profile, out, &bytes)
                         .map_err(|e| e.to_string())?;

@@ -1301,7 +1301,12 @@ impl Preview {
         }
     }
 }
-pub fn snapshot(c: &Clip, time: f64, crop: Option<&str>) -> Result<Vec<u8>, String> {
+pub fn snapshot(
+    c: &Clip,
+    time: f64,
+    crop: Option<&str>,
+    clipboard: bool,
+) -> Result<Vec<u8>, String> {
     let time = if time >= c.duration {
         steps::probe(
             &c.path,
@@ -1323,6 +1328,13 @@ pub fn snapshot(c: &Clip, time: f64, crop: Option<&str>) -> Result<Vec<u8>, Stri
     filters.extend(crop.and_then(crate::compression::crop_filter_expression));
     if !filters.is_empty() {
         cmd.args(["-vf", &filters.join(",")]);
+    }
+    // Clipboard PNGs are immediately decoded to RGBA. Spend less time
+    // compressing the pipe, but keep the normal setting for saved files
+    // and very large frames that may approach the 128 MiB pipe limit.
+    let (width, height) = c.dimensions();
+    if clipboard && width * height <= 4096. * 2160. {
+        cmd.args(["-compression_level", "1"]);
     }
     cmd.args([
         "-map",

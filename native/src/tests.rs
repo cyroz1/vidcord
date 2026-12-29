@@ -279,15 +279,20 @@ fn native_round_trip() {
     wait(&mut e, |e| e.preview.last_frame == Some(0.5));
     assert_eq!(e.preview.rendered, 1);
     assert!(
-        !crate::preview::snapshot(&e.clips[0], e.clips[0].duration, None)
+        !crate::preview::snapshot(&e.clips[0], e.clips[0].duration, None, false)
             .unwrap()
             .is_empty()
     );
-    let png = crate::preview::snapshot(&e.clips[0], 1., None).unwrap();
+    let png = crate::preview::snapshot(&e.clips[0], 1., None, false).unwrap();
     assert_eq!(image::load_from_memory(&png).unwrap().width(), 320);
+    let copied = crate::preview::snapshot(&e.clips[0], 1., None, true).unwrap();
+    assert_eq!(
+        image::load_from_memory(&png).unwrap().into_rgba8(),
+        image::load_from_memory(&copied).unwrap().into_rgba8()
+    );
     // On a coarse 1/30 time base, nearest-tick rounding used to save frame 30.
-    let between = crate::preview::snapshot(&e.clips[0], 1.006, None).unwrap();
-    let next = crate::preview::snapshot(&e.clips[0], 31. / 30., None).unwrap();
+    let between = crate::preview::snapshot(&e.clips[0], 1.006, None, false).unwrap();
+    let next = crate::preview::snapshot(&e.clips[0], 31. / 30., None, false).unwrap();
     assert!(between == next && between != png);
     for (mode, x, ext) in [
         (0, 74., "mp4"),
@@ -851,17 +856,17 @@ fn hdr_preview_and_snapshot() {
     assert!(!e.preview.error);
     let c = &e.clips[0];
     assert!(
-        !crate::preview::snapshot(&e.clips[0], e.clips[0].duration, None)
+        !crate::preview::snapshot(&e.clips[0], e.clips[0].duration, None, false)
             .unwrap()
             .is_empty()
     );
-    let png = crate::preview::snapshot(c, 0., None).unwrap();
+    let png = crate::preview::snapshot(c, 0., None, false).unwrap();
     let image = image::load_from_memory(&png).unwrap();
     assert_eq!(image.width() as u64, c.data["width"]);
     assert_eq!(image.height() as u64, c.data["height"]);
     let mut raw = c.clone();
     std::sync::Arc::make_mut(&mut raw.data)["tone_map_preview"] = false.into();
-    let original = crate::preview::snapshot(&raw, 0., None).unwrap();
+    let original = crate::preview::snapshot(&raw, 0., None, false).unwrap();
     assert_ne!(
         image.to_rgb8(),
         image::load_from_memory(&original).unwrap().to_rgb8()
@@ -1269,9 +1274,17 @@ fn optimized_window_matches_reference_renderer() {
         let h = (869. * scale).round() as usize;
         let mut expected = vec![[0; 4]; w * h];
         let mut actual = expected.clone();
-        for (i, size) in [[540, 304], [513, 287], [180, 102], [121, 304], [320, 180]]
-            .into_iter()
-            .enumerate()
+        for (i, size) in [
+            [540, 304],
+            [513, 287],
+            [180, 102],
+            [121, 304],
+            [320, 180],
+            [257, 145],
+            [321, 181],
+        ]
+        .into_iter()
+        .enumerate()
         {
             let mut raw = RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -1287,7 +1300,13 @@ fn optimized_window_matches_reference_renderer() {
                 .native_pixels_per_point = Some(dpi);
             let pixels = (0..size[0] * size[1])
                 .map(|n| {
-                    let a = if i == 4 { n as u8 } else { 255 };
+                    // Cover transparency at a block boundary and in a partial tail.
+                    let a = match i {
+                        4 => n as u8,
+                        5 if n == 256 => 127,
+                        6 if n == size[0] * size[1] - 1 => 254,
+                        _ => 255,
+                    };
                     egui::Color32::from_rgba_unmultiplied(
                         (n * 17) as u8,
                         (n * 37) as u8,
