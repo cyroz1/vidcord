@@ -34,7 +34,7 @@ Priority: optional
 Maintainer: cyroz1 <cyroz1@users.noreply.github.com>
 Homepage: https://vidcord.app/
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: libc6 (>= 2.35), libgcc-s1, ffmpeg, libasound2 | libasound2t64, libxkbcommon0, libxkbcommon-x11-0, libxcb1, libwayland-client0, xdg-utils
+Depends: libc6 (>= 2.35), libgcc-s1, ffmpeg, libasound2 | libasound2t64, libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0, libxcb1, libwayland-client0, xdg-utils
 Description: Local video compressor and trim editor
 EOF
 dpkg-deb --root-owner-group -Zgzip --build "$root" "$bundle/deb/vidcord_${version}_$deb.deb"
@@ -51,7 +51,7 @@ Release: 1
 Summary: Local video compressor and trim editor
 License: MIT
 URL: https://vidcord.app/
-Requires: ffmpeg, alsa-lib, libxkbcommon, libxkbcommon-x11, libxcb, libwayland-client.so.0()(64bit), xdg-utils
+Requires: ffmpeg, alsa-lib, fontconfig, freetype, libxkbcommon, libxkbcommon-x11, libxcb, libwayland-client.so.0()(64bit), xdg-utils
 %description
 Compress, trim and export videos locally with FFmpeg.
 %install

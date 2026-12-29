@@ -13,7 +13,7 @@ See the [upgrade guide](../docs/UPGRADING.md) for 7.9 settings and the
 
 Use stable Rust and put system FFmpeg and FFprobe on PATH. WebP needs an FFmpeg build with `libwebp_anim`. The macOS CI job uses
 Homebrew's `ffmpeg-full`. On Ubuntu use the native dependencies from
-[the workflow](../.github/workflows/native.yml), including libxkbcommon-x11 on X11.
+[the workflow](../.github/workflows/native.yml), including libxkbcommon-x11 on X11 and the Fontconfig and FreeType development packages for Wayland title bars.
 
 From the repository root, run
 
@@ -152,8 +152,9 @@ to 1080p, 12 for other inputs up to 1440p and eight above that. The queue
 applies to the standby worker only. FFmpeg builds without this option
 fall back to the ordinary seek path.
 
-For constant-rate VP9 at up to 60 fps with a zero start time, the portable
-worker can retain up to two decoder positions for two seconds on 8-bit
+For constant-rate VP9 at up to 60 fps, the portable worker accepts a zero
+start time or up to 10 ms of audio pre-roll. It can retain up to two
+decoder positions for ten seconds on 8-bit
 4:2:0 inputs up to 1080p, or one on other inputs up to 1440p. Above that
 size it retains none. A bounded FFprobe packet scan estimates whether
 continuing from an earlier position in the same GOP will save work.

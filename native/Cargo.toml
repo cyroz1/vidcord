@@ -18,8 +18,10 @@ url = "2"
 notify-rust = { version="4", features=["preview-macos-un"] }
 
 egui = "0.34"
-egui-winit = {version="0.34",features=["accesskit"]}
-winit = "0.30"
+# Select Crossfont for Wayland titles. The default ab_glyph backend pulls in
+# unmaintained ttf-parser, including via the test renderer’s winit feature.
+egui-winit = { version = "0.34", default-features = false, features = ["accesskit", "clipboard", "links", "wayland", "x11"] }
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen", "wayland-csd-adwaita-crossfont", "x11"] }
 softbuffer = "0.4"
 bytemuck = "1"
 cpal = "0.15"
@@ -58,7 +60,7 @@ opt-level = 2
 opt-level = 1
 
 [target.'cfg(target_os = "macos")'.dependencies]
-ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+skrifa = "0.40"
 objc2 = "0.6"
 objc2-foundation = {version="0.3",default-features=false,features=["NSString","NSData","NSURL","NSNotification","NSAppleEventManager","NSAppleEventDescriptor","objc2-core-services","std"]}
 objc2-app-kit = {version="0.3",default-features=false,features=["NSApplication","NSPasteboard","NSDockTile","NSResponder","std"]}
@@ -72,5 +74,5 @@ tauri-winres = "0.3.5"
 accesskit_unix = {path = "atspi"}
 
 [dev-dependencies]
-reference_renderer = { package = "egui_software_backend", version = "=0.0.3" }
+reference_renderer = { default-features = false, features = ["std"], package = "egui_software_backend", version = "=0.0.3" }
 accesskit_unix = {path = "atspi"}

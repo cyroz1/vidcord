@@ -380,19 +380,30 @@ export default function WebEditor({
   const batchMode = files.length > 1;
   const activeMode: BrowserMode | "batch" = batchMode ? "batch" : settings.mode;
   const exportMode = effectiveBrowserExportMode(activeMode);
+  // WebM can have audio even when the browser exposes no track list.
+  // Use the same fallback for the mixer, preview and Advanced export.
+  const browserAudioTracks = useMemo(
+    () =>
+      metadata?.audioTracks?.length
+        ? metadata.audioTracks
+        : metadata?.hasAudio
+          ? [{ index: 0, label: "Track 1", language: "", sizeBytes: undefined }]
+          : [],
+    [metadata]
+  );
   const selectedAudioTrackIndices = useMemo(
     () =>
       metadata
         ? normalizeBrowserAudioTrackIndices(
             activeMode === "advanced"
-              ? (audioTrackSelection ?? metadata.audioTracks?.map((t) => t.index) ?? null)
+              ? (audioTrackSelection ?? browserAudioTracks.map((t) => t.index))
               : activeMode === "lossless"
                 ? [0]
                 : null,
             metadata
           )
         : [],
-    [activeMode, audioTrackSelection, metadata]
+    [activeMode, audioTrackSelection, browserAudioTracks, metadata]
   );
   const previewAudioTrackIndices = useMemo(
     () =>
@@ -402,11 +413,6 @@ export default function WebEditor({
     [activeMode, selectedAudioTrackIndices, settings.removeAudio, previewSound]
   );
   const duration = metadata?.duration ?? 0;
-  const browserAudioTracks = metadata?.audioTracks?.length
-    ? metadata.audioTracks
-    : metadata?.hasAudio
-      ? [{ index: 0, label: "Track 1", language: "", sizeBytes: undefined }]
-      : [];
   const cropOptions = useMemo(
     () =>
       getAvailableCropOptions(

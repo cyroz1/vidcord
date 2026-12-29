@@ -96,6 +96,8 @@ FFprobe installed. [Read the upgrade guide](https://github.com/cyroz1/vidcord/bl
 - The browser editor follows the system theme and brings the desktop layout,
   trim controls, audio mixer and keyboard help to the web. It still uses
   React and FFmpeg WebAssembly, and your videos stay on your device.
+- Advanced exports keep WebM audio by default even when the browser does
+  not list the source tracks.
 - Supported MP4 files provide local track sizes and frame timestamps for
   audio selection and frame stepping. Scrubbing skips intermediate pointer
   updates and reuses the paused-frame canvas.

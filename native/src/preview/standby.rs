@@ -31,7 +31,10 @@ pub(super) fn av1_threads(c: &Clip) -> Option<usize> {
 
 pub(super) fn capacity(c: &Clip) -> usize {
     if c.data["codec"] != "vp9"
-        || c.data["start_time"] != 0.
+        // WebM with Opus can start a few milliseconds before the video
+        // because of audio pre-skip. FFmpeg reports seek-relative PTS,
+        // so that constant offset cancels between requests.
+        || !c.data["start_time"].as_f64().is_some_and(|start| (-0.010..=0.).contains(&start))
         || c.data["variable_rate"] != false
         || c.data["tone_map_preview"] == true
         || !(1.0..=60.).contains(&c.fps())
@@ -48,7 +51,9 @@ pub(super) fn capacity(c: &Clip) -> usize {
     }
 }
 
-const IDLE: Duration = Duration::from_secs(2);
+// A single cold seek through a long 1080p60 GOP can take several
+// seconds. Keep the bounded pool alive through an intervening jump.
+const IDLE: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 pub(super) struct Pool {
@@ -285,6 +290,13 @@ mod tests {
             .into(),
         );
         assert_eq!(capacity(&c), 2);
+        Arc::make_mut(&mut c.data)["start_time"] = (-0.007).into();
+        assert_eq!(capacity(&c), 2);
+        for offset in [0.1, -0.1] {
+            Arc::make_mut(&mut c.data)["start_time"] = offset.into();
+            assert_eq!(capacity(&c), 0);
+        }
+        Arc::make_mut(&mut c.data)["start_time"] = 0.0.into();
         Arc::make_mut(&mut c.data)["variable_rate"] = true.into();
         assert_eq!(capacity(&c), 0);
         Arc::make_mut(&mut c.data)["variable_rate"] = false.into();

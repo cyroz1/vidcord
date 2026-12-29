@@ -199,7 +199,7 @@ jobs:
           sudo find /etc/apt -type f \
             \( -name '*.list' -o -name '*.sources' -o -name 'apt-mirrors.txt' \) \
             -exec sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' {} +
-          packages=(libasound2-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev
+          packages=(libasound2-dev libfontconfig1-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev
             rpm xdg-utils zsync desktop-file-utils apt-utils createrepo-c)
           for attempt in 1 2 3; do
             if sudo apt-get update -o Acquire::Retries=3 &&

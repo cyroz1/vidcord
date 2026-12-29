@@ -27,7 +27,9 @@ first jump from greater frame parallelism. VP9 benefits only when a later
 jump can continue from a retained decoder in the same GOP. On the 15-second
 VP9 clip, the third and fifth requests took 86 and 177 ms, down from 576
 and 396 ms. The other three changed by less than 1 ms each. More frequent
-keyframes or pauses longer than two seconds can reduce the benefit.
+keyframes or pauses longer than the two-second timeout used in this run
+can reduce the benefit. The current timeout is ten seconds to accommodate
+slower intervening seeks.
 
 In a separate run on the 15-second fixtures, the peak summed RSS of the
 test process and children sampled every 10 ms rose from 74 to 196 MiB for

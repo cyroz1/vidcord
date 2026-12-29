@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  isQueueItemDrag,
-  QUEUE_ITEM_DRAG_TYPE,
-  queueItemDragId,
-} from "../queueReordering";
+import { isQueueItemDrag, QUEUE_ITEM_DRAG_TYPE, queueItemDragId } from "../queueReordering";
 
 function transferWith(entries: Record<string, string>) {
   return {

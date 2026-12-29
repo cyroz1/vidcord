@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
@@ -271,6 +272,44 @@ test("browser demo controls, all export modes, batch, and real output files", as
     path: path.join(artifactsDirectory, "web-demo-success.png"),
     fullPage: true,
   });
+});
+
+test("Advanced keeps WebM audio when the browser exposes no tracks", async ({ page }) => {
+  mkdirSync(outputDirectory, { recursive: true });
+  const webm = path.join(root, "single-track.webm");
+  execFileSync(process.env.FFMPEG_PATH || "ffmpeg", [
+    "-v",
+    "error",
+    "-y",
+    "-i",
+    sampleA,
+    "-t",
+    "2",
+    "-c:v",
+    "libvpx-vp9",
+    "-deadline",
+    "realtime",
+    "-cpu-used",
+    "8",
+    "-c:a",
+    "libopus",
+    webm,
+  ]);
+  await page.addInitScript(() => {
+    Object.defineProperty(HTMLMediaElement.prototype, "audioTracks", { get: () => [] });
+  });
+  await page.route(/https:\/\/(api\.github\.com|img\.shields\.io)\/.*/, (route) => route.abort());
+  await page.goto("/#web-editor");
+  await page.locator('input[type="file"]').setInputFiles(webm);
+  await page.getByRole("button", { name: "Advanced", exact: true }).click();
+  await page.getByRole("button", { name: "Audio mixer" }).click();
+  await expect(page.getByRole("checkbox", { name: "Track 1" })).toBeChecked();
+  await page.getByRole("button", { name: "Close dialog" }).click();
+  const output = path.join(outputDirectory, "advanced-webm.mp4");
+  await exportAndSave(page, output);
+  expect(assertVideoOutput(output, { minDuration: 1.9, maxDuration: 2.2 }).audio?.codec_name).toBe(
+    "aac"
+  );
 });
 
 test("merges selected audio tracks into one stream in Advanced mode", async ({ page }) => {

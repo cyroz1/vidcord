@@ -38,7 +38,7 @@ impl eframe::App for Editor {
 // Helvetica Neue is a collection. Its first face is not necessarily regular.
 #[cfg(target_os = "macos")]
 fn mac_face(bold: bool) -> Option<FontData> {
-    use ttf_parser::{fonts_in_collection, name_id, Face};
+    use skrifa::{raw::FileRef, string::StringId, MetadataProvider};
     let name = if bold {
         "HelveticaNeue-Medium"
     } else {
@@ -50,17 +50,17 @@ fn mac_face(bold: bool) -> Option<FontData> {
     if let Some(bytes) =
         COLLECTION.get_or_init(|| std::fs::read("/System/Library/Fonts/HelveticaNeue.ttc").ok())
     {
-        for index in 0..fonts_in_collection(bytes).unwrap_or(1) {
-            let Ok(face) = Face::parse(bytes, index) else {
-                continue;
-            };
-            if face.names().into_iter().any(|n| {
-                n.name_id == name_id::POST_SCRIPT_NAME
-                    && (n.name == name.as_bytes() || n.to_string().as_deref() == Some(name))
-            }) {
-                let mut data = FontData::from_static(bytes);
-                data.index = index;
-                return Some(data);
+        if let Ok(file) = FileRef::new(bytes) {
+            for (index, face) in file.fonts().enumerate() {
+                let Ok(face) = face else { continue };
+                if face
+                    .localized_strings(StringId::POSTSCRIPT_NAME)
+                    .any(|n| n.chars().eq(name.chars()))
+                {
+                    let mut data = FontData::from_static(bytes);
+                    data.index = index as u32;
+                    return Some(data);
+                }
             }
         }
     }
@@ -74,9 +74,10 @@ fn mac_face(bold: bool) -> Option<FontData> {
 fn mac_editor_has_distinct_system_weights() {
     let weight = |bold| {
         let data = mac_face(bold).expect("missing macOS system font");
-        let face = ttf_parser::Face::parse(&data.font, data.index).unwrap();
-        assert!(face.glyph_index('A').is_some());
-        face.weight().to_number()
+        use skrifa::MetadataProvider;
+        let face = skrifa::FontRef::from_index(&data.font, data.index).unwrap();
+        assert!(face.charmap().map('A').is_some());
+        face.attributes().weight
     };
     assert!(weight(true) > weight(false));
 }
