@@ -416,6 +416,18 @@ pub struct Preview {
     loop_frame: Option<(f64, Arc<ColorImage>)>,
 }
 impl Preview {
+    pub fn backend_label(&self) -> &'static str {
+        // Both the portable frame cache and Media Foundation deliver frames
+        // without a per-request FFmpeg decoder.
+        if self.hardware && self.proxy.is_some() {
+            "Preview · Cached frames"
+        } else if cfg!(windows) && self.hardware {
+            "Preview · Direct3D 11"
+        } else {
+            "Preview · Automatic"
+        }
+    }
+
     fn use_media_foundation(&self, clip: &Clip) -> bool {
         #[cfg(windows)]
         {

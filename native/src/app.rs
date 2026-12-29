@@ -446,12 +446,14 @@ impl Editor {
         }
         // Overlap validation with empty launches. On Open With, give the
         // metadata probe and first frame a head start on CPU and disk.
-        if !editor.importing {
+        // Tests supply their own capabilities or explicitly request discovery.
+        // A late host probe would overwrite the fixture during a draw.
+        if !cfg!(test) && !editor.importing {
             editor.discover_in_background();
         }
         editor
     }
-    fn discover_in_background(&self) {
+    pub(crate) fn discover_in_background(&self) {
         let handle = self.app.clone();
         self.runtime.spawn_blocking(move || discover(handle));
     }

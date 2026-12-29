@@ -1648,10 +1648,47 @@ impl Editor {
                     self.preview.step(ui.ctx(), &self.clips[self.index], delta);
                 }
             }
-            if let Some(pt) = drag.interact_pointer_pos() {
+            // egui can receive the first movement together with button-up.
+            // In that frame there is neither a click nor a drag_started event.
+            // Remember only presses owned by this timeline, never other widgets.
+            let press_id = drag.id.with("primary_press");
+            let pointer = ui.input(|i| {
+                (
+                    i.pointer.primary_pressed(),
+                    i.pointer.primary_released(),
+                    i.pointer.interact_pos(),
+                )
+            });
+            if pointer.0 {
+                ui.data_mut(|data| {
+                    data.remove::<Pos2>(press_id);
+                    if let Some(pos) = pointer.2.filter(|_| drag.is_pointer_button_down_on()) {
+                        data.insert_temp(press_id, pos);
+                    }
+                });
+            }
+            let quick = if pointer.1 {
+                ui.data_mut(|data| data.remove_temp::<Pos2>(press_id))
+                    .zip(pointer.2)
+                    .filter(|(from, to)| {
+                        ui.is_enabled()
+                            && !drag.clicked()
+                            && !drag.drag_stopped()
+                            && from.distance(*to) > 6.
+                    })
+            } else {
+                None
+            };
+            let released = drag.drag_stopped() || quick.is_some();
+            if let Some(pt) = quick
+                .map(|(_, to)| to)
+                .or_else(|| drag.interact_pointer_pos())
+            {
                 let target = first + span * ((pt.x - x) / w).clamp(0., 1.) as f64;
-                if drag.drag_started() {
-                    let from = ui.input(|i| i.pointer.press_origin().unwrap_or(pt).x);
+                if drag.drag_started() || quick.is_some() {
+                    let from = quick
+                        .map(|(from, _)| from.x)
+                        .unwrap_or_else(|| ui.input(|i| i.pointer.press_origin().unwrap_or(pt).x));
                     self.drag = if a >= first && (from - px(a)).abs() < 9. {
                         1
                     } else if b <= first + span && (from - px(b)).abs() < 9. {
@@ -1667,7 +1704,7 @@ impl Editor {
                 }
                 if drag.clicked() {
                     self.scrub(target, true)
-                } else if drag.dragged() || drag.drag_stopped() {
+                } else if drag.dragged() || released {
                     let t = if !lossless && self.snap > 0. {
                         (target / self.snap).round() * self.snap
                     } else {
@@ -1683,7 +1720,7 @@ impl Editor {
                             (orig.0, t.max((orig.0 + 0.01).min(d)))
                         };
                         if let Some(range) = c.trim_bounds(bounds.0, bounds.1, lossless) {
-                            if drag.drag_stopped() {
+                            if released {
                                 (c.start, c.end) = orig;
                                 c.trim(range.0, range.1, lossless);
                             } else {
@@ -1692,8 +1729,8 @@ impl Editor {
                         }
                         position = if self.drag == 1 { c.start } else { c.end };
                     }
-                    self.scrub(position, drag.drag_stopped());
-                    if drag.drag_stopped() {
+                    self.scrub(position, released);
+                    if released {
                         self.drag = 0;
                         self.drag_origin = None
                     }
@@ -2449,7 +2486,7 @@ impl Editor {
 
                 "About vidcord"=>{
                     ui.label(concat!("vidcord ",env!("CARGO_PKG_VERSION")));
-                    ui.label(if self.preview.hardware{"Preview · Direct3D 11"}else{"Preview · Automatic"});
+                    ui.label(self.preview.backend_label());
                     if ui.button("Check for updates").clicked(){self.check_updates()}
                     if ui.button("FFmpeg setup").clicked(){self.panel="FFmpeg setup".into()}
                     if ui.button("Available encoders").clicked(){self.encoder_info()}

@@ -245,6 +245,7 @@ fn native_round_trip() {
         .unwrap()
         .success());
     let mut e = Editor::new(Context::default());
+    e.discover_in_background();
     e.prefs.current = Profile {
         encoder: "libx264".into(),
         action: 2,
@@ -1428,4 +1429,24 @@ fn automatic_and_pinned_encoder_choices_are_distinct() {
             .unwrap();
         assert_eq!(node.1.value(), Some(expected));
     }
+}
+
+#[test]
+fn trim_handle_commits_when_move_and_release_share_a_frame() {
+    let mut e = Editor::new(Context::default());
+    e.clips.push(clip());
+    e.mode = 1;
+    frame(&mut e, vec![]);
+    let from = pos2(122., 638.);
+    let to = pos2(205.5, 638.);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    frame(&mut e, vec![Event::PointerMoved(from), button(from, true)]);
+    frame(&mut e, vec![Event::PointerMoved(to), button(to, false)]);
+    assert_eq!(e.clips[0].start, 6.);
+    assert!(e.drag_origin.is_none());
 }

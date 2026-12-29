@@ -474,7 +474,9 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert!(p.hardware);
+        assert_eq!(p.backend_label(), "Preview · Cached frames");
         p.reset();
+        assert_eq!(p.backend_label(), "Preview · Automatic");
         assert!(p.proxy.is_none());
     }
 }
