@@ -1652,33 +1652,46 @@ impl Editor {
             // In that frame there is neither a click nor a drag_started event.
             // Remember only presses owned by this timeline, never other widgets.
             let press_id = drag.id.with("primary_press");
-            let pointer = ui.input(|i| {
-                (
-                    i.pointer.primary_pressed(),
-                    i.pointer.primary_released(),
-                    i.pointer.interact_pos(),
-                )
+            let (press, release) = ui.input(|i| {
+                let position = |down| {
+                    i.events.iter().rev().find_map(|event| match event {
+                        Event::PointerButton {
+                            pos,
+                            button: PointerButton::Primary,
+                            pressed,
+                            ..
+                        } if *pressed == down => Some(*pos),
+                        _ => None,
+                    })
+                };
+                (position(true), position(false))
             });
-            if pointer.0 {
+            if let Some(from) = press {
+                // For a fully coalesced drag, egui has already cleared the
+                // pointer owner. Hit-test the press, not the release position.
+                let on_track = ui.is_enabled()
+                    && drag.rect.contains(from)
+                    && (drag.is_pointer_button_down_on()
+                        || (release.is_some()
+                            && !Popup::is_any_open(ui.ctx())
+                            && ui.ctx().layer_id_at(from) == Some(drag.layer_id)));
                 ui.data_mut(|data| {
                     data.remove::<Pos2>(press_id);
-                    if let Some(pos) = pointer.2.filter(|_| drag.is_pointer_button_down_on()) {
-                        data.insert_temp(press_id, pos);
+                    if on_track {
+                        data.insert_temp(press_id, from);
                     }
                 });
             }
-            let quick = if pointer.1 {
+            let quick = release.and_then(|to| {
                 ui.data_mut(|data| data.remove_temp::<Pos2>(press_id))
-                    .zip(pointer.2)
-                    .filter(|(from, to)| {
+                    .filter(|from| {
                         ui.is_enabled()
                             && !drag.clicked()
                             && !drag.drag_stopped()
-                            && from.distance(*to) > 6.
+                            && from.distance(to) > 6.
                     })
-            } else {
-                None
-            };
+                    .map(|from| (from, to))
+            });
             let released = drag.drag_stopped() || quick.is_some();
             if let Some(pt) = quick
                 .map(|(_, to)| to)

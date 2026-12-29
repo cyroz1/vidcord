@@ -1449,4 +1449,28 @@ fn trim_handle_commits_when_move_and_release_share_a_frame() {
     frame(&mut e, vec![Event::PointerMoved(to), button(to, false)]);
     assert_eq!(e.clips[0].start, 6.);
     assert!(e.drag_origin.is_none());
+    let end = pos2(456., 638.);
+    let new_end = pos2(372.5, 638.);
+    frame(
+        &mut e,
+        vec![
+            Event::PointerMoved(end),
+            button(end, true),
+            Event::PointerMoved(new_end),
+            button(new_end, false),
+        ],
+    );
+    assert_eq!(e.clips[0].end, 18.);
+    assert_eq!(e.clips[0].history.len(), 2);
+    let outside = pos2(200., 450.);
+    frame(
+        &mut e,
+        vec![
+            Event::PointerMoved(outside),
+            button(outside, true),
+            Event::PointerMoved(to),
+            button(to, false),
+        ],
+    );
+    assert_eq!(e.clips[0].history.len(), 2);
 }
