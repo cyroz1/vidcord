@@ -1057,7 +1057,7 @@ impl Editor {
                             if folder.is_some() {
                                 self.prefs.manual_directory = folder;
                             }
-                            self.install_message = "FFmpeg and FFprobe are ready.".into();
+                            self.install_message = "Checking available encoders…".into();
                             let app = self.app.clone();
                             self.runtime.spawn_blocking(move || discover(app));
                         }
@@ -1106,6 +1106,13 @@ impl Editor {
                 }
                 Event::Encoders(items, auto, missing, webp) => {
                     self.webp_available = webp;
+                    if self.panel == "FFmpeg setup" && !missing && !self.installing {
+                        self.install_message = match webp {
+                            Some(false) => "FFmpeg and FFprobe detected. Animated WebP is unavailable.",
+                            Some(true) => "FFmpeg and FFprobe are ready, including animated WebP.",
+                            None => "FFmpeg and FFprobe detected. Could not check animated WebP support.",
+                        }.into();
+                    }
                     #[cfg(windows)]
                     if !cfg!(test)
                         && !missing
@@ -1391,6 +1398,14 @@ fn unavailable_webp_routes_to_setup_without_starting_an_export() {
     e.request_export();
     assert_eq!(e.panel, "FFmpeg setup");
     assert!(!e.busy && e.job.is_none());
+    e.app.send(Event::Encoders(
+        vec![],
+        "libx264".into(),
+        false,
+        Some(false),
+    ));
+    e.tick();
+    assert!(e.install_message.contains("WebP is unavailable"));
     e.app
         .send(Event::Encoders(vec![], "libx264".into(), false, Some(true)));
     e.tick();

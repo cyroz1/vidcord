@@ -34,9 +34,13 @@ const inputs = (mac ? ["aarch64-apple-darwin", "x86_64-apple-darwin"] : [target]
   );
   return join(root, arch, "release", windows ? "vidcord-native.exe" : "vidcord-native");
 });
+function verifyUniversal(binary) {
+  // Some Command Line Tools versions accept just one arch per invocation.
+  for (const arch of ["x86_64", "arm64"]) run("lipo", [binary, "-verify_arch", arch]);
+}
 if (mac) {
   run("lipo", ["-create", ...inputs, "-output", exe]);
-  run("lipo", [exe, "-verify_arch", "x86_64", "arm64"]);
+  verifyUniversal(exe);
 } else {
   copyFileSync(inputs[0], exe);
 }
@@ -64,7 +68,7 @@ run(
 if (mac) {
   const app = join(dir, "bundle/macos/vidcord.app");
   run("codesign", ["--verify", "--deep", "--strict", app]);
-  run("lipo", [join(app, "Contents/MacOS/vidcord"), "-verify_arch", "x86_64", "arm64"]);
+  verifyUniversal(join(app, "Contents/MacOS/vidcord"));
 } else if (!existsSync(exe) || !readFileSync(exe).equals(readFileSync(inputs[0]))) {
   throw new Error("Unexpected changes to the native payload");
 }

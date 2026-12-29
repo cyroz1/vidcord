@@ -271,7 +271,7 @@ jobs:
           ditto "$mount/vidcord.app" "$app"
           test "$(plutil -extract CFBundleIdentifier raw "$app/$plist")" = "$identifier"
           test "$(plutil -extract CFBundleShortVersionString raw "$app/$plist")" = "$(node -p 'require("./native/tauri.conf.json").version')"
-          lipo "$app/Contents/MacOS/vidcord" -verify_arch x86_64 arm64
+          for arch in x86_64 arm64; do lipo "$app/Contents/MacOS/vidcord" -verify_arch "$arch"; done
           codesign --verify --deep --strict "$app"
           python3 - "$work/previous.app/$plist" "$app/$plist" <<'PY'
           import plistlib, sys

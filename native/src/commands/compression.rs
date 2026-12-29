@@ -1657,7 +1657,6 @@ struct DeviceGraph {
 fn device_graph(opts: &CompressOptions, encoder: &str) -> Option<DeviceGraph> {
     if opts.lossless_trim
         || opts.gif_mode
-        || opts.output_fps.is_some()
         || opts.crop_aspect_ratio.as_deref().unwrap_or("off") != "off"
         || source_dimensions_need_even_fix(opts)
         || !matches!(opts.source_pix_fmt.as_deref(), Some("yuv420p" | "nv12"))
@@ -1696,6 +1695,19 @@ fn device_graph(opts: &CompressOptions, encoder: &str) -> Option<DeviceGraph> {
         "vaapi" if opts.vaapi_device.is_some() => ("vaapi", "scale_vaapi"),
         _ => return None,
     };
+    // Only VideoToolbox returns CPU frames for the ordinary fps + scale
+    // chain here. Keep every other device and frame duplication on its old path.
+    if let Some(output) = opts.output_fps {
+        if device != "videotoolbox"
+            || opts.scale_filter.is_none()
+            || !valid_output_fps(Some(output))
+            || !opts
+                .source_fps
+                .is_some_and(|fps| fps.is_finite() && fps > output)
+        {
+            return None;
+        }
+    }
     let filter = if let Some(scale) = &opts.scale_filter {
         let (w, h) = scale
             .strip_prefix("scale=")
@@ -1708,7 +1720,11 @@ fn device_graph(opts: &CompressOptions, encoder: &str) -> Option<DeviceGraph> {
         if device == "d3d11va" {
             Some(format!("format=yuv420p,scale={w}:{h}"))
         } else if device == "videotoolbox" {
-            Some(format!("scale={w}:{h},format=yuv420p"))
+            let fps = opts
+                .output_fps
+                .map(|rate| format!("fps={},", format_fps_filter_value(rate)))
+                .unwrap_or_default();
+            Some(format!("{fps}scale={w}:{h},format=yuv420p"))
         } else {
             Some(format!("{scaler}=w={w}:h={h}:format=nv12"))
         }
@@ -5619,6 +5635,16 @@ mod tests {
         if let Some(plan) = plan {
             assert_eq!(plan.device, "videotoolbox");
             assert_eq!(plan.filter.as_deref(), Some("scale=854:480,format=yuv420p"));
+            opts.source_fps = Some(60.);
+            opts.output_fps = Some(24.);
+            let scaled = device_graph(&opts, &opts.encoder).unwrap();
+            assert_eq!(
+                scaled.filter.as_deref(),
+                Some("fps=24,scale=854:480,format=yuv420p")
+            );
+            opts.output_fps = Some(120.);
+            assert!(device_graph(&opts, &opts.encoder).is_none());
+            opts.output_fps = None;
         }
         opts.source_color_transfer = Some("smpte2084".into());
         assert!(device_graph(&opts, &opts.encoder).is_none());

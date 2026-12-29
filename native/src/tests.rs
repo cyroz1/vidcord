@@ -1378,3 +1378,54 @@ fn repeated_resume_latency() {
     }
     eprintln!("resume to next frame (ms): {times:?}");
 }
+
+#[test]
+fn advanced_clock_drag_commits_both_handles_and_undo() {
+    let mut e = Editor::new(Context::default());
+    e.clips.push(clip());
+    e.mode = 1;
+    e.clock_labels = true;
+    frame(&mut e, vec![]);
+    for (start, end) in [(142., 215.5), (436., 362.5)] {
+        let from = pos2(start, 638.);
+        let to = pos2(end, 638.);
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(&mut e, vec![Event::PointerMoved(from)]);
+        frame(&mut e, vec![button(from, true)]);
+        frame(&mut e, vec![Event::PointerMoved(to)]);
+        frame(&mut e, vec![button(to, false)]);
+    }
+    assert_eq!((e.clips[0].start, e.clips[0].end), (6., 18.));
+    assert_eq!(e.clips[0].history.len(), 2);
+    click(&mut e, 412., 595.);
+    assert_eq!((e.clips[0].start, e.clips[0].end), (6., 24.));
+}
+
+#[test]
+fn automatic_and_pinned_encoder_choices_are_distinct() {
+    let ctx = Context::default();
+    let mut e = Editor::new(ctx.clone());
+    ctx.enable_accesskit();
+    e.encoders = vec![("libx264".into(), "CPU".into())];
+    e.auto = "libx264".into();
+    for (name, expected) in [
+        ("", "Automatic"),
+        ("libx264", "CPU"),
+        ("h264_nvenc", "h264_nvenc (unavailable)"),
+    ] {
+        e.prefs.current.encoder = name.into();
+        let output = ctx.run_ui(RawInput::default(), |ui| e.draw(ui));
+        let update = output.platform_output.accesskit_update.unwrap();
+        let node = update
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some("Encoder"))
+            .unwrap();
+        assert_eq!(node.1.value(), Some(expected));
+    }
+}

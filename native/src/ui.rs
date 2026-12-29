@@ -1025,23 +1025,28 @@ impl Editor {
                     &mut p.fps,
                     |i| i == 0 || source.is_none_or(|c| [0., 24., 30., 60.][i] < c.fps() - 0.01),
                 );
-                let encoder = if p.encoder.is_empty() {
-                    &self.auto
-                } else {
-                    &p.encoder
-                };
-                let mut selected = self
-                    .encoders
-                    .iter()
-                    .position(|x| &x.0 == encoder)
-                    .unwrap_or_default();
+                // Keep Automatic distinct from a pinned encoder, even when
+                // both currently resolve to the same device.
                 let mut choices = self
                     .encoders
                     .iter()
                     .map(|v| v.1.as_str())
                     .collect::<Vec<_>>();
+                let mut selected = self
+                    .encoders
+                    .iter()
+                    .position(|x| x.0 == p.encoder)
+                    .unwrap_or(choices.len());
                 choices.push("Automatic");
-                if combo(ui, encoder_box, "Encoder", &choices, &mut selected) {
+                let unavailable;
+                if !p.encoder.is_empty() && selected == self.encoders.len() {
+                    unavailable = format!("{} (unavailable)", p.encoder);
+                    selected = choices.len();
+                    choices.push(&unavailable);
+                }
+                if combo(ui, encoder_box, "Encoder", &choices, &mut selected)
+                    && selected <= self.encoders.len()
+                {
                     p.encoder = self
                         .encoders
                         .get(selected)
