@@ -334,7 +334,14 @@ fn native_round_trip() {
             e.clips[0].trim(0.006, 2.006, false);
             e.export()
         }
-        assert!(e.busy, "export click ignored in mode {mode}");
+        if ext == "webp" && e.needs_webp_setup() {
+            assert_eq!(e.panel, "FFmpeg setup");
+            assert!(!e.busy);
+            assert!(!crate::ffmpeg::supports_video_encoder("libwebp_anim").unwrap());
+            e.panel.clear();
+            continue;
+        }
+        assert!(e.busy, "export click ignored for {ext} in mode {mode}");
         wait(&mut e, |e| !e.busy);
         let file = root.join(format!("first-vidcord.{ext}"));
         assert!(file.exists(), "{mode}: {:?}", e.notice);
@@ -356,9 +363,10 @@ fn native_round_trip() {
             result.status.success() && !result.stdout.is_empty(),
             "{mode}"
         );
-        if ext == "mp4" {
-            assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "h264")
-        }
+        assert_eq!(
+            String::from_utf8_lossy(&result.stdout).trim(),
+            if ext == "mp4" { "h264" } else { ext }
+        );
         if mode == 0 {
             let packets = Command::new("ffprobe")
                 .args([
@@ -1067,7 +1075,7 @@ fn dialog_close_button_and_backdrop_dismiss() {
     let mut e = Editor::new(Context::default());
     e.panel = "Encoders".into();
     e.all_encoders = true;
-    e.dialog_info = " V..... libx264 H.264 video encoder\n".repeat(90);
+    e.encoder_rows = Some(vec![("libx264".into(), "H.264 video encoder".into()); 90]);
     for _ in 0..5 {
         frame(&mut e, vec![]);
     }

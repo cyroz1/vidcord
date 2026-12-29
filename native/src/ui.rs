@@ -2339,20 +2339,19 @@ impl Editor {
         );
         named(search, "Search encoders");
         let query = self.encoder_query.trim().to_lowercase();
+        let rows = self.encoder_rows.as_deref().unwrap_or_default();
         let mut entries = Vec::new();
         if self.all_encoders {
-            entries.extend(self.dialog_info.lines().filter_map(encoder_row));
+            entries.extend(
+                rows.iter()
+                    .map(|(name, desc)| (name.as_str(), desc.as_str())),
+            );
         } else {
             for (name, label) in &self.encoders {
-                let description = self
-                    .dialog_info
-                    .lines()
-                    .filter_map(encoder_row)
-                    .find(|(key, _)| key == name)
-                    .map_or_else(
-                        || label.split(" (").next().unwrap_or(label),
-                        |(_, desc)| desc,
-                    );
+                let description = rows.iter().find(|(key, _)| key == name).map_or_else(
+                    || label.split(" (").next().unwrap_or(label),
+                    |(_, desc)| desc.as_str(),
+                );
                 entries.push((name.as_str(), description));
             }
         }
@@ -2380,7 +2379,7 @@ impl Editor {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 6.;
                 if entries.is_empty() {
-                    let msg = if self.dialog_info == "Loading…" {
+                    let msg = if self.encoder_rows.is_none() {
                         "Loading encoders…"
                     } else if query.is_empty() {
                         "No video encoders found. Check FFmpeg setup."

@@ -43,7 +43,7 @@ pub enum Event {
     Published(Result<Vec<PathBuf>, String>),
     Finished(Result<Vec<PathBuf>, String>),
     Message(String),
-    Info(String),
+    Info(Vec<(String, String)>),
 }
 #[derive(Clone)]
 pub struct AppHandle(pub Sender<Event>, pub egui::Context);
