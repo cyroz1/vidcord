@@ -9,9 +9,24 @@
   <img src="site/marketing-assets/window.png" width="574" alt="vidcord’s Compress tab with a 20 MB target, video preview and trim handles">
 </picture>
 
+## Open With → vidcord
+
+Right-click a video in **Windows File Explorer**, **macOS Finder** or your **Linux file manager** and choose **Open With → vidcord**. The clip opens in the editor, even if vidcord is already running. Your default video player stays the same.
+
+To import a folder and its subfolders, choose **Import folder in vidcord** on Windows or **Open With → vidcord** on macOS and Linux. Two or more videos open in **Batch** mode. [Enable Open With for AppImage](docs/LINUX_INSTALL.md#open-videos-and-folders-from-a-linux-file-manager).
+
+<details>
+<summary>See the menus on Windows, macOS and Linux</summary>
+
+| Windows File Explorer | macOS Finder | Linux Dolphin |
+| :---: | :---: | :---: |
+| ![Open with in File Explorer](site/marketing-assets/context.png) | ![Open With in Finder](site/marketing-assets/finder.png) | ![Open With in Dolphin](site/marketing-assets/linux-open-with.png) |
+
+</details>
+
 ## Your first clip
 
-1. Open a video. On desktop, you can also paste it with **Ctrl+V** or **⌘V**, choose **Latest Recording**, or use **Open With** in your file manager.
+1. Drop a video into the editor. On desktop, you can also paste with **Ctrl+V** or **⌘V**, or choose **Latest Recording**.
 2. Click the timeline and press **Space** to preview. Press **I** where the clip should start and **O** where it should end.
 3. Pick a target and click **Compress**. Desktop saves a new file in Downloads and copies it to the clipboard by default. Paste it into Discord. The browser downloads the result.
 
