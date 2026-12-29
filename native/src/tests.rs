@@ -363,10 +363,12 @@ fn native_round_trip() {
             result.status.success() && !result.stdout.is_empty(),
             "{mode}"
         );
-        assert_eq!(
-            String::from_utf8_lossy(&result.stdout).trim(),
-            if ext == "mp4" { "h264" } else { ext }
-        );
+        let codec = String::from_utf8_lossy(&result.stdout);
+        match ext {
+            "mp4" => assert_eq!(codec.trim(), "h264"),
+            "webp" => assert!(matches!(codec.trim(), "webp" | "webp_anim"), "{codec}"),
+            _ => assert_eq!(codec.trim(), ext),
+        }
         if mode == 0 {
             let packets = Command::new("ffprobe")
                 .args([

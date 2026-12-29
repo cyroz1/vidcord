@@ -72,8 +72,8 @@ fn seek_threads(c: &Clip) -> &'static str {
     }
 }
 
-fn video_input(cmd: &mut Command, c: &Clip, filter: &str) {
-    cmd.arg("-i").arg(&c.path).args([
+fn video_input(cmd: &mut Command, path: &std::path::Path, filter: &str) {
+    cmd.arg("-i").arg(path).args([
         "-map",
         "0:V:0",
         "-an",
@@ -1152,7 +1152,7 @@ impl Preview {
             "-ss",
             &video_start.to_string(),
         ]);
-        video_input(&mut decoder, c, &filter);
+        video_input(&mut decoder, &c.path, &filter);
         if play {
             decoder.args(["-t", &duration.to_string(), "-fps_mode", "passthrough"]);
         } else if backward {

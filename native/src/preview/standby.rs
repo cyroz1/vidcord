@@ -157,6 +157,25 @@ pub(super) struct Standby {
     decoder: Decoder,
 }
 
+// Builds using a different AV1 decoder reject dav1d's private option before
+// opening the input. Check once on a worker so standby seeks still work.
+fn supports_frame_delay() -> bool {
+    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SUPPORTED.get_or_init(|| {
+        let mut cmd = raw_command("ffmpeg");
+        cmd.args(["-hide_banner", "-h", "decoder=libdav1d"]);
+        ffmpeg::configure_ffmpeg_command(&mut cmd);
+        crate::gpu::spawn_captured_command(&mut cmd)
+            .and_then(|child| child.wait_for_output(Duration::from_secs(2)))
+            .ok()
+            .flatten()
+            .is_some_and(|output| {
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout).contains("-max_frame_delay")
+            })
+    })
+}
+
 impl Standby {
     pub fn start(ctx: &Context, c: &Clip) -> Self {
         let (tx, rx) = mpsc::sync_channel::<Job>(1);
@@ -169,28 +188,31 @@ impl Standby {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .arg("-nostdin");
-        if let Some(n) = av1_threads(c) {
-            let n = n.to_string();
-            cmd.args(["-threads", &n, "-max_frame_delay", &n]);
-        } else {
-            cmd.args(["-threads", seek_threads(c)]);
-        }
-        // Only the numeric timestamp travels over stdin. FFmpeg waits for
-        // EOF before opening the ordinary -i input.
-        cmd.args(["-/ss", "pipe:0"]);
-        let mut filter = format!("scale={w}:{h}:flags=fast_bilinear");
-        if reusable {
-            cmd.args(["-v", "info", "-nostats"]).stderr(Stdio::piped());
-            filter.push_str(",settb=AVTB,showinfo=checksum=0");
-        }
-        video_input(&mut cmd, c, &filter);
-        if reusable {
-            cmd.args(["-fps_mode", "passthrough"]);
-        } else {
-            cmd.args(["-frames:v", "1"]);
-        }
-        cmd.args(RAW_OUTPUT);
+        let threads = av1_threads(c);
+        let path = c.path.clone();
+        let default_threads = seek_threads(c);
         std::thread::spawn(move || {
+            if let Some(n) = threads.filter(|_| supports_frame_delay()) {
+                let n = n.to_string();
+                cmd.args(["-threads", &n, "-max_frame_delay", &n]);
+            } else {
+                cmd.args(["-threads", default_threads]);
+            }
+            // Only the numeric timestamp travels over stdin. FFmpeg waits for
+            // EOF before opening the ordinary -i input.
+            cmd.args(["-/ss", "pipe:0"]);
+            let mut filter = format!("scale={w}:{h}:flags=fast_bilinear");
+            if reusable {
+                cmd.args(["-v", "info", "-nostats"]).stderr(Stdio::piped());
+                filter.push_str(",settb=AVTB,showinfo=checksum=0");
+            }
+            video_input(&mut cmd, &path, &filter);
+            if reusable {
+                cmd.args(["-fps_mode", "passthrough"]);
+            } else {
+                cmd.args(["-frames:v", "1"]);
+            }
+            cmd.args(RAW_OUTPUT);
             let mut run = || -> std::io::Result<()> {
                 ffmpeg::configure_ffmpeg_command(&mut cmd);
                 let mut child = cmd.spawn()?;
@@ -428,7 +450,7 @@ mod tests {
                 assert!(!p.disable_idle_seek);
                 let mut cmd = raw_command("ffmpeg");
                 cmd.args(["-threads", "6", "-ss", &c.video_seek(t).to_string()]);
-                video_input(&mut cmd, &c, "scale=540:304:flags=fast_bilinear");
+                video_input(&mut cmd, &c.path, "scale=540:304:flags=fast_bilinear");
                 let expected = cmd
                     .args(["-frames:v", "1"])
                     .args(RAW_OUTPUT)
