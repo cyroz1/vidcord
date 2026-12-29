@@ -529,8 +529,22 @@ impl Skipped {
         let mut parts = vec![];
         for (count, reason) in [
             (self.unreadable, "unreadable"),
-            (self.folder_links, "linked folders skipped"),
-            (self.unsupported, "unsupported files skipped"),
+            (
+                self.folder_links,
+                if self.folder_links == 1 {
+                    "linked folder skipped"
+                } else {
+                    "linked folders skipped"
+                },
+            ),
+            (
+                self.unsupported,
+                if self.unsupported == 1 {
+                    "unsupported file skipped"
+                } else {
+                    "unsupported files skipped"
+                },
+            ),
         ] {
             if count != 0 {
                 parts.push(format!("{count} {reason}"));
@@ -544,6 +558,25 @@ impl Skipped {
         }
         format!("{imported} imported · {}", parts.join(" · "))
     }
+}
+
+#[test]
+fn skipped_import_counts_use_singular_and_plural() {
+    let mut skipped = Skipped {
+        unsupported: 1,
+        folder_links: 2,
+        unreadable: 0,
+    };
+    assert_eq!(
+        skipped.summary(2, String::new()),
+        "2 imported · 2 linked folders skipped · 1 unsupported file skipped"
+    );
+    skipped.unsupported = 2;
+    skipped.folder_links = 1;
+    assert_eq!(
+        skipped.summary(1, String::new()),
+        "1 imported · 1 linked folder skipped · 2 unsupported files skipped"
+    );
 }
 
 fn scan(

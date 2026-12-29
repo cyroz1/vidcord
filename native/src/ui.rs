@@ -909,7 +909,7 @@ impl Editor {
                 dim(ui),
             );
             button(ui, r(160., 53., 123., 40.), "Browse File", false).clicked()
-                || hit(ui, r(18., 10., 438., 41.), "Choose videos or a folder").clicked()
+                || hit(ui, r(18., 10., 438., 41.), "Choose video files").clicked()
         };
         if browse {
             if let Some(files) = rfd::FileDialog::new()

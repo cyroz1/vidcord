@@ -987,6 +987,23 @@ fn variable_rate_playback_and_steps() {
 }
 
 #[test]
+fn empty_editor_labels_file_and_folder_pickers_separately() {
+    let ctx = Context::default();
+    let mut editor = Editor::new(ctx.clone());
+    ctx.enable_accesskit();
+    let output = ctx.run_ui(RawInput::default(), |ui| editor.draw(ui));
+    let tree = accesskit_unix::translate(output.platform_output.accesskit_update.unwrap()).unwrap();
+    for label in ["Choose video files", "Browse File", "Add folder"] {
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some(label)),
+            "missing {label}"
+        );
+    }
+}
+
+#[test]
 fn screen_reader_tree_names_controls_and_timeline() {
     let ctx = Context::default();
     let mut editor = Editor::new(ctx.clone());

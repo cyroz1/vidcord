@@ -371,14 +371,74 @@ const VIDEO_TYPES: [(&str, &str); 7] = [
     ("video/x-ms-wmv", "wmv"),
     ("video/x-flv", "flv"),
 ];
+// AppKit can exit on Command-Q without dropping the editor. Keep raw
+// clipboard files in a private session directory so that even an in-flight
+// paste is cleaned up. Finder references never enter this directory.
+#[cfg(target_os = "macos")]
+fn paste_directory() -> io::Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Mutex;
+    static SESSION: Mutex<Option<tempfile::TempDir>> = Mutex::new(None);
+
+    extern "C" fn cleanup() {
+        let dir = SESSION.lock().unwrap_or_else(|e| e.into_inner()).take();
+        drop(dir);
+    }
+
+    let mut session = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(dir) = session.as_ref() {
+        return Ok(dir.path().to_owned());
+    }
+    let dir = tempfile::Builder::new()
+        .prefix("vidcord-clipboard-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()?;
+    // SAFETY: the callback has C linkage and only accesses process-lifetime state.
+    if unsafe { libc::atexit(cleanup) } != 0 {
+        return Err(io::Error::other("Could not register clipboard cleanup"));
+    }
+    let path = dir.path().to_owned();
+    *session = Some(dir);
+    Ok(path)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn clipboard_files_are_cleaned_on_exit_without_editor_drop() {
+    const CHILD: &str = "VIDCORD_TEST_PASTE_EXIT";
+    if let Some(marker) = std::env::var_os(CHILD) {
+        let file = stage_video(&b"sample"[..], "mp4").unwrap();
+        assert!(file.path().exists());
+        std::fs::write(marker, file.path().to_str().unwrap()).unwrap();
+        std::process::exit(0);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("path");
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "desktop::clipboard_files_are_cleaned_on_exit_without_editor_drop",
+        ])
+        .env(CHILD, &marker)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let file = PathBuf::from(std::fs::read_to_string(marker).unwrap());
+    assert!(!file.exists());
+    assert!(!file.parent().unwrap().exists());
+}
+
 #[cfg(any(not(windows), test))]
 fn stage_video(input: impl Read, ext: &str) -> Result<tempfile::NamedTempFile, String> {
     const LIMIT: u64 = 512 * 1024 * 1024;
-    let mut file = tempfile::Builder::new()
-        .prefix("vidcord-paste-")
-        .suffix(&format!(".{ext}"))
-        .tempfile()
-        .map_err(|e| e.to_string())?;
+    let mut builder = tempfile::Builder::new();
+    let suffix = format!(".{ext}");
+    builder.prefix("vidcord-paste-").suffix(&suffix);
+    #[cfg(target_os = "macos")]
+    let file = builder.tempfile_in(paste_directory().map_err(|e| e.to_string())?);
+    #[cfg(not(target_os = "macos"))]
+    let file = builder.tempfile();
+    let mut file = file.map_err(|e| e.to_string())?;
     let len = io::copy(&mut input.take(LIMIT + 1), &mut file).map_err(|e| e.to_string())?;
     if len == 0 || len > LIMIT {
         return Err("Clipboard video must be between 1 byte and 512 MB".into());
