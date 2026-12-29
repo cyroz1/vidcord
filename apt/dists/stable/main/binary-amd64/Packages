@@ -1,15 +1,16 @@
 Package: vidcord
-Version: 7.9.0
+Version: 8.0.0
 Architecture: amd64
-Maintainer: cyroz1
-Installed-Size: 7533
-Depends: ffmpeg, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav, libwebkit2gtk-4.1-0, libgtk-3-0
-Filename: pool/main/vidcord_7.9.0_amd64.deb
-Size: 3578950
-MD5sum: b8a0713c15cb572867ed9af48b37c97e
-SHA1: a725988bbead3820907519f343c31f40b4bf45ff
-SHA256: d5db7095524dd61fda8993cbb490f94328f9daf017fbf2dc34ca145c3d702364
+Maintainer: cyroz1 <cyroz1@users.noreply.github.com>
+Installed-Size: 22084
+Depends: libc6 (>= 2.35), libgcc-s1, ffmpeg, libasound2 | libasound2t64, libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0, libxcb1, libwayland-client0, xdg-utils
+Filename: pool/main/vidcord_8.0.0_amd64.deb
+Size: 9347422
+MD5sum: 72e7ee8a05c3ad1df098e966e050a66a
+SHA1: 206b4d0b8bab776984924dc05bbd4547b8fc663e
+SHA256: 190bd436208011974f9cc5389c5105df9e0971aa8fb27cff3170e157062a68c9
+Section: video
 Priority: optional
-Description: Compress videos for Discord
- (none)
+Homepage: https://vidcord.app/
+Description: Local video compressor and trim editor
 
