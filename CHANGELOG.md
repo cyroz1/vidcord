@@ -26,7 +26,8 @@ remains available for local editing without an install.
   The FFmpeg preview can prepare for uncached jumps and reuse up to 20
   earlier frames when you move a cut backward. On recordings with widely
   spaced keyframes it can decode more AV1 frames in parallel and resume
-  VP9 decoding from a recent position.
+  VP9 decoding from a recent position. Fast AV1 seeking also works with
+  FFmpeg builds that use a decoder other than dav1d.
 - **Resume without a restart.** Short pauses keep the audio and video decoders
   ready for up to 30 seconds. High-frame-rate previews skip excess frames
   before scaling. Export still reads the original video.
@@ -41,7 +42,7 @@ the full replay at 480p took **4.62 seconds**, down from **16.47 seconds**.
 On an **Apple M4**, the median time to open and save a 4.1-second AV1 trim
 fell from **5.23 seconds to 2.53 seconds**. These are comparisons with earlier
 8.0 builds on the same machines. A jump to uncached footage takes longer
-than a nearby adjustment. [See the benchmarks and test settings](https://github.com/cyroz1/vidcord/blob/8.0/native/BENCHMARKS.md).
+than a nearby adjustment. [See the benchmarks and test settings](https://github.com/cyroz1/vidcord/blob/v8.0/native/BENCHMARKS.md).
 
 ### A more precise editor
 
@@ -57,11 +58,20 @@ than a nearby adjustment. [See the benchmarks and test settings](https://github.
 - Compress picks a source audio track independently of the Advanced mixer.
   Preview the first selected track, keep tracks separate or mix them together.
   GIF and WebP previews are silent.
+- In Advanced, search for an encoder by name or description and select it
+  without changing the audio mix. The encoder list loads in the background.
+- If FFmpeg lacks animated WebP support, vidcord offers to help you set it
+  up. You can also switch to GIF and export immediately.
 - Use larger menus, visible keyboard focus, screen-reader labels and shortcut
   help. The preview shrinks on short displays so the controls stay accessible.
 
 ### Batch exports and file safety
 
+- Paste a video with **Ctrl+V** or **Cmd+V**. Copied files open in place.
+  For video data pasted directly from the clipboard (up to 512 MiB),
+  the Clip folder option saves to Downloads.
+- Use **Latest Recording** to open the newest supported video in your
+  system video folder or its subfolders.
 - Scroll and reorder the queue, apply shared start and end trims, and retry
   one unsuccessful video or all of them. Up to two encodes run at a time.
 - Folder imports report unreadable items, unsupported files and skipped
@@ -89,7 +99,7 @@ than a nearby adjustment. [See the benchmarks and test settings](https://github.
   package format if the old prompt offers an AppImage.
 
 Finish active exports and close vidcord before upgrading. Keep FFmpeg and
-FFprobe installed. [Read the upgrade guide](https://github.com/cyroz1/vidcord/blob/8.0/docs/UPGRADING.md).
+FFprobe installed. [Read the upgrade guide](https://github.com/cyroz1/vidcord/blob/v8.0/docs/UPGRADING.md).
 
 ### Browser editor and website
 
