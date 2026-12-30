@@ -287,7 +287,7 @@ pub struct Editor {
     pub cancelling: bool,
     pub progress: f32,
     pub status: String,
-    pub notice: Option<(String, Instant)>,
+    pub notices: Vec<(String, Instant)>,
     pub panel: String,
     pub name: String,
     pub zoom: f64,
@@ -413,7 +413,7 @@ impl Editor {
             cancelling: false,
             progress: 0.,
             status: String::new(),
-            notice: None,
+            notices: Vec::new(),
             panel: String::new(),
             name: String::new(),
             zoom: 1.,
@@ -527,12 +527,11 @@ impl Editor {
                 .get_or_insert_with(|| crate::desktop::notifications(self.app.1.clone()));
             let _ = sender.send(text.clone());
         }
-        self.notice = Some((text, Instant::now()));
-        let ctx = self.app.1.clone();
-        self.runtime.spawn(async move {
-            tokio::time::sleep(Duration::from_secs(4)).await;
-            ctx.request_repaint()
-        });
+        if self.notices.len() == 5 {
+            self.notices.remove(0);
+        }
+        self.notices.push((text, Instant::now()));
+        self.app.1.request_repaint();
     }
     pub fn load(&mut self, paths: Vec<PathBuf>, latest: bool) {
         if paths.is_empty() || self.busy {
@@ -540,7 +539,7 @@ impl Editor {
         }
         self.preview.stop();
         self.cancel_keys();
-        self.notice = None;
+        self.notices.clear();
         self.panel.clear();
         #[cfg(windows)]
         self.preview.prepare(
@@ -626,7 +625,7 @@ impl Editor {
             c.fallback_mb = None
         }
         self.preview.stop();
-        self.notice = None;
+        self.notices.clear();
         if batch {
             self.switch(self.index)
         } else {
@@ -702,7 +701,7 @@ impl Editor {
             return;
         }
         self.preview.stop();
-        self.notice = None;
+        self.notices.clear();
         if self.mode == 2 {
             self.clips[self.index].align_to_keyframes();
         }
@@ -1316,7 +1315,7 @@ fn stale_snapshot_releases_capture_without_acting_on_new_import() {
     let mut editor = Editor::new(Context::default());
     editor.generation = 2;
     editor.capturing = true;
-    editor.notice = None;
+    editor.notices.clear();
     editor.app.send(Event::Snapshot(
         1,
         Ok(Snapshot::Saved {
@@ -1327,7 +1326,7 @@ fn stale_snapshot_releases_capture_without_acting_on_new_import() {
     ));
     editor.tick();
     assert!(!editor.capturing);
-    assert!(editor.notice.is_none());
+    assert!(editor.notices.is_empty());
 }
 
 #[test]

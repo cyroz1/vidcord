@@ -648,6 +648,7 @@ fn input(ui: &mut Ui, rect: Rect, title: &str, value: &mut String, hint: &str) -
         ui.put(
             rect.shrink2(vec2(INSET - 3., 4.)),
             TextEdit::singleline(value)
+                .id(ui.make_persistent_id(title))
                 .frame(Frame::NONE)
                 .vertical_align(Align::Center)
                 .text_color(fg(ui))
@@ -678,9 +679,36 @@ fn encoder_input(
     let (mut index, mut filtering) = ui
         .data(|data| data.get_temp::<(usize, bool)>(id))
         .unwrap_or_default();
+    let field_id = ui.make_persistent_id("Encoder");
+    let caret_at_end = |ui: &Ui, value: &str| {
+        TextEdit::load_state(ui.ctx(), field_id)
+            .and_then(|state| state.cursor.char_range())
+            .and_then(|range| range.single())
+            .is_some_and(|caret| caret.index == value.chars().count())
+    };
     let previous = index;
     let mut accept = false;
-    if open {
+    if open && ui.memory(|m| m.has_focus(field_id)) {
+        let at_end = caret_at_end(ui, value);
+        if let Some(prediction) = ui.data(|data| data.get_temp::<String>(id)) {
+            let complete = ui.input_mut(|i| {
+                i.consume_key(Modifiers::NONE, Key::Tab)
+                    || (at_end && i.consume_key(Modifiers::NONE, Key::ArrowRight))
+            });
+            if complete {
+                *value = prediction;
+                let mut state = TextEdit::load_state(ui.ctx(), field_id).unwrap_or_default();
+                state
+                    .cursor
+                    .set_char_range(Some(text::CCursorRange::one(text::CCursor::new(
+                        value.len(),
+                    ))));
+                state.store(ui.ctx(), field_id);
+                Popup::close_id(ui.ctx(), id);
+                input(ui, rect, "Encoder", value, "libx264");
+                return;
+            }
+        }
         ui.input_mut(|i| {
             if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
                 index += 1;
@@ -728,7 +756,34 @@ fn encoder_input(
         return;
     }
     index = index.min(matches.len() - 1);
-    ui.data_mut(|data| data.insert_temp(id, (index, filtering)));
+    ui.data_mut(|data| {
+        data.insert_temp(id, (index, filtering));
+        data.remove::<String>(id);
+    });
+    let suggestion = &matches[0].0;
+    if !query.is_empty()
+        && suggestion.starts_with(&query)
+        && suggestion.len() > query.len()
+        && value.len() == query.len()
+        && field.has_focus()
+    {
+        ui.data_mut(|data| data.insert_temp(id, suggestion.clone()));
+        if caret_at_end(ui, value) {
+            let font = FontId::proportional(14.);
+            let width = ui
+                .painter()
+                .layout_no_wrap(value.clone(), font.clone(), fg(ui))
+                .size()
+                .x;
+            ui.painter().with_clip_rect(field.rect).text(
+                field.rect.left_center() + vec2(width, 0.),
+                Align2::LEFT_CENTER,
+                &suggestion[query.len()..],
+                font,
+                dim(ui),
+            );
+        }
+    }
     Popup::menu(&field)
         .id(id)
         .open_memory(None)
@@ -812,6 +867,18 @@ pub(crate) fn encoder_row(line: &str) -> Option<(&str, &str)> {
         return None;
     }
     Some((name, desc.trim()))
+}
+pub(crate) fn batch_counts(clips: &[Clip]) -> String {
+    let (mut complete, mut failed, mut cancelled) = (0, 0, 0);
+    for clip in clips {
+        match clip.phase.as_str() {
+            "completed" => complete += 1,
+            "failed" => failed += 1,
+            "cancelled" => cancelled += 1,
+            _ => {}
+        }
+    }
+    format!("{complete} complete · {failed} failed · {cancelled} cancelled")
 }
 fn metadata(c: &Clip) -> String {
     let (w, h) = c.dimensions();
@@ -898,28 +965,45 @@ impl Editor {
         if self.preview.playing && audible != self.audible_track() {
             self.seek(self.preview.at, true)
         }
-        if let Some((s, started)) = &self.notice {
-            if started.elapsed() < Duration::from_secs(4) {
-                let id = Id::new("status_message");
-                let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, id));
-                let text = painter.layout(s.clone(), FontId::proportional(15.), fg(ui), 310.);
-                let size = text.size() + vec2(40., 23.);
-                let rect = Rect::from_min_size(pos2(bounds.right() - 16. - size.x, 15.), size);
-                painter.rect(
-                    rect,
-                    10,
-                    surface(ui),
-                    Stroke::new(1.0_f32, stroke(ui)),
-                    StrokeKind::Inside,
-                );
-                painter.circle_filled(rect.left_center() + vec2(14., 0.), 4., blue(ui));
-                painter.galley(rect.min + vec2(26., 11.), text, fg(ui));
-                let response = ui.interact(rect, id, Sense::hover());
-                response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, s));
-                ctx.accesskit_node_builder(id, |node| node.set_live(accesskit::Live::Polite));
-            } else {
-                self.notice = None
-            }
+        self.show_notices(&ctx);
+    }
+    fn show_notices(&mut self, ctx: &Context) {
+        let lifetime = Duration::from_secs(4);
+        self.notices.retain(|(_, start)| start.elapsed() < lifetime);
+        let mut top = 15.;
+        let mut dismiss = None;
+        for (index, (message, start)) in self.notices.iter().enumerate().rev() {
+            ctx.request_repaint_after(lifetime.saturating_sub(start.elapsed()));
+            let id = Id::new(("notice", start));
+            let area = Area::new(id)
+                .default_size(vec2(366., 48.))
+                .order(Order::Foreground)
+                .movable(false)
+                .anchor(Align2::RIGHT_TOP, vec2(-16., top))
+                .show(ctx, |ui| {
+                    Frame::new()
+                        .fill(surface(ui))
+                        .stroke((1., stroke(ui)))
+                        .inner_margin(10)
+                        .corner_radius(10)
+                        .show(ui, |ui| {
+                            ui.horizontal_top(|ui| {
+                                ui.set_width(344.);
+                                let text = ui.add_sized([300., 24.], Label::new(message).wrap());
+                                ctx.accesskit_node_builder(text.id, |node| {
+                                    node.set_live(accesskit::Live::Polite)
+                                });
+                                let close = ui.add_sized([26., 26.], Button::new("×").frame(false));
+                                if named(close, "Dismiss notification").clicked() {
+                                    dismiss = Some(index);
+                                }
+                            });
+                        });
+                });
+            top += area.response.rect.height() + 8.;
+        }
+        if let Some(index) = dismiss {
+            self.notices.remove(index);
         }
     }
     fn header(&mut self, ui: &mut Ui) {
@@ -940,8 +1024,8 @@ impl Editor {
         );
         center(ui, r(466., 60., 95., 27.), "Add Folder", 14., dim(ui));
         if hit(ui, folder, "Add folder").clicked() {
-            if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                self.load(vec![path], false)
+            if let Some(paths) = rfd::FileDialog::new().pick_folders() {
+                self.load(paths, false)
             }
         }
         let browse = if self.importing {
@@ -1951,11 +2035,8 @@ impl Editor {
         }
         label(
             ui,
-            r(468., 238., 90., 27.),
-            &format!(
-                "{} complete",
-                self.clips.iter().filter(|c| c.phase == "completed").count()
-            ),
+            r(190., 247., 355., 23.),
+            &batch_counts(&self.clips),
             13.,
             dim(ui),
             true,
@@ -2372,6 +2453,7 @@ impl Editor {
             ui.label("This video has no audio tracks.");
             return;
         }
+        let automatic = clip.standard_track().unwrap_or_default();
         ui.add_enabled_ui(!prefs.mute, |ui| {
             option_switch(ui, "Normalize volume", &mut prefs.normalize);
             if tracks.len() > 1 {
@@ -2380,16 +2462,47 @@ impl Editor {
                 });
             }
             ui.separator();
-            ui.label(RichText::new("Audio tracks").strong());
-            ui.label(
-                RichText::new(if prefs.mute {
-                    "Muted in Compress and Advanced. Your selection is saved."
-                } else {
-                    "Preview plays the first selected track."
-                })
-                .color(dim(ui))
-                .size(14.),
-            );
+            ui.horizontal(|ui| {
+                ui.strong("Audio tracks");
+                if ui
+                    .selectable_label(clip.automatic_audio, "Automatic")
+                    .on_hover_text("Use the first track unless another is at least 20% larger.")
+                    .clicked()
+                {
+                    clip.automatic_audio = true;
+                    clip.tracks = vec![automatic];
+                }
+                let all = clip.tracks.len() == tracks.len();
+                if ui
+                    .button(if all {
+                        "Deselect all tracks"
+                    } else {
+                        "Select all tracks"
+                    })
+                    .clicked()
+                {
+                    clip.automatic_audio = false;
+                    clip.tracks = if all {
+                        Vec::new()
+                    } else {
+                        (0..tracks.len()).collect()
+                    };
+                }
+            });
+            let selection = if clip.automatic_audio {
+                format!("Automatic · Track {}", automatic + 1)
+            } else if clip.tracks.is_empty() {
+                "Custom selection · No tracks · Silent export".into()
+            } else if clip.tracks.len() == tracks.len() {
+                "Custom selection · All tracks".into()
+            } else {
+                format!(
+                    "Custom selection · {} of {} tracks",
+                    clip.tracks.len(),
+                    tracks.len()
+                )
+            };
+            ui.label(RichText::new(selection).color(dim(ui)).size(14.));
             for (i, track) in tracks.iter().enumerate() {
                 let mut checked = clip.tracks.contains(&i);
                 let fallback = format!("Track {}", i + 1);
@@ -2415,11 +2528,10 @@ impl Editor {
                         ui.label(RichText::new(detail).color(dim(ui)).size(13.));
                     });
                 if checked != clip.tracks.contains(&i) {
+                    clip.automatic_audio = false;
                     if checked {
                         clip.tracks.push(i);
                         clip.tracks.sort_unstable();
-                    } else if clip.tracks.len() == 1 {
-                        prefs.mute = true;
                     } else {
                         clip.tracks.retain(|v| *v != i)
                     }

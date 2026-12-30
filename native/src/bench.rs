@@ -131,11 +131,11 @@ impl Bench {
         }
         if self.stage == 22 && !e.busy {
             assert!(
-                e.notice
-                    .as_ref()
+                e.notices
+                    .last()
                     .is_some_and(|(s, _)| s.starts_with("Saved ")),
                 "export failed: {:?}",
-                e.notice
+                e.notices
             );
             self.log("finished", 0);
             self.stage = 23;
@@ -246,7 +246,7 @@ impl Bench {
                 let output = self.dir.join(format!("clip-{}-vidcord.mp4", self.n));
                 if !output.is_file() {
                     self.log("failed", self.n);
-                    panic!("export failed: {:?}", e.notice)
+                    panic!("export failed: {:?}", e.notices)
                 }
                 self.log("finished", self.n);
                 if self.n == 3 {

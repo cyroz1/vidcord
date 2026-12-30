@@ -126,6 +126,7 @@ pub struct Clip {
     pub start: f64,
     pub end: f64,
     pub tracks: Vec<usize>,
+    pub automatic_audio: bool,
     pub phase: String,
     pub detail: String,
     pub progress: u64,
@@ -179,7 +180,7 @@ impl Clip {
 
     pub fn new(path: PathBuf, data: Arc<Value>) -> Self {
         let duration = data["duration"].as_f64().unwrap_or_default();
-        let tracks = (0..data["audio_tracks"].as_array().map_or(0, Vec::len)).collect();
+        let tracks = Self::automatic_track(&data).into_iter().collect();
         Self {
             pasted: false,
             path,
@@ -188,6 +189,7 @@ impl Clip {
             start: 0.,
             end: duration,
             tracks,
+            automatic_audio: true,
             phase: "Queued".into(),
             detail: String::new(),
             progress: 0,
@@ -249,15 +251,16 @@ impl Clip {
     }
 
     pub fn standard_track(&self) -> Option<usize> {
-        let tracks = self.data["audio_tracks"].as_array()?;
+        Self::automatic_track(&self.data)
+    }
+    fn automatic_track(data: &Value) -> Option<usize> {
+        let tracks = data["audio_tracks"].as_array()?;
+        // Match 7.9: estimate each stream independently, including shorter tracks.
         let score = |t: &Value| {
-            let size = t["size_bytes"].as_f64().unwrap_or_default();
-            if size > 0. {
-                return size;
-            }
-            let bytes = t["bitrate_kbps"].as_f64().unwrap_or_default() * self.duration * 125.;
-            if bytes > 0. {
-                bytes
+            let rate = t["bitrate_kbps"].as_f64().unwrap_or_default();
+            let duration = t["duration"].as_f64().unwrap_or_default();
+            if rate > 0. && duration > 0. {
+                rate * duration
             } else {
                 t["channels"].as_f64().unwrap_or(1.) * 1000.
             }
@@ -1016,4 +1019,23 @@ pub fn save_snapshot(
         staged.persist_noclobber(&destination)?;
     }
     Ok(destination)
+}
+
+#[test]
+fn folder_picker_scans_multiple_roots_and_nested_selections_once() {
+    let root = tempfile::tempdir().unwrap();
+    let a = root.path().join("a");
+    let nested = a.join("nested");
+    let b = root.path().join("b");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let first = nested.join("a.mp4");
+    let second = b.join("b.mov");
+    for file in [&first, &second] {
+        std::fs::write(file, []).unwrap();
+    }
+    let (mut files, _, limited) = scan(vec![a, nested, b], |_, _, _| true);
+    files.sort();
+    assert_eq!(files, vec![first, second]);
+    assert!(!limited);
 }

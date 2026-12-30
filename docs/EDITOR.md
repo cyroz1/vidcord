@@ -4,7 +4,7 @@
 
 ## Open a recording
 
-On desktop, drop files or folders into the window, choose **Browse File** or **Add Folder**, or use **Open With**. Passing file paths on the command line also works while the app is open. **Latest Recording** searches your system video folder and its subfolders. Scans report skipped items and stop at 100,000 entries.
+On desktop, drop files or folders into the window, choose **Browse File** or **Add Folder**, or use **Open With**. Use **Add Folder** to select multiple folders at once. Overlapping selections import each file once. Passing file paths on the command line also works while the app is open. **Latest Recording** searches your system video folder and its subfolders. Scans report skipped items and stop at 100,000 entries.
 
 Paste a copied file with **Ctrl+V** or **⌘V**. If the clipboard holds raw video data, desktop accepts up to 512 MiB and uses Downloads for the **Clip folder** destination.
 
@@ -25,19 +25,23 @@ Drag either handle to trim. Zoom up to 100×, pan with the wheel, set a snap int
 | 100 MB | 1080p |
 | 500 MB or 1 GB | Source resolution |
 
-Choose the limit your destination allows. A shorter selection leaves more bits for each second. If the clip already fits, desktop may offer Lossless Trim. For a custom limit, use Advanced. On desktop, click **Encoder** to browse available encoders or type to filter by FFmpeg name. Click a suggestion or use ↑ and ↓ followed by Enter. Matches marked **(FFmpeg)** come from your FFmpeg build and may not work with every export. You can also type a custom name or open **Encoders** for details. See [GPU export](../native/README.md#gpu-export) for supported hardware and CPU fallback.
+Choose the limit your destination allows. A shorter selection leaves more bits for each second. If the clip already fits, desktop may offer Lossless Trim. For a custom limit, use Advanced. On desktop, click **Encoder** to browse available encoders or type to filter by FFmpeg name. Press Tab to accept the inline completion, or press → with the cursor at the end. To choose another suggestion, click it or use ↑ and ↓ followed by Enter. Matches marked **(FFmpeg)** come from your FFmpeg build and may not work with every export. You can also type a custom name or open **Encoders** for details. See [GPU export](../native/README.md#gpu-export) for supported hardware and CPU fallback.
 
 Compress, Advanced and GIF support 16:9, 1:1, 9:16, 4:3, 3:4, 4:5 and 5:4 crops. The editor hides the ratio you already have. For a detailed animation, try 15 fps first. At the same size limit, higher frame rates leave less room for each frame.
 
 ## Manage sound
 
-Preview audio is independent of export audio. In Advanced, select the tracks you want, such as game sound and microphone audio. Keep them separate for later editing or mix them into one track for sharing. Preview plays the first selected track when supported. Peak normalization adjusts each track before mixing. Mixing averages the tracks to reduce clipping. Remove audio to leave more space for video. GIF and WebP are silent.
+Preview audio is independent of export audio. Desktop starts with **Automatic**. It keeps the first audio track unless the largest track scores at least 20% higher. The score is bitrate in kbps times track duration in seconds, or channel count times 1,000 when either value is unavailable.
+
+In Advanced, open the audio mixer to see the active selection. Use **Select all tracks** to keep game sound and microphone audio together, **Deselect all tracks** for silent output, or **Automatic** to reset the selection. Keep them separate for later editing or mix them into one track for sharing. Preview plays the first selected track when supported. Peak normalization adjusts each track before mixing. Mixing averages the tracks to reduce clipping. Remove audio to leave more space for video. GIF and WebP are silent.
 
 ## Save and repeat
 
 Desktop adds `-vidcord` to the filename and numbers collisions. Save to Downloads, the source folder, a custom folder or **Ask when done**. Copy the finished file, reveal it in your file manager or leave it in place. Closing after a successful export is a separate setting. Save a named preset in the footer to reuse the export settings, destination and completion preferences. Autosave keeps subsequent adjustments separate.
 
-Open multiple files for Batch. Reorder or remove queued items, apply a shared Compress profile and follow progress and ETA. On desktop, shared trim offsets remove time from each end. Two jobs can run together, with a fallback to one if the encoder runs out of resources. **Ask when done** lets you pick one folder for all successes. Cancel to stop outstanding work, then retry unsuccessful items individually or together. Completed files stay put.
+Open multiple files for Batch. Reorder or remove queued items, apply a shared Compress profile and follow progress and ETA. The desktop queue shows live counts for completed, failed and cancelled jobs. On desktop, shared trim offsets remove time from each end. Two jobs can run together, with a fallback to one if the encoder runs out of resources. **Ask when done** lets you pick one folder for all successes. Cancel to stop outstanding work, then retry unsuccessful items individually or together. Completed files stay put.
+
+Desktop shows up to five recent notifications. Click × to dismiss one before it expires.
 
 ## Desktop and browser comparison
 

@@ -5,7 +5,10 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ## v8.1
 
-- In Advanced mode, click the Encoder field to browse available encoders or type to filter them.
+- In Advanced mode, click the Encoder field to browse available encoders or type to filter them. Accept inline suggestions with Tab or → at the end of the name.
+- Select multiple folders at once with Add Folder. Batch shows live counts for completed, failed and cancelled videos.
+- Advanced audio now follows the 7.9 automatic track selection rule. The mixer shows whether selection is automatic or custom and lets you select all tracks, deselect all or restore Automatic.
+- Up to five notifications stack on screen. Dismiss each one independently.
 
 ## v8.0
 

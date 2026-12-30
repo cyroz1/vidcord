@@ -204,7 +204,7 @@ fn wait(e: &mut Editor, condition: impl Fn(&Editor) -> bool) {
         assert!(
             started.elapsed() < Duration::from_secs(40),
             "timeout: {:?}",
-            e.notice
+            e.notices
         );
         std::thread::sleep(Duration::from_millis(10));
         e.tick();
@@ -311,13 +311,13 @@ fn native_round_trip() {
             wait(&mut e, |e| e.ready() && e.mode == 4);
             assert_eq!(e.clips.len(), 2);
             assert_eq!(e.clips[0].path, first);
-            assert!(e.notice.as_ref().unwrap().0.contains("1 unreadable"));
+            assert!(e.notices.last().unwrap().0.contains("1 unreadable"));
         }
         click(&mut e, x, 134.);
         assert_eq!(
             e.mode, mode,
             "panel={} busy={} notice={:?}",
-            e.panel, e.busy, e.notice
+            e.panel, e.busy, e.notices
         );
         wait(&mut e, Editor::ready);
         if mode == 2 {
@@ -344,7 +344,7 @@ fn native_round_trip() {
         assert!(e.busy, "export click ignored for {ext} in mode {mode}");
         wait(&mut e, |e| !e.busy);
         let file = root.join(format!("first-vidcord.{ext}"));
-        assert!(file.exists(), "{mode}: {:?}", e.notice);
+        assert!(file.exists(), "{mode}: {:?}", e.notices);
         let result = Command::new("ffprobe")
             .args([
                 "-v",
@@ -414,6 +414,8 @@ fn lossless_offer_and_history_follow_the_current_clip() {
     p.target = 1;
     assert_eq!(c.copy_offer(&p, 0), None);
     p.size = "50".into();
+    c.automatic_audio = false;
+    c.tracks = vec![0, 1];
     assert_eq!(c.copy_offer(&p, 1), Some(50.0));
     c.tracks.pop();
     assert_eq!(c.copy_offer(&p, 1), None);
@@ -1048,7 +1050,8 @@ fn screen_reader_tree_names_controls_and_timeline() {
 fn audio_selection_and_trim_drag_are_mode_specific() {
     let mut c = clip();
     std::sync::Arc::make_mut(&mut c.data)["audio_tracks"] =
-        json!([{"size_bytes":100},{"size_bytes":120}]);
+        json!([{"bitrate_kbps":100,"duration":1},{"bitrate_kbps":120,"duration":1}]);
+    c.automatic_audio = false;
     c.tracks = vec![0];
     assert_eq!(c.preview_track(0), Some(1));
     assert_eq!(c.preview_track(3), None);
@@ -1058,7 +1061,7 @@ fn audio_selection_and_trim_drag_are_mode_specific() {
             .unwrap();
         assert_eq!(options.audio_track_indices, Some(vec![track]));
     }
-    std::sync::Arc::make_mut(&mut c.data)["audio_tracks"][1]["size_bytes"] = json!(119);
+    std::sync::Arc::make_mut(&mut c.data)["audio_tracks"][1]["bitrate_kbps"] = json!(119);
     assert_eq!(c.standard_track(), Some(0));
     assert!(c.matches_crop(1));
     assert_eq!(c.trim_bounds(1.3, 4.1, true), None);
@@ -1559,4 +1562,147 @@ fn advanced_encoder_autocomplete() {
     frame(&mut e, vec![Event::Text("svt".into())]);
     frame(&mut e, vec![key(egui::Key::Enter)]);
     assert_eq!(e.prefs.current.advanced_encoder, "libsvtav1");
+}
+
+#[test]
+fn advanced_encoder_inline_prediction() {
+    for key in [egui::Key::Tab, egui::Key::ArrowRight] {
+        let mut e = Editor::new(Context::default());
+        e.mode = 1;
+        e.encoders = vec![("h264_nvenc".into(), "NVIDIA".into())];
+        frame(&mut e, vec![]);
+        click(&mut e, 410., 204.);
+        frame(&mut e, vec![Event::Text("H26".into())]);
+        frame(
+            &mut e,
+            vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert_eq!(e.prefs.current.advanced_encoder, "h264_nvenc", "{key:?}");
+        assert!(!egui::Popup::is_any_open(&e.app.1));
+    }
+}
+
+#[test]
+fn automatic_tracks_follow_79_per_stream_scores() {
+    for (second, expected) in [(59.5, 0), (60., 1)] {
+        let c = Clip::new(
+            "clip.mp4".into(),
+            json!({"duration":100., "audio_tracks":[
+                {"bitrate_kbps":100,"duration":100}, {"bitrate_kbps":200,"duration":second}
+            ]})
+            .into(),
+        );
+        assert!(c.automatic_audio);
+        for mode in [0, 1, 4] {
+            assert_eq!(
+                c.options(&Profile::default(), mode, "libx264", "out.mp4".into())
+                    .unwrap()
+                    .audio_track_indices,
+                Some(vec![expected])
+            );
+        }
+        assert_eq!(c.preview_track(1), Some(expected));
+    }
+    let c = Clip::new(
+        "clip.mp4".into(),
+        json!({"audio_tracks":[{"channels":2},{"channels":6}]}).into(),
+    );
+    assert_eq!(c.tracks, vec![1]);
+}
+
+#[test]
+fn live_batch_counts_follow_retries() {
+    let mut clips = vec![clip(); 4];
+    for (c, phase) in clips
+        .iter_mut()
+        .zip(["completed", "failed", "cancelled", "encoding"])
+    {
+        c.set_result(phase, "");
+    }
+    assert_eq!(
+        crate::ui::batch_counts(&clips),
+        "1 complete · 1 failed · 1 cancelled"
+    );
+    media::select_batch(&mut clips, media::BatchSelection::RetryAll);
+    assert_eq!(
+        crate::ui::batch_counts(&clips),
+        "1 complete · 0 failed · 0 cancelled"
+    );
+}
+
+#[test]
+fn stacked_notices_expire_and_dismiss_independently() {
+    let mut e = Editor::new(Context::default());
+    for i in 0..6 {
+        e.message(format!("Message {i}"));
+    }
+    assert_eq!(e.notices.len(), 5);
+    assert_eq!(e.notices[0].0, "Message 1");
+    for _ in 0..4 {
+        frame(&mut e, vec![]);
+    }
+    click(&mut e, 539., 39.);
+    assert_eq!(e.notices.len(), 4);
+    assert_eq!(e.notices.last().unwrap().0, "Message 4");
+    e.notices[0].1 -= Duration::from_secs(5);
+    frame(&mut e, vec![]);
+    assert_eq!(e.notices.len(), 3);
+}
+
+#[test]
+fn mixer_select_all_deselect_and_return_to_automatic() {
+    let ctx = Context::default();
+    let mut e = Editor::new(ctx.clone());
+    ctx.enable_accesskit();
+    e.mode = 1;
+    e.clips.push(clip());
+    e.panel = "Audio mixer".into();
+    for (label, expected) in [
+        ("Select all tracks", vec![0, 1]),
+        ("Deselect all tracks", vec![]),
+        ("Automatic", vec![0]),
+    ] {
+        for _ in 0..3 {
+            frame(&mut e, vec![]);
+        }
+        let output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    pos2(0., 0.),
+                    egui::vec2(578., 869.),
+                )),
+                ..Default::default()
+            },
+            |ui| e.draw(ui),
+        );
+        let tree = output.platform_output.accesskit_update.unwrap();
+        let bounds = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some(label))
+            .unwrap_or_else(|| panic!("Missing {label}"))
+            .1
+            .bounds()
+            .unwrap();
+        click(
+            &mut e,
+            ((bounds.x0 + bounds.x1) / 2.) as f32,
+            ((bounds.y0 + bounds.y1) / 2.) as f32,
+        );
+        let c = &e.clips[0];
+        assert_eq!(c.tracks, expected, "{label}");
+        assert_eq!(c.automatic_audio, label == "Automatic");
+        assert_eq!(c.preview_track(1), expected.first().copied());
+        let opts = c
+            .options(&e.prefs.current, 1, "libx264", "out.mp4".into())
+            .unwrap();
+        assert_eq!(opts.remove_audio, expected.is_empty());
+        assert!(!e.prefs.current.mute);
+    }
 }
