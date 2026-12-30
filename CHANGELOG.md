@@ -3,6 +3,10 @@
 Release dates are taken from the corresponding repository release tags. The duplicate
 numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
+## v8.1
+
+- In Advanced mode, click the Encoder field to browse available encoders or type to filter them.
+
 ## v8.0
 
 **We rewrote the entire desktop frontend in native Rust.** The window, video

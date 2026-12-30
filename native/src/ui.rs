@@ -633,7 +633,7 @@ fn filtered_combo(
     });
     changed
 }
-fn input(ui: &mut Ui, rect: Rect, title: &str, value: &mut String, hint: &str) {
+fn input(ui: &mut Ui, rect: Rect, title: &str, value: &mut String, hint: &str) -> Response {
     label(
         ui,
         r(rect.left(), rect.top() - 24., rect.width(), 22.),
@@ -656,7 +656,7 @@ fn input(ui: &mut Ui, rect: Rect, title: &str, value: &mut String, hint: &str) {
         ),
         title,
     );
-    if title != "Encoder" && response.gained_focus() {
+    if response.gained_focus() {
         let mut state = TextEdit::load_state(ui.ctx(), response.id).unwrap_or_default();
         state.cursor.set_char_range(Some(text::CCursorRange::two(
             text::CCursor::default(),
@@ -664,6 +664,106 @@ fn input(ui: &mut Ui, rect: Rect, title: &str, value: &mut String, hint: &str) {
         )));
         state.store(ui.ctx(), response.id);
     }
+    response
+}
+fn encoder_input(
+    ui: &mut Ui,
+    rect: Rect,
+    value: &mut String,
+    encoders: &[(String, String)],
+    listed: &[(String, String)],
+) {
+    let id = ui.make_persistent_id("advanced encoder suggestions");
+    let open = Popup::is_id_open(ui.ctx(), id);
+    let (mut index, mut filtering) = ui
+        .data(|data| data.get_temp::<(usize, bool)>(id))
+        .unwrap_or_default();
+    let previous = index;
+    let mut accept = false;
+    if open {
+        ui.input_mut(|i| {
+            if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                index += 1;
+            }
+            if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                index = index.saturating_sub(1);
+            }
+            accept = i.consume_key(Modifiers::NONE, Key::Enter);
+        });
+    }
+    let field = input(ui, rect, "Encoder", value, "libx264");
+    if field.gained_focus() || field.clicked() || field.changed() {
+        Popup::open_id(ui.ctx(), id);
+        filtering = field.changed();
+        index = 0;
+    } else if !open {
+        return;
+    }
+    // Browse on focus, then narrow the list as the user types.
+    let query = if filtering {
+        value.trim().to_ascii_lowercase()
+    } else {
+        String::new()
+    };
+    let mut matches: Vec<_> = encoders
+        .iter()
+        .filter(|(name, _)| name.contains(&query))
+        .collect();
+    if !query.is_empty() {
+        matches.extend(listed.iter().filter(|(name, _)| {
+            name.contains(&query)
+                && crate::compression::valid_encoder_name(name)
+                && !encoders.iter().any(|(known, _)| known == name)
+        }));
+    }
+    matches.sort_by_key(|(name, _)| {
+        if filtering {
+            !name.starts_with(&query)
+        } else {
+            name != value
+        }
+    });
+    if matches.is_empty() {
+        Popup::close_id(ui.ctx(), id);
+        return;
+    }
+    index = index.min(matches.len() - 1);
+    ui.data_mut(|data| data.insert_temp(id, (index, filtering)));
+    Popup::menu(&field)
+        .id(id)
+        .open_memory(None)
+        .anchor(rect)
+        .close_behavior(if field.clicked() {
+            PopupCloseBehavior::IgnoreClicks
+        } else {
+            PopupCloseBehavior::CloseOnClickOutside
+        })
+        .width(210.)
+        .show(|ui| {
+            ScrollArea::vertical().max_height(235.).show(ui, |ui| {
+                for (i, (name, description)) in matches.iter().enumerate() {
+                    let label = if encoders.iter().any(|(known, _)| known == name) {
+                        name.clone()
+                    } else {
+                        format!("{name} (FFmpeg)")
+                    };
+                    let row = ui
+                        .add_sized(
+                            [190., 30.],
+                            Button::selectable(i == index, label).truncate(),
+                        )
+                        .on_hover_text(description);
+                    if i == index && (index != previous || field.changed() || field.clicked()) {
+                        row.scroll_to_me(None);
+                    }
+                    if row.clicked() || (accept && i == index) {
+                        value.clone_from(name);
+                        field.surrender_focus();
+                        ui.close();
+                    }
+                }
+            });
+        });
 }
 pub(crate) fn timeline_label(t: f64, clock: bool) -> String {
     if !clock {
@@ -958,7 +1058,13 @@ impl Editor {
                 combo(ui, resolution, "Resolution", &RES, &mut p.resolution);
                 filtered_combo(ui, crop, "Crop", &CROPS, &mut p.crop, crop_visible);
                 input(ui, fps, "FPS", &mut p.advanced_fps, "Off");
-                input(ui, encoder, "Encoder", &mut p.advanced_encoder, "libx264");
+                encoder_input(
+                    ui,
+                    encoder,
+                    &mut p.advanced_encoder,
+                    &self.encoders,
+                    self.encoder_rows.as_deref().unwrap_or_default(),
+                );
                 if button(ui, audio, "☷", false)
                     .on_hover_text("Audio mixer")
                     .clicked()

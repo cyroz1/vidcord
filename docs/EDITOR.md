@@ -25,7 +25,7 @@ Drag either handle to trim. Zoom up to 100×, pan with the wheel, set a snap int
 | 100 MB | 1080p |
 | 500 MB or 1 GB | Source resolution |
 
-Choose the limit your destination allows. A shorter selection leaves more bits for each second. If the clip already fits, desktop may offer Lossless Trim. For a custom limit, use Advanced. Select an encoder from **Encoders** or type its FFmpeg name. See [GPU export](../native/README.md#gpu-export) for supported hardware and CPU fallback.
+Choose the limit your destination allows. A shorter selection leaves more bits for each second. If the clip already fits, desktop may offer Lossless Trim. For a custom limit, use Advanced. On desktop, click **Encoder** to browse available encoders or type to filter by FFmpeg name. Click a suggestion or use ↑ and ↓ followed by Enter. Matches marked **(FFmpeg)** come from your FFmpeg build and may not work with every export. You can also type a custom name or open **Encoders** for details. See [GPU export](../native/README.md#gpu-export) for supported hardware and CPU fallback.
 
 Compress, Advanced and GIF support 16:9, 1:1, 9:16, 4:3, 3:4, 4:5 and 5:4 crops. The editor hides the ratio you already have. For a detailed animation, try 15 fps first. At the same size limit, higher frame rates leave less room for each frame.
 

@@ -329,6 +329,18 @@ fn discover(handle: AppHandle) {
             crate::ffmpeg::supports_video_encoder("libwebp_anim").ok()
         },
     ));
+    // Share the cached FFmpeg listing between Advanced and the encoder browser.
+    let rows = if result.ffmpeg_missing {
+        Vec::new()
+    } else {
+        crate::ffmpeg::get_or_discover_encoder_listing()
+            .unwrap_or_default()
+            .lines()
+            .filter_map(crate::ui::encoder_row)
+            .map(|(name, description)| (name.to_owned(), description.to_owned()))
+            .collect()
+    };
+    handle.send(Event::Info(rows));
 }
 impl Editor {
     #[cfg(any(test, feature = "glow"))]
@@ -501,20 +513,8 @@ impl Editor {
     }
     pub fn encoder_info(&mut self) {
         self.panel = "Encoders".into();
-        self.encoder_rows = None;
         self.encoder_query.clear();
         self.all_encoders = false;
-        let app = self.app.clone();
-        self.runtime.spawn_blocking(move || {
-            app.send(Event::Info(
-                crate::ffmpeg::get_or_discover_encoder_listing()
-                    .unwrap_or_default()
-                    .lines()
-                    .filter_map(crate::ui::encoder_row)
-                    .map(|(name, description)| (name.to_owned(), description.to_owned()))
-                    .collect(),
-            ))
-        });
     }
     pub fn message(&mut self, text: impl Into<String>) {
         let text = text.into();

@@ -1520,3 +1520,43 @@ fn trim_handle_commits_when_move_and_release_share_a_frame() {
     );
     assert_eq!(e.clips[0].history.len(), 2);
 }
+
+#[test]
+fn advanced_encoder_autocomplete() {
+    let mut e = Editor::new(Context::default());
+    e.mode = 1;
+    e.encoders = vec![
+        ("libx264".into(), "CPU".into()),
+        ("h264_nvenc".into(), "NVIDIA".into()),
+        ("hevc_nvenc".into(), "NVIDIA".into()),
+    ];
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    frame(&mut e, vec![]);
+    click(&mut e, 410., 204.);
+    assert!(egui::Popup::is_any_open(&e.app.1));
+    frame(&mut e, vec![Event::Text("NV".into())]);
+    assert_eq!(e.prefs.current.advanced_encoder, "NV");
+    frame(&mut e, vec![key(egui::Key::ArrowDown)]);
+    frame(&mut e, vec![key(egui::Key::Enter)]);
+    assert_eq!(e.prefs.current.advanced_encoder, "hevc_nvenc");
+    assert!(!egui::Popup::is_any_open(&e.app.1));
+    click(&mut e, 410., 204.);
+    frame(&mut e, vec![Event::Text("custom_encoder".into())]);
+    assert_eq!(e.prefs.current.advanced_encoder, "custom_encoder");
+    assert!(!egui::Popup::is_any_open(&e.app.1));
+    e.encoder_rows = Some(vec![("libsvtav1".into(), "AV1".into())]);
+    click(&mut e, 410., 204.);
+    frame(&mut e, vec![]);
+    click(&mut e, 410., 276.);
+    assert_eq!(e.prefs.current.advanced_encoder, "h264_nvenc");
+    click(&mut e, 410., 204.);
+    frame(&mut e, vec![Event::Text("svt".into())]);
+    frame(&mut e, vec![key(egui::Key::Enter)]);
+    assert_eq!(e.prefs.current.advanced_encoder, "libsvtav1");
+}

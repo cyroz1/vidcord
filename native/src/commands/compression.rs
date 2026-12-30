@@ -910,7 +910,7 @@ struct FfmpegRunContext {
     encode_threads: Option<u32>,
 }
 
-fn valid_encoder_name(encoder: &str) -> bool {
+pub(crate) fn valid_encoder_name(encoder: &str) -> bool {
     !encoder.is_empty()
         && encoder
             .chars()
