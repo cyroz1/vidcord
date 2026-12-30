@@ -23,7 +23,7 @@ pub enum Event {
     Pasted(u64, Result<ClipboardInput, String>),
     ToolsChecked(Result<Option<PathBuf>, String>),
     Installed(crate::encoders::FfmpegInstallResult),
-    Sent(Result<(), String>),
+    Sent(Result<(), String>, Option<crate::feedback::BugReport>),
     CheckRelease,
     Update(Result<Value, String>),
     Scan(u64, String),

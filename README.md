@@ -48,7 +48,7 @@ To import a folder and its subfolders, choose **Import folder in vidcord** on Wi
 **Desktop** runs offline. Version 8.0 brings a native Rust interface built with egui, cached previews for faster scrubbing, and HDR tone mapping with [compatible FFmpeg builds](docs/FFMPEG_SETUP.md).
 
 - **Import** MP4, MOV, MKV, AVI, WebM, FLV or WMV files, or drop in a whole folder.
-- **Encode** H.264 or HEVC on the CPU or use NVIDIA NVENC, AMD AMF, Intel Quick Sync, VAAPI or VideoToolbox.
+- **Encode** H.264 or HEVC on the CPU or use NVIDIA NVENC, AMD AMF, Intel Quick Sync, VAAPI or VideoToolbox. Choose H.264 for wider playback support. Hover over the warning beside an H.265 encoder for details.
 - **Reuse** settings and destinations with named presets. Track progress and ETA, cancel a job or get a desktop notification. Choose whether to copy or reveal the result and whether to close after export.
 
 The **browser editor** is built with React and TypeScript. It runs FFmpeg locally through WebAssembly. Encode H.264 without installing anything. Batch accepts up to 12 full clips, 512 MB each. Use desktop for larger files or AV1 re-encoding.

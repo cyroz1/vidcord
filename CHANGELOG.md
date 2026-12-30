@@ -8,7 +8,9 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 - In Advanced mode, click the Encoder field to browse available encoders or type to filter them. Accept inline suggestions with Tab or → at the end of the name.
 - Select multiple folders at once with Add Folder. Batch shows live counts for completed, failed and cancelled videos.
 - Advanced audio now follows the 7.9 automatic track selection rule. The mixer shows whether selection is automatic or custom and lets you select all tracks, deselect all or restore Automatic.
-- Up to five notifications stack on screen. Dismiss each one independently.
+- Up to five notifications stack on screen for five seconds. Dismiss each one independently.
+- Selecting an H.265 encoder shows a warning about playback on older Discord clients, browsers and devices.
+- Bug descriptions are optional again. If sending fails, open the report with diagnostics in your mail app or use the saved copy at the path shown in Feedback.
 
 ## v8.0
 

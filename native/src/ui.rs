@@ -547,6 +547,38 @@ fn button(ui: &mut Ui, rect: Rect, text: &str, active: bool) -> Response {
     );
     b
 }
+fn is_hevc(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.contains("hevc") || name.contains("265")
+}
+
+fn encoder_warning(ui: &mut Ui, field: Rect, encoder: &str) {
+    if !is_hevc(encoder) {
+        return;
+    }
+    let warning = "H.265 can improve quality at the same file size. Some devices, browsers and older Discord clients may show a black screen or play audio only. Choose H.264 for wider compatibility.";
+    let rect = r(field.right() - 24., field.top() - 24., 24., 22.);
+    let response = hit(ui, rect, warning);
+    if response.has_focus() || response.clicked() {
+        response.show_tooltip_text(warning);
+    } else {
+        response.on_hover_text(warning);
+    }
+    ui.painter().circle_filled(rect.center(), 9., rgb(0xffbf47));
+    center(ui, rect, "!", 15., C::BLACK);
+}
+
+fn draft_email(subject: &str, body: &str) -> url::Url {
+    let mut url = url::Url::parse("mailto:owner@vidcord.app").unwrap();
+    url.query_pairs_mut()
+        .append_pair("subject", subject)
+        .append_pair("body", body);
+    // Mail clients expect percent-encoded spaces instead of form-style plus signs.
+    let query = url.query().unwrap().replace('+', "%20");
+    url.set_query(Some(&query));
+    url
+}
+
 fn combo(ui: &mut Ui, rect: Rect, title: &str, choices: &[&str], value: &mut usize) -> bool {
     filtered_combo(ui, rect, title, choices, value, |_| true)
 }
@@ -968,7 +1000,7 @@ impl Editor {
         self.show_notices(&ctx);
     }
     fn show_notices(&mut self, ctx: &Context) {
-        let lifetime = Duration::from_secs(4);
+        let lifetime = Duration::from_secs(5);
         self.notices.retain(|(_, start)| start.elapsed() < lifetime);
         let mut top = 15.;
         let mut dismiss = None;
@@ -1149,6 +1181,7 @@ impl Editor {
                     &self.encoders,
                     self.encoder_rows.as_deref().unwrap_or_default(),
                 );
+                encoder_warning(ui, encoder, &p.advanced_encoder);
                 if button(ui, audio, "☷", false)
                     .on_hover_text("Audio mixer")
                     .clicked()
@@ -1244,6 +1277,15 @@ impl Editor {
                         .map(|x| x.0.clone())
                         .unwrap_or_default()
                 }
+                encoder_warning(
+                    ui,
+                    encoder_box,
+                    if p.encoder.is_empty() {
+                        &self.auto
+                    } else {
+                        &p.encoder
+                    },
+                );
                 if button(ui, mute, if p.mute { "×" } else { "◁" }, p.mute)
                     .on_hover_text("Remove audio")
                     .clicked()
@@ -2757,13 +2799,21 @@ impl Editor {
                     if ui.button("Setup guide").clicked(){let _=open::that_detached(crate::encoders::SETUP_GUIDE);}
                 }
                 "Feedback"=>{
-                    ui.label("Describe what happened. Sending a report includes recent vidcord log lines, which may contain file paths, plus your OS and app version.");
-                    named(ui.add(TextEdit::multiline(&mut self.description).desired_width(f32::INFINITY).desired_rows(6).char_limit(8192)),"Feedback description");
-                    if ui.add_enabled(!self.sending && !self.description.trim().is_empty(),Button::new(if self.sending{"Sending…"}else{"Send report"})).clicked(){self.feedback()}
+                    ui.label("Description (optional). Reports include your OS, app version and recent logs, which may contain file paths. A local copy is saved when possible and deleted after a successful send.");
+                    named(ui.add_enabled(!self.sending,TextEdit::multiline(&mut self.description).desired_width(f32::INFINITY).desired_rows(6).char_limit(8192)),"Feedback description");
+                    if ui.add_enabled(!self.sending,Button::new(if self.sending{"Sending…"}else{"Send report"})).clicked(){self.feedback()}
+                    if let Some(report) = &self.failed_report {
+                        ui.label("Sending failed. Review the report and logs in your mail app before sending.");
+                        if !report.report_path.is_empty() {
+                            ui.label("Full report saved to");
+                            ui.add(Label::new(&report.report_path).wrap().selectable(true));
+                        }
+                        if ui.button("Open failed report in mail app").clicked() && open::that_detached(draft_email(&report.subject,&report.body).as_str()).is_err() {
+                            self.message("Could not open the mail app. Check your default email application.");
+                        }
+                    }
                     if ui.button("Email description without logs").clicked(){
-                        let mut url=url::Url::parse("mailto:owner@vidcord.app").unwrap();
-                        url.query_pairs_mut().append_pair("subject","vidcord feedback").append_pair("body",&self.description);
-                        let _=open::that_detached(url.as_str());
+                        let _=open::that_detached(draft_email("vidcord feedback",&self.description).as_str());
                     }
                 }
                 "Settings presets" => {
@@ -2816,4 +2866,29 @@ fn monitor_reflow_preserves_controls_and_restores_full_height() {
     }
     assert_eq!(fit_window(vec2(1280., 720.), false), (818., 0.8));
     assert_eq!(fit_window(vec2(1920., 1080.), false), (869., 0.8));
+}
+
+#[test]
+fn hevc_warning_matches_software_and_hardware_encoders() {
+    for name in ["libx265", "hevc_nvenc", "HEVC_AMF", "h265_vulkan"] {
+        assert!(is_hevc(name));
+    }
+    for name in ["libx264", "h264_qsv", "av1_nvenc", ""] {
+        assert!(!is_hevc(name));
+    }
+}
+
+#[test]
+fn feedback_draft_preserves_diagnostics_and_special_characters() {
+    let subject = "vidcord & logs";
+    let body = "a+b #1\nC:/clips/é?x=1&bcc=example";
+    let draft = draft_email(subject, body);
+    assert!(!draft.as_str().contains('+'));
+    assert_eq!(
+        draft.query_pairs().into_owned().collect::<Vec<_>>(),
+        vec![
+            ("subject".to_owned(), subject.to_owned()),
+            ("body".to_owned(), body.to_owned())
+        ]
+    );
 }

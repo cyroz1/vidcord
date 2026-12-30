@@ -134,23 +134,26 @@ impl Editor {
     }
     pub fn feedback(&mut self) {
         self.sending = true;
-        let description = self.description.clone();
+        let description = (!self.description.trim().is_empty()).then(|| self.description.clone());
         let app = self.app.clone();
         self.runtime.spawn(async move {
+            let mut failed = None;
             let send = async {
-                let report = feedback::collect_bug_report(Some(description)).await?;
+                let report = feedback::collect_bug_report(description).await?;
                 let result = feedback::send_bug_report(
-                    report.subject,
-                    report.body,
+                    report.subject.clone(),
+                    report.body.clone(),
                     env!("VIDCORD_FEEDBACK_HEADER").into(),
                 )
                 .await;
-                if result.is_ok() && !report.report_path.is_empty() {
+                if result.is_err() {
+                    failed = Some(report);
+                } else if !report.report_path.is_empty() {
                     let _ = feedback::delete_bug_report(report.report_path).await;
                 }
                 result
             };
-            app.send(Event::Sent(send.await))
+            app.send(Event::Sent(send.await, failed))
         });
     }
     pub fn check_updates(&mut self) {

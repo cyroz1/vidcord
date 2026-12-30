@@ -1650,7 +1650,10 @@ fn stacked_notices_expire_and_dismiss_independently() {
     click(&mut e, 539., 39.);
     assert_eq!(e.notices.len(), 4);
     assert_eq!(e.notices.last().unwrap().0, "Message 4");
-    e.notices[0].1 -= Duration::from_secs(5);
+    e.notices[0].1 -= Duration::from_secs(4);
+    frame(&mut e, vec![]);
+    assert_eq!(e.notices.len(), 4);
+    e.notices[0].1 -= Duration::from_secs(1);
     frame(&mut e, vec![]);
     assert_eq!(e.notices.len(), 3);
 }

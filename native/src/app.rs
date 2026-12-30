@@ -256,6 +256,7 @@ pub struct Editor {
     pub install_message: String,
     pub description: String,
     pub sending: bool,
+    pub failed_report: Option<crate::feedback::BugReport>,
     pub update: Option<String>,
     pub release_version: Option<String>,
     pub checking: bool,
@@ -383,6 +384,7 @@ impl Editor {
             install_message: String::new(),
             description: String::new(),
             sending: false,
+            failed_report: None,
             update: None,
             release_version: None,
             checking: false,
@@ -1007,7 +1009,8 @@ impl Editor {
                         self.runtime.spawn_blocking(move || discover(app));
                     }
                 }
-                Event::Sent(result) => {
+                Event::Sent(result, failed) => {
+                    self.failed_report = failed;
                     self.sending = false;
                     match result {
                         Ok(()) => {
@@ -1416,4 +1419,28 @@ fn unavailable_webp_routes_to_setup_without_starting_an_export() {
         .send(Event::Encoders(vec![], "libx264".into(), false, Some(true)));
     e.tick();
     assert!(!e.needs_webp_setup());
+}
+
+#[test]
+fn failed_feedback_keeps_diagnostics_until_success() {
+    let mut editor = Editor::new(Context::default());
+    editor.panel = "Feedback".into();
+    editor.sending = true;
+    let report = crate::feedback::BugReport {
+        subject: "vidcord".into(),
+        body: "OS and recent logs".into(),
+        report_path: "report.txt".into(),
+    };
+    editor
+        .app
+        .send(Event::Sent(Err("Offline".into()), Some(report)));
+    editor.tick();
+    assert!(!editor.sending);
+    let saved = editor.failed_report.as_ref().unwrap();
+    assert_eq!(saved.report_path, "report.txt");
+    assert_eq!(saved.body, "OS and recent logs");
+    editor.app.send(Event::Sent(Ok(()), None));
+    editor.tick();
+    assert!(editor.failed_report.is_none());
+    assert!(editor.panel.is_empty());
 }
