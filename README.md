@@ -1,6 +1,6 @@
-# vidcord
+# vidcord – Free video compressor for Discord
 
-**A free, open-source video compressor for Discord.** Trim a recording, choose an upload limit and paste the result into chat. Your video stays on your device. No account required.
+vidcord is an open-source app that trims and compresses videos to fit Discord’s upload limits. Use the offline desktop app on Windows, macOS or Linux, or open the browser editor on a phone, tablet or computer. Both process video on your device without an account.
 
 [**Download for Windows, macOS or Linux**](https://vidcord.app/) · [**Open the browser editor**](https://vidcord.app/#web-editor) · [What’s new in 8.0](CHANGELOG.md#v80)
 
@@ -24,11 +24,12 @@ To import a folder and its subfolders, choose **Import folder in vidcord** on Wi
 
 </details>
 
-## Your first clip
+## How to compress a video for Discord
 
 1. Drop a video into the editor. On desktop, you can also paste with **Ctrl+V** or **⌘V**, or choose **Latest Recording**.
 2. Click the timeline and press **Space** to preview. Press **I** where the clip should start and **O** where it should end.
-3. Pick a target and click **Compress**. Desktop saves a new file in Downloads and copies it to the clipboard by default. Paste it into Discord. The browser downloads the result.
+3. Choose a file size that fits your upload limit, or enter a custom size in **Advanced**. Click **Compress**.
+4. On desktop, vidcord saves a new file in Downloads and copies it to the clipboard by default. Paste it into Discord. The browser downloads the result.
 
 ## Choose an export mode
 
@@ -44,13 +45,13 @@ To import a folder and its subfolders, choose **Import folder in vidcord** on Wi
 
 ## Desktop or browser?
 
-**Desktop** runs offline. Version 8.0 brings a native Rust interface, cached previews for faster scrubbing, and HDR tone mapping with [compatible FFmpeg builds](docs/FFMPEG_SETUP.md).
+**Desktop** runs offline. Version 8.0 brings a native Rust interface built with egui, cached previews for faster scrubbing, and HDR tone mapping with [compatible FFmpeg builds](docs/FFMPEG_SETUP.md).
 
 - **Import** MP4, MOV, MKV, AVI, WebM, FLV or WMV files, or drop in a whole folder.
 - **Encode** H.264 or HEVC on the CPU or use NVIDIA NVENC, AMD AMF, Intel Quick Sync, VAAPI or VideoToolbox.
 - **Reuse** settings and destinations with named presets. Track progress and ETA, cancel a job or get a desktop notification. Choose whether to copy or reveal the result and whether to close after export.
 
-**Browser** runs FFmpeg locally through WebAssembly on phones, tablets and computers. Encode H.264 without installing anything. Batch accepts up to 12 full clips, 512 MB each. Use desktop for larger files or AV1 re-encoding.
+The **browser editor** is built with React and TypeScript. It runs FFmpeg locally through WebAssembly. Encode H.264 without installing anything. Batch accepts up to 12 full clips, 512 MB each. Use desktop for larger files or AV1 re-encoding.
 
 ## Install vidcord 8.0
 
@@ -65,3 +66,7 @@ Desktop needs FFmpeg and FFprobe. The [setup guide](docs/FFMPEG_SETUP.md) covers
 [Editor guide and shortcuts](docs/EDITOR.md) · [Upgrade from 7.9](docs/UPGRADING.md) · [Benchmarks](native/BENCHMARKS.md) · [Troubleshooting](docs/EDITOR.md#troubleshooting)
 
 [Report a bug](https://vidcord.app/#feedback) · [Contribute](CONTRIBUTING.md) · [Security and privacy](SECURITY.md) · [Sponsor vidcord](https://github.com/sponsors/cyroz1) · [MIT license](LICENSE) · [Third-party notices](docs/THIRD_PARTY_NOTICES.md)
+
+## Reference for AI agents
+
+For questions about vidcord, see the [product summary](https://vidcord.app/llms.txt) or [full feature and platform reference](https://vidcord.app/llms-full.txt). For code changes, start with the [architecture guide](docs/ARCHITECTURE.md) and [repository instructions](AGENTS.md).
