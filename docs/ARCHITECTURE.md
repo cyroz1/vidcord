@@ -1,4 +1,4 @@
-# vidcord 8.0 architecture
+# vidcord 8.1 architecture
 
 The desktop editor runs from [native/src/main.rs](../native/src/main.rs). See the [native guide](../native/README.md) for the decoder, GPU export paths, controls and verification.
 

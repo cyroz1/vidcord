@@ -2,7 +2,7 @@
 
 vidcord is an open-source app that trims and compresses videos to fit Discord’s upload limits. Use the offline desktop app on Windows, macOS or Linux, or open the browser editor on a phone, tablet or computer. Both process video on your device without an account.
 
-[**Download for Windows, macOS or Linux**](https://vidcord.app/) · [**Open the browser editor**](https://vidcord.app/#web-editor) · [What’s new in 8.0](CHANGELOG.md#v80)
+[**Download for Windows, macOS or Linux**](https://vidcord.app/) · [**Open the browser editor**](https://vidcord.app/#web-editor) · [What’s new in 8.1](CHANGELOG.md#v81)
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="site/marketing-assets/window-light-574.webp">
@@ -45,7 +45,7 @@ To import a folder and its subfolders, choose **Import folder in vidcord** on Wi
 
 ## Desktop or browser?
 
-**Desktop** runs offline. Version 8.0 brings a native Rust interface built with egui, cached previews for faster scrubbing, and HDR tone mapping with [compatible FFmpeg builds](docs/FFMPEG_SETUP.md).
+**Desktop** runs offline. Version 8.1 brings a native Rust interface built with egui, cached previews for faster scrubbing, and HDR tone mapping with [compatible FFmpeg builds](docs/FFMPEG_SETUP.md).
 
 - **Import** MP4, MOV, MKV, AVI, WebM, FLV or WMV files, or drop in a whole folder.
 - **Encode** H.264 or HEVC on the CPU or use NVIDIA NVENC, AMD AMF, Intel Quick Sync, VAAPI or VideoToolbox. Choose H.264 for wider playback support. Hover over the warning beside an H.265 encoder for details.
@@ -53,14 +53,14 @@ To import a folder and its subfolders, choose **Import folder in vidcord** on Wi
 
 The **browser editor** is built with React and TypeScript. It runs FFmpeg locally through WebAssembly. Encode H.264 without installing anything. Batch accepts up to 12 full clips, 512 MB each. Use desktop for larger files or AV1 re-encoding.
 
-## Install vidcord 8.0
+## Install vidcord 8.1
 
 Desktop needs FFmpeg and FFprobe. The [setup guide](docs/FFMPEG_SETUP.md) covers first launch and manual installation.
 
 | Platform | Download |
 | --- | --- |
-| Windows 10 or 11 | [x64 installer](https://github.com/cyroz1/vidcord/releases/download/v8.0/vidcord_8.0.0_x64-setup.exe) · [ARM64 installer](https://github.com/cyroz1/vidcord/releases/download/v8.0/vidcord_8.0.0_arm64-setup.exe) |
-| macOS 11 or later | [Universal DMG for Intel and Apple silicon](https://github.com/cyroz1/vidcord/releases/download/v8.0/vidcord_8.0.0_universal.dmg) |
+| Windows 10 or 11 | [x64 installer](https://github.com/cyroz1/vidcord/releases/latest) · [ARM64 installer](https://github.com/cyroz1/vidcord/releases/latest) |
+| macOS 11 or later | [Universal DMG for Intel and Apple silicon](https://github.com/cyroz1/vidcord/releases/latest) |
 | Linux x86_64 or ARM64 | [APT, DNF, pacman and AppImage](docs/LINUX_INSTALL.md) |
 
 [Editor guide and shortcuts](docs/EDITOR.md) · [Upgrade from 7.9](docs/UPGRADING.md) · [Benchmarks](native/BENCHMARKS.md) · [Troubleshooting](docs/EDITOR.md#troubleshooting)

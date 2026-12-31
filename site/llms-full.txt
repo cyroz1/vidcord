@@ -14,7 +14,7 @@ This file gives web crawlers and AI agents a more complete grounding source than
 - License: MIT
 - 8.0 release notes: https://github.com/cyroz1/vidcord/blob/8.0/CHANGELOG.md#v80
 - Performance measurements: https://github.com/cyroz1/vidcord/blob/8.0/native/BENCHMARKS.md
-- Current website-referenced app version: 8.0.0
+- Current website-referenced app version: 8.1.0
 - Browser runtime: React and TypeScript with FFmpeg WebAssembly loaded after import metadata is ready or when media work requires it
 - Desktop runtime: Rust with egui, winit and system FFmpeg
 - Desktop dependency: system `ffmpeg` and `ffprobe` available on PATH; system FFmpeg is not bundled

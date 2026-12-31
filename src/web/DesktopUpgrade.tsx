@@ -1315,7 +1315,7 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
             </p>
           </article>
           <article>
-            <h3>How do I upgrade from 7.9 to 8.0?</h3>
+            <h3>How do I upgrade from 7.9 to 8.1?</h3>
             <p>
               Finish any exports and quit vidcord. Run the Windows installer in place, or drag
               vidcord from the Mac disk image into Applications and choose Replace. On Linux, update
@@ -1323,7 +1323,7 @@ function DesktopUpgrade({ children }: { children?: ReactNode }) {
               AppImage, replace the old file at the same path and launch it. The native app imports
               compatible settings and presets on first launch. If 7.9 offers an AppImage for a
               standalone Linux package, keep your package format instead.{" "}
-              <a href="https://github.com/cyroz1/vidcord/blob/8.0/docs/UPGRADING.md">
+              <a href="https://github.com/cyroz1/vidcord/blob/8.1/docs/UPGRADING.md">
                 Read the upgrade guide
               </a>
               .

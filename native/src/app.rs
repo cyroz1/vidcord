@@ -302,6 +302,7 @@ pub struct Editor {
     pub drag_start: f64,
 
     pub encoder_rows: Option<Vec<(String, String)>>,
+    encoder_request: u64,
     pub encoder_query: String,
     pub all_encoders: bool,
     pasted: Vec<tempfile::NamedTempFile>,
@@ -341,7 +342,7 @@ fn discover(handle: AppHandle) {
             .map(|(name, description)| (name.to_owned(), description.to_owned()))
             .collect()
     };
-    handle.send(Event::Info(rows));
+    handle.send(Event::Info(0, rows));
 }
 impl Editor {
     #[cfg(any(test, feature = "glow"))]
@@ -429,6 +430,7 @@ impl Editor {
             drag_start: 0.,
 
             encoder_rows: None,
+            encoder_request: 0,
             encoder_query: String::new(),
             all_encoders: false,
             pasted: vec![],
@@ -517,6 +519,23 @@ impl Editor {
         self.panel = "Encoders".into();
         self.encoder_query.clear();
         self.all_encoders = false;
+        self.load_encoder_rows();
+    }
+    pub fn load_encoder_rows(&mut self) {
+        self.encoder_request += 1;
+        let request = self.encoder_request;
+        let app = self.app.clone();
+        self.runtime.spawn_blocking(move || {
+            app.send(Event::Info(
+                request,
+                crate::ffmpeg::get_or_discover_encoder_listing()
+                    .unwrap_or_default()
+                    .lines()
+                    .filter_map(crate::ui::encoder_row)
+                    .map(|(name, description)| (name.to_owned(), description.to_owned()))
+                    .collect(),
+            ))
+        });
     }
     pub fn message(&mut self, text: impl Into<String>) {
         let text = text.into();
@@ -1134,6 +1153,11 @@ impl Editor {
                     if missing {
                         self.panel = "FFmpeg setup".into();
                     }
+                    self.encoder_request += 1;
+                    self.encoder_rows = None;
+                    if self.panel == "Encoders" {
+                        self.load_encoder_rows();
+                    }
                     self.encoders = items;
                     self.auto = auto
                 }
@@ -1237,7 +1261,9 @@ impl Editor {
                     self.finish(result, &mut close_requested)
                 }
                 Event::Message(text) => self.message(text),
-                Event::Info(rows) => self.encoder_rows = Some(rows),
+                Event::Info(request, rows) if request == self.encoder_request => {
+                    self.encoder_rows = Some(rows);
+                }
                 _ => {}
             }
         }
