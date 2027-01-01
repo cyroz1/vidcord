@@ -364,6 +364,19 @@ impl Editor {
     pub(crate) fn start(ctx: Context) -> Self {
         let (tx, rx) = mpsc::channel();
         let app = AppHandle(tx, ctx);
+        // Start CLI import before runtime and preference setup. Events stay
+        // queued until the editor owns the generation and the window is ready.
+        let paths = crate::desktop::launch_paths();
+        let importing = !cfg!(test) && !paths.is_empty();
+        #[allow(unused_mut)]
+        let mut preview = Preview::default();
+        let generation = if importing {
+            #[cfg(windows)]
+            preview.prepare(&app.1, &paths);
+            media::import(app.clone(), paths, false, true)
+        } else {
+            0
+        };
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -409,12 +422,12 @@ impl Editor {
             clips: vec![],
             index: 0,
 
-            preview: Preview::default(),
+            preview,
             encoders: vec![("libx264".into(), "CPU (libx264)".into())],
             auto: "libx264".into(),
             webp_available: None,
-            importing: false,
-            generation: 0,
+            importing,
+            generation,
             paste_request: 0,
             key_request: 0,
             loading_keys: false,
@@ -466,9 +479,8 @@ impl Editor {
             );
         }
         editor.preview.sound = !cfg!(test);
-        let paths = crate::desktop::launch_paths();
-        if !cfg!(test) && !paths.is_empty() {
-            editor.load(paths, false)
+        if importing {
+            editor.scan_progress = "Reading video…".into();
         }
         // Overlap validation with empty launches. On Open With, give the
         // metadata probe and first frame a head start on CPU and disk.

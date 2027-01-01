@@ -5,6 +5,7 @@ numeric and `v5.1` tags are consolidated into one `v5.1` entry.
 
 ## v8.1
 
+- Open videos sooner in folders with many unrelated files. On Windows, scaled H.264 CPU exports use fewer decoder threads on systems with at least 16 logical processors.
 - Drag the selected trim range to move both cuts together. Tab to either handle and use the arrow keys to adjust it. Editing a timestamp previews the cut and flags invalid entries.
 - Clearing Batch or removing all but one video restores the previous single-video mode.
 - In Advanced mode, click the Encoder field to browse available encoders or type to filter them. Accept inline suggestions with Tab or → at the end of the name.

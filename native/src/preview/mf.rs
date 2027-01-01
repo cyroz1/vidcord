@@ -276,13 +276,15 @@ impl Reader {
                 }
                 // Map older samples while the GPU decodes later frames. Mapping the
                 // newest sample on every iteration serializes decode and readback.
-                if let Some(prev) = previous.filter(|_| {
+                let cache_previous = previous.filter(|_| {
                     job.clock.is_none()
-                        && self
-                            .exact
-                            .as_ref()
-                            .is_some_and(|c| (!c.rolling() || t >= job.t - 0.5) && c.needs(pts))
-                }) {
+                        && self.exact.as_ref().is_some_and(|c| {
+                            (!c.rolling() || t >= job.t - 0.5)
+                                && c.yuv.len() == self.size[0] * self.size[1] * 3
+                                && c.needs(pts)
+                        })
+                });
+                if let Some(prev) = cache_previous {
                     queue.push_back((prev, pts, sample.clone()));
                     if queue.len() > 3 {
                         let (before, stamp, frame) = queue.pop_front().unwrap();
@@ -329,9 +331,22 @@ impl Reader {
                 if job.clock.is_some() && t >= job.end {
                     break;
                 }
-                let buffer = sample.GetBufferByIndex(0)?;
-                buffer.cast::<IMFDXGIBuffer>()?;
-                let img = self.image(&buffer)?;
+                // A preroll hint can also be an exact history entry. Sample
+                // the GPU surface once, then color the same YUV for display.
+                let img = if early && cache_previous.is_some() {
+                    let (before, stamp, frame) = queue.pop_back().unwrap();
+                    self.store_sample(before, stamp, frame, false)?;
+                    Self::index_image(
+                        &self.exact.as_ref().unwrap().yuv,
+                        self.size,
+                        self.hd,
+                        self.full,
+                    )
+                } else {
+                    let buffer = sample.GetBufferByIndex(0)?;
+                    buffer.cast::<IMFDXGIBuffer>()?;
+                    self.image(&buffer)?
+                };
                 if early {
                     last_hint = t;
                     if job
@@ -392,11 +407,14 @@ impl Reader {
     }
     fn lookup(&mut self, t: f64, size: [usize; 2]) -> Option<ColorImage> {
         let yuv = self.exact.as_mut()?.get(t, size)?;
-        let color = Self::color(self.hd, self.full);
-        Some(ColorImage::new(
+        Some(Self::index_image(yuv, size, self.hd, self.full))
+    }
+    fn index_image(yuv: &[u8], size: [usize; 2], hd: bool, full: bool) -> ColorImage {
+        let color = Self::color(hd, full);
+        ColorImage::new(
             size,
             yuv.as_chunks::<3>().0.iter().map(|&px| color(px)).collect(),
-        ))
+        )
     }
     fn store_sample(
         &mut self,
@@ -655,6 +673,7 @@ fn index_thumbnails_match_decoded_grid() {
                     .map(|&px| color(px))
                     .collect(),
             );
+            assert_eq!(Reader::index_image(&bytes, size, hd, full), image);
             assert_eq!(
                 Reader::index_thumbnail(&bytes, size, hd, full),
                 Preview::thumbnail(&image)
@@ -967,6 +986,7 @@ impl Worker {
             clock,
             frames,
         });
+        self.thread.unpark();
         rx
     }
 }

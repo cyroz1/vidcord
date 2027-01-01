@@ -582,8 +582,13 @@ fn skipped_import_counts_use_singular_and_plural() {
     );
 }
 
+fn video_extension(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| VIDEO.iter().any(|v| ext.eq_ignore_ascii_case(v)))
+}
+
 fn scan(
-    mut paths: Vec<PathBuf>,
+    paths: Vec<PathBuf>,
     mut progress: impl FnMut(usize, usize, usize) -> bool,
 ) -> (Vec<PathBuf>, Skipped, bool) {
     let mut skipped = Skipped::default();
@@ -591,6 +596,9 @@ fn scan(
     let mut limited = false;
     let mut files = vec![];
     let mut seen = HashSet::new();
+    // Keep a slot for skipped files so the scan budget, progress and
+    // cancellation cadence are identical even in large mixed folders.
+    let mut paths: Vec<_> = paths.into_iter().map(Some).collect();
     let mut remaining = 100_000usize;
     while let Some(path) = paths.pop() {
         if remaining == 0 {
@@ -602,6 +610,10 @@ fn scan(
         if visited.is_multiple_of(128) && !progress(visited, folders, files.len()) {
             break;
         }
+        let Some(path) = path else {
+            skipped.unsupported += 1;
+            continue;
+        };
         let Ok(mut meta) = path.symlink_metadata() else {
             skipped.unreadable += 1;
             continue;
@@ -629,12 +641,7 @@ fn scan(
             }
             meta = target;
         }
-        if !meta.is_dir()
-            && !(meta.is_file()
-                && path
-                    .extension()
-                    .is_some_and(|ext| VIDEO.iter().any(|v| ext.eq_ignore_ascii_case(v))))
-        {
+        if !meta.is_dir() && !(meta.is_file() && video_extension(&path)) {
             skipped.unsupported += 1;
             continue;
         }
@@ -667,7 +674,13 @@ fn scan(
                             break;
                         }
                         match entry {
-                            Ok(e) => paths.push(e.path()),
+                            Ok(e) => {
+                                // Directory enumeration already identifies regular files.
+                                // Always recheck links, directories and video candidates.
+                                let skip = !video_extension(Path::new(&e.file_name()))
+                                    && e.file_type().is_ok_and(|ty| ty.is_file());
+                                paths.push((!skip).then(|| e.path()));
+                            }
                             Err(_) => skipped.unreadable += 1,
                         }
                     }
@@ -681,6 +694,18 @@ fn scan(
     files.reverse();
     (files, skipped, limited)
 }
+#[test]
+fn mixed_folder_scan_counts_unsupported_entries_for_cancellation() {
+    let root = tempfile::tempdir().unwrap();
+    for i in 0..130 {
+        std::fs::write(root.path().join(format!("{i}.txt")), []).unwrap();
+    }
+    let (files, skipped, limited) =
+        scan(vec![root.path().to_owned()], |visited, _, _| visited < 128);
+    assert!(files.is_empty() && !limited);
+    assert_eq!(skipped.unsupported, 127);
+}
+
 #[test]
 fn folder_scan_deduplicates_overlapping_selections() {
     let root = tempfile::tempdir().unwrap();

@@ -1,9 +1,34 @@
-# vidcord 8.0 performance and frame accuracy
+# vidcord desktop performance and frame accuracy
 
 Each comparison uses the builds and hardware named in its section. The
 Windows OBS and Apple M4 comparisons track improvements during 8.0 development.
 The historical WebView comparison uses a separate synthetic fixture. None of
 these figures is a general speedup over 7.9.
+
+## 8.1 Windows x64 import and export
+
+Compared with [a0f48d2](https://github.com/cyroz1/vidcord/commit/a0f48d2)
+on 16 logical processors with FFmpeg 9.1. Both release builds used the e2e
+flow, a 20 MB target, libx264 and an eight-second 1080p60 H.264 testsrc2
+clip with a 120-frame GOP and AAC audio. Each row shows medians over six
+process launches per build in alternating pairs. File caches stayed warm.
+The folder contained the same clip and 3,000 empty text files. FFprobe
+confirmed 480 video packets, 480p H.264 and AAC in each output under 20 MB.
+
+| From process start | Baseline | 8.1 working tree |
+| --- | ---: | ---: |
+| Window, direct file | 48.5 ms | 51 ms |
+| First preview, direct file | 113.5 ms | 114 ms |
+| First preview, folder | 200 ms | 147 ms |
+| Saved export, direct file | 716 ms | 696 ms |
+| Saved export, folder | 758.5 ms | 708.5 ms |
+
+The clearest gain was skipping separate metadata requests for unrelated
+regular files. Launch and single-file preview differences were small and
+varied across runs. Two 20-jump cold scrub runs per build showed no clear
+change in exact-frame latency. The Windows decoder can reuse the same GPU
+readback for a preroll image and its cache entry. Hardware tests checked
+seek pixels against a continuous decode on a 24-second fixture.
 
 ## VP9 and AV1 long-GOP seeks on Apple M4
 

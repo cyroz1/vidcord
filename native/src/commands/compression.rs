@@ -1774,6 +1774,23 @@ fn split_avc_decode(opts: &CompressOptions, encoder: &str, cores: usize) -> Opti
     }
 }
 
+// Keep CPU decode from filling a second full-size frame thread pool
+// alongside scaling and x264. Leave batch and hardware fallback budgets alone.
+#[cfg(any(windows, test))]
+fn limit_avc_decode(opts: &CompressOptions, cores: usize) -> bool {
+    cores >= 16
+        && opts.encoder == "libx264"
+        && !opts.lossless_trim
+        && !opts.gif_mode
+        && opts.source_codec.as_deref() == Some("h264")
+        && opts.source_pix_fmt.as_deref() == Some("yuv420p")
+        && matches!(
+            (opts.source_width, opts.source_height),
+            (Some(1..=1920), Some(1..=1080))
+        )
+        && opts.scale_filter.is_some()
+}
+
 fn resident_export(opts: &CompressOptions, encoder: &str) -> Option<DeviceGraph> {
     if std::env::var_os("VIDCORD_SOFTWARE_EXPORT").is_none() {
         device_graph(opts, encoder)
@@ -2696,6 +2713,16 @@ async fn run_ffmpeg_pass(
         cmd_args.extend(["-hwaccel".into(), "auto".into()]);
     }
 
+    #[cfg(windows)]
+    if context.batch.is_none()
+        && attempt.encoder == "libx264"
+        && limit_avc_decode(
+            opts,
+            std::thread::available_parallelism().map_or(1, usize::from),
+        )
+    {
+        cmd_args.extend(["-threads:v".into(), "8".into()]);
+    }
     let duration = format!("{:.6}", context.clip_duration);
     let start_time = format!("{:.6}", opts.start_time);
 
@@ -5596,6 +5623,25 @@ mod tests {
             fallback_output_path: None,
             fallback_target_size_mb: None,
         }
+    }
+
+    #[test]
+    fn cpu_decode_budget_is_specific_to_scaled_avc() {
+        let mut o = retry_test_options("libx264", Some(20.));
+        o.source_codec = Some("h264".into());
+        o.source_pix_fmt = Some("yuv420p".into());
+        assert!(!limit_avc_decode(&o, 16));
+        o.scale_filter = Some("854:480".into());
+        assert!(limit_avc_decode(&o, 16));
+        assert!(!limit_avc_decode(&o, 8));
+        o.source_width = Some(3840);
+        assert!(!limit_avc_decode(&o, 16));
+        o.source_width = Some(1920);
+        o.encoder = "h264_amf".into();
+        assert!(!limit_avc_decode(&o, 16));
+        o.encoder = "libx264".into();
+        o.source_codec = Some("hevc".into());
+        assert!(!limit_avc_decode(&o, 16));
     }
 
     #[test]
