@@ -1,4 +1,7 @@
-use crate::{app::Editor, media::*};
+use crate::{
+    app::{Editor, TimelineDrag},
+    media::*,
+};
 use egui::{Color32 as C, *};
 use std::time::Duration;
 
@@ -476,6 +479,15 @@ fn shortcut_pressed(ui: &Ui, key: Key, shortcut: Modifiers) -> bool {
         })
     })
 }
+fn timeline_focused(ui: &Ui) -> bool {
+    ui.memory(|m| {
+        m.has_focus(Id::new("track"))
+            || [false, true]
+                .iter()
+                .any(|end| m.has_focus(Id::new(("trim", *end))))
+    })
+}
+
 fn control_row(ui: &mut Ui, height: f32) -> Rect {
     ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover())
         .0
@@ -1479,8 +1491,9 @@ impl Editor {
             }
         });
         let track_focused = ui.memory(|m| m.has_focus(Id::new("track")));
+        let handle_focused = timeline_focused(ui) && !track_focused;
         if !self.busy
-            && (!ui.ctx().egui_wants_keyboard_input() || track_focused)
+            && (!ui.ctx().egui_wants_keyboard_input() || track_focused || handle_focused)
             && self.panel.is_empty()
         {
             let key = |k| ui.input(|i| i.key_pressed(k));
@@ -1502,10 +1515,10 @@ impl Editor {
             }
             let nudge_left = shortcut_pressed(ui, Key::ArrowLeft, Modifiers::SHIFT);
             let nudge_right = shortcut_pressed(ui, Key::ArrowRight, Modifiers::SHIFT);
-            if key(Key::Comma) || (!nudge_left && key(Key::ArrowLeft)) {
+            if key(Key::Comma) || (!handle_focused && !nudge_left && key(Key::ArrowLeft)) {
                 self.preview.step(ui.ctx(), &self.clips[self.index], -1)
             }
-            if key(Key::Period) || (!nudge_right && key(Key::ArrowRight)) {
+            if key(Key::Period) || (!handle_focused && !nudge_right && key(Key::ArrowRight)) {
                 self.preview.step(ui.ctx(), &self.clips[self.index], 1)
             }
             let change = if key(Key::R) || key(Key::U) {
@@ -1519,12 +1532,8 @@ impl Editor {
             } else if key(Key::CloseBracket) {
                 Some((start, end + 0.1, true))
             } else if nudge_left || nudge_right {
-                let step = if nudge_left { -0.02 } else { 0.02 };
-                Some(if self.active_end {
-                    (start, end + step, true)
-                } else {
-                    (start + step, end, false)
-                })
+                self.nudge_trim(self.active_end, nudge_right);
+                None
             } else {
                 None
             };
@@ -1536,6 +1545,46 @@ impl Editor {
                 self.seek(time, false)
             }
         }
+    }
+    fn nudge_trim(&mut self, end: bool, forward: bool) {
+        self.active_end = end;
+        let c = &mut self.clips[self.index];
+        let current = if end { c.end } else { c.start };
+        let lossless = self.mode == 2;
+        // An inward sub-frame step would snap straight back to the same keyframe.
+        let time = if lossless {
+            let Some(keys) = c
+                .keys
+                .as_ref()
+                .and_then(|data| data["keyframe_times"].as_array())
+            else {
+                return;
+            };
+            if forward {
+                let next =
+                    keys.partition_point(|key| key.as_f64().unwrap_or(0.) <= current + 0.00001);
+                keys.get(next)
+                    .and_then(|key| key.as_f64())
+                    .unwrap_or(c.duration)
+            } else {
+                let next =
+                    keys.partition_point(|key| key.as_f64().unwrap_or(0.) < current - 0.00001);
+                next.checked_sub(1)
+                    .and_then(|i| keys[i].as_f64())
+                    .unwrap_or(0.)
+            }
+        } else if forward {
+            current + 0.02
+        } else {
+            current - 0.02
+        };
+        if end {
+            c.trim(c.start, time, lossless)
+        } else {
+            c.trim(time, c.end, lossless)
+        }
+        let time = if end { c.end } else { c.start };
+        self.seek(time, false);
     }
     fn scrub(&mut self, t: f64, done: bool) {
         self.hover_time = (!done).then_some(t);
@@ -1564,6 +1613,81 @@ impl Editor {
             }
         }
     }
+    fn time_field(&mut self, ui: &mut Ui, rect: Rect, t: f64, end: bool) {
+        let c = &self.clips[self.index];
+        let invalid = &mut self.invalid_times[end as usize];
+        if invalid.as_ref().is_some_and(|(old, _)| *old != t) {
+            *invalid = None;
+        }
+        let clock = self.clock_labels;
+        let mut value = t;
+        let parsed = std::cell::Cell::new(None);
+        let response = ui.put(
+            rect,
+            DragValue::new(&mut value)
+                .speed(0.1)
+                .range(0.0..=c.duration)
+                .fixed_decimals(1)
+                .update_while_editing(false)
+                .custom_formatter(|v, _| {
+                    invalid
+                        .as_ref()
+                        .map_or_else(|| timeline_label(v, clock), |(_, draft)| draft.clone())
+                })
+                .custom_parser(|text| {
+                    let result = timeline_seconds(text)
+                        .filter(|&v| v <= c.duration && if end { v > c.start } else { v < c.end });
+                    parsed.set(Some(
+                        result.ok_or_else(|| text.chars().take(32).collect::<String>()),
+                    ));
+                    result
+                }),
+        );
+        if response.has_focus() || response.clicked() || response.dragged() {
+            self.active_end = end;
+        }
+        let label = if end {
+            "Trim end time"
+        } else {
+            "Trim start time"
+        };
+        let hint = "Enter seconds or h:mm:ss within the clip, with start before end.";
+        let commit = parsed.take();
+        let submitted = commit.is_some();
+        if let Some(Err(draft)) = commit {
+            *invalid = Some((t, draft));
+        } else if value != t || submitted {
+            *invalid = None;
+            let c = &mut self.clips[self.index];
+            if end {
+                c.trim(c.start, value, self.mode == 2)
+            } else {
+                c.trim(value, c.end, self.mode == 2)
+            }
+            let time = if end { c.end } else { c.start };
+            self.seek(time, false);
+            named(response, label).on_hover_text(hint);
+            return;
+        } else if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+            *invalid = None;
+        }
+        if invalid.is_some() {
+            ui.painter().rect_stroke(
+                rect,
+                6,
+                Stroke::new(2.0_f32, ui.visuals().error_fg_color),
+                StrokeKind::Inside,
+            );
+            let text = format!("Invalid {label}. {hint}");
+            named(response, &text).on_hover_text(&text);
+            if submitted {
+                self.message(text);
+            }
+        } else {
+            named(response, label).on_hover_text(hint);
+        }
+    }
+
     fn timeline(&mut self, ui: &mut Ui, offset: f32) {
         let y = 543. + offset;
         card(ui, full_row(y, 128.));
@@ -1612,8 +1736,9 @@ impl Editor {
         let row = |x, w| r(x, y + 36., w, 32.);
         let set_in = button(ui, row(30., 56.), "│‹ In", false).clicked();
         let set_out = button(ui, row(94., 56.), "›│Out", false).clicked();
-        let shortcuts =
-            !self.busy && self.panel.is_empty() && !ui.ctx().egui_wants_keyboard_input();
+        let shortcuts = !self.busy
+            && self.panel.is_empty()
+            && (!ui.ctx().egui_wants_keyboard_input() || timeline_focused(ui));
         let undo = button(ui, row(396., 32.), "↶", false)
             .on_hover_text("Undo")
             .clicked()
@@ -1784,26 +1909,7 @@ impl Editor {
                 32.,
             );
             if advanced && d > 0. {
-                let mut val = t;
-                if ui
-                    .put(
-                        rect,
-                        DragValue::new(&mut val)
-                            .speed(0.1)
-                            .range(0.0..=d)
-                            .fixed_decimals(1)
-                            .custom_formatter(move |value, _| timeline_label(value, clock))
-                            .custom_parser(timeline_seconds),
-                    )
-                    .changed()
-                {
-                    let c = &mut self.clips[self.index];
-                    if is_in {
-                        c.trim(val, b, lossless)
-                    } else {
-                        c.trim(a, val, lossless)
-                    }
-                }
+                self.time_field(ui, rect, t, !is_in);
             } else {
                 let text = timeline_label(t, clock);
                 if is_in {
@@ -1936,14 +2042,20 @@ impl Editor {
                         .map(|(from, _)| from.x)
                         .unwrap_or_else(|| ui.input(|i| i.pointer.press_origin().unwrap_or(pt).x));
                     self.drag = if a >= first && (from - px(a)).abs() < 9. {
-                        1
+                        TimelineDrag::Start
                     } else if b <= first + span && (from - px(b)).abs() < 9. {
-                        2
+                        TimelineDrag::End
+                    } else if from > px(a)
+                        && from < px(b)
+                        && (from - px(at)).abs() > 6.
+                        && b - a < d
+                    {
+                        TimelineDrag::Range(first + span * ((from - x) / w) as f64)
                     } else {
-                        0
+                        TimelineDrag::Playhead
                     };
-                    if self.drag != 0 {
-                        self.active_end = self.drag == 2;
+                    if self.drag != TimelineDrag::Playhead {
+                        self.active_end = self.drag == TimelineDrag::End;
                     }
                     self.drag_start = first;
                     self.drag_origin = Some((a, b))
@@ -1957,13 +2069,24 @@ impl Editor {
                         target
                     };
                     let mut position = t;
-                    if self.drag != 0 {
+                    if self.drag != TimelineDrag::Playhead {
                         let c = &mut self.clips[self.index];
                         let orig = self.drag_origin.unwrap_or((a, b));
-                        let bounds = if self.drag == 1 {
-                            (t.min((orig.1 - 0.01).max(0.)), orig.1)
-                        } else {
-                            (orig.0, t.max((orig.0 + 0.01).min(d)))
+                        let bounds = match self.drag {
+                            TimelineDrag::Start => (t.min((orig.1 - 0.01).max(0.)), orig.1),
+                            TimelineDrag::End => (orig.0, t.max((orig.0 + 0.01).min(d))),
+                            TimelineDrag::Range(anchor) => {
+                                let start = orig.0 + (target - anchor);
+                                let start = if !lossless && self.snap > 0. {
+                                    (start / self.snap).round() * self.snap
+                                } else {
+                                    start
+                                };
+                                let length = orig.1 - orig.0;
+                                let start = start.clamp(0., d - length);
+                                (start, start + length)
+                            }
+                            TimelineDrag::Playhead => unreachable!(),
                         };
                         if let Some(range) = c.trim_bounds(bounds.0, bounds.1, lossless) {
                             if released {
@@ -1973,11 +2096,15 @@ impl Editor {
                                 (c.start, c.end) = range;
                             }
                         }
-                        position = if self.drag == 1 { c.start } else { c.end };
+                        position = if self.drag == TimelineDrag::End {
+                            c.end
+                        } else {
+                            c.start
+                        };
                     }
                     self.scrub(position, released);
                     if released {
-                        self.drag = 0;
+                        self.drag = TimelineDrag::Playhead;
                         self.drag_origin = None
                     }
                 }
@@ -2002,13 +2129,51 @@ impl Editor {
             3,
             if d > 0. { rgb(0x008aff) } else { rgb(0x195187) },
         );
-        for value in [a, if d <= 0. { span } else { b }] {
+        for (end, value) in [(false, a), (true, if d <= 0. { span } else { b })] {
             if value < first || value > first + span {
                 continue;
             }
             let handle_x = px(value);
+            let rect = r(handle_x - 3.5, y + 80., 7., 31.);
+            if d > 0. {
+                let id = Id::new(("trim", end));
+                let handle = ui.interact(rect, id, Sense::focusable_noninteractive());
+                let name = if end { "Trim end" } else { "Trim start" };
+                handle.widget_info(|| WidgetInfo::slider(ui.is_enabled(), value, name));
+                ui.ctx().accesskit_node_builder(id, |node| {
+                    node.set_min_numeric_value(if end { a } else { 0. });
+                    node.set_max_numeric_value(if end { d } else { b });
+                    if !lossless {
+                        node.set_numeric_value_step(0.02);
+                    }
+                    node.add_action(accesskit::Action::Increment);
+                    node.add_action(accesskit::Action::Decrement);
+                });
+                focus_outline(ui, &handle);
+                if handle.has_focus() {
+                    self.active_end = end;
+                    ui.memory_mut(|m| {
+                        m.set_focus_lock_filter(
+                            id,
+                            EventFilter {
+                                horizontal_arrows: true,
+                                ..Default::default()
+                            },
+                        )
+                    });
+                }
+                let adjust = |action, key| {
+                    ui.input(|i| i.has_accesskit_action_request(id, action))
+                        || (handle.has_focus() && shortcut_pressed(ui, key, Modifiers::NONE))
+                };
+                let delta = i32::from(adjust(accesskit::Action::Increment, Key::ArrowRight))
+                    - i32::from(adjust(accesskit::Action::Decrement, Key::ArrowLeft));
+                if ui.is_enabled() && delta != 0 {
+                    self.nudge_trim(end, delta > 0);
+                }
+            }
             p.rect(
-                r(handle_x - 3.5, y + 80., 7., 31.),
+                rect,
                 3,
                 rgb(0x008aff),
                 Stroke::new(1.0_f32, rgb(0x64b5ff)),
@@ -2086,8 +2251,7 @@ impl Editor {
         );
         if button(ui, r(455., 303., 90., 30.), "Clear queue", false).clicked() {
             self.clips.clear();
-            self.mode = 0;
-            self.switch(0);
+            self.leave_batch();
             return;
         }
 
@@ -2226,8 +2390,7 @@ impl Editor {
                     self.clips.remove(i);
                     self.index = 0;
                     if self.clips.len() < 2 {
-                        self.mode = 0;
-                        self.switch(0)
+                        self.leave_batch()
                     }
                 }
                 4 => self.start_export(crate::media::BatchSelection::Retry(i)),

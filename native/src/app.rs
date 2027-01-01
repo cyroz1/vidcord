@@ -244,6 +244,14 @@ fn invalid_profiles_are_dropped_not_the_whole_file() {
     assert_eq!(preferences.presets.len(), 1);
     assert_eq!(dropped.len(), 2);
 }
+#[derive(Clone, Copy, PartialEq)]
+pub enum TimelineDrag {
+    Playhead,
+    Start,
+    End,
+    Range(f64),
+}
+
 pub struct Editor {
     pub app: AppHandle,
     rx: Receiver<Event>,
@@ -296,7 +304,8 @@ pub struct Editor {
     pub clock_labels: bool,
     pub snap: f64,
     pub repeat: bool,
-    pub drag: usize,
+    pub drag: TimelineDrag,
+    pub invalid_times: [Option<(f64, String)>; 2],
     pub hover_time: Option<f64>,
     pub drag_origin: Option<(f64, f64)>,
     pub drag_start: f64,
@@ -424,7 +433,8 @@ impl Editor {
             clock_labels: false,
             snap: 0.,
             repeat: false,
-            drag: 0,
+            drag: TimelineDrag::Playhead,
+            invalid_times: [None, None],
             hover_time: None,
             drag_origin: None,
             drag_start: 0.,
@@ -620,7 +630,9 @@ impl Editor {
         self.zoom = 1.;
         self.timeline_center = None;
         self.preview.reset();
-        self.drag = 0;
+        self.drag = TimelineDrag::Playhead;
+        self.active_end = false;
+        self.invalid_times = [None, None];
         self.drag_origin = None;
         self.hover_time = None;
         if self.mode != 4 {
@@ -631,6 +643,10 @@ impl Editor {
         }
         self.check_keys();
     }
+    pub fn leave_batch(&mut self) {
+        self.mode = self.prefs.current.mode;
+        self.switch(0);
+    }
     pub fn change_mode(&mut self, mode: usize) {
         if mode == self.mode || self.busy {
             return;
@@ -638,6 +654,7 @@ impl Editor {
         let batch = self.mode == 4 || mode == 4;
         self.panel.clear();
         self.resume_seek = false;
+        self.invalid_times = [None, None];
         self.mode = mode;
         if mode < 4 {
             self.prefs.current.mode = mode;

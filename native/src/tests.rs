@@ -1032,6 +1032,8 @@ fn screen_reader_tree_names_controls_and_timeline() {
         "Add folder",
         "Play video",
         "Playhead in seconds",
+        "Trim start",
+        "Trim end",
         "Set trim start",
         "Save to",
         "Normalize audio",
@@ -1708,4 +1710,120 @@ fn mixer_select_all_deselect_and_return_to_automatic() {
         assert_eq!(opts.remove_audio, expected.is_empty());
         assert!(!e.prefs.current.mute);
     }
+}
+
+fn trim_key(key: egui::Key, modifiers: Modifiers) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+#[test]
+fn trim_range_drag_keeps_length_and_one_history_entry() {
+    let mut e = Editor::new(Context::default());
+    e.clips.push(clip());
+    e.mode = 1;
+    e.clips[0].trim(6., 18., false);
+    frame(&mut e, vec![]);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let from = pos2(289., 638.);
+    let to = pos2(372.5, 638.);
+    frame(&mut e, vec![Event::PointerMoved(from), button(from, true)]);
+    frame(&mut e, vec![Event::PointerMoved(pos2(310., 638.))]);
+    frame(&mut e, vec![Event::PointerMoved(to), button(to, false)]);
+    assert_eq!((e.clips[0].start, e.clips[0].end), (12., 24.));
+    assert_eq!(e.clips[0].history.len(), 2);
+    click(&mut e, 412., 595.);
+    assert_eq!((e.clips[0].start, e.clips[0].end), (6., 18.));
+}
+
+#[test]
+fn trim_time_commit_previews_and_rejected_input_survives_blur() {
+    let mut e = Editor::new(Context::default());
+    e.clips.push(clip());
+    e.mode = 1;
+    frame(&mut e, vec![]);
+    for (x, text, time) in [(64., "3", 3.), (504., "0:15", 15.), (504., "0:72", 15.)] {
+        click(&mut e, x, 638.);
+        frame(&mut e, vec![]);
+        frame(&mut e, vec![Event::Text(text.into())]);
+        frame(&mut e, vec![trim_key(egui::Key::Enter, Modifiers::NONE)]);
+        frame(&mut e, vec![]);
+        assert_eq!(e.active_end, x > 300.);
+        assert_eq!(e.preview.at, time);
+    }
+    assert_eq!(e.invalid_times[1], Some((15., "0:72".into())));
+    assert_eq!(e.clips[0].history.len(), 2);
+    frame(
+        &mut e,
+        vec![trim_key(egui::Key::ArrowLeft, Modifiers::SHIFT)],
+    );
+    assert_eq!((e.clips[0].start, e.clips[0].end), (3., 14.98));
+    frame(&mut e, vec![]);
+    assert!(e.invalid_times[1].is_none());
+}
+
+#[test]
+fn trim_handles_have_independent_keyboard_focus() {
+    let mut e = Editor::new(Context::default());
+    e.clips.push(clip());
+    frame(&mut e, vec![]);
+    for (end, key) in [(false, egui::Key::ArrowRight), (true, egui::Key::ArrowLeft)] {
+        e.app
+            .1
+            .memory_mut(|m| m.request_focus(egui::Id::new(("trim", end))));
+        frame(&mut e, vec![]);
+        frame(&mut e, vec![trim_key(key, Modifiers::NONE)]);
+        assert_eq!(e.active_end, end);
+    }
+    assert_eq!((e.clips[0].start, e.clips[0].end), (0.02, 23.98));
+}
+
+#[test]
+fn batch_exit_restores_single_mode_on_clear_or_remove() {
+    for mode in 1..=3 {
+        for clear in [true, false] {
+            let mut e = Editor::new(Context::default());
+            e.change_mode(mode);
+            e.clips.extend([clip(), clip()]);
+            e.change_mode(4);
+            frame(&mut e, vec![]);
+            if clear {
+                click(&mut e, 500., 317.);
+            } else {
+                click(&mut e, 507., 362.);
+            }
+            assert_eq!(e.clips.len(), usize::from(!clear));
+            assert_eq!(e.mode, mode);
+        }
+    }
+}
+
+#[test]
+fn trim_lossless_nudges_move_inward_to_neighboring_keyframes() {
+    let mut e = Editor::new(Context::default());
+    let mut c = clip();
+    c.keys = Some(json!({"keyframe_times":[0.,2.,5.,12.,22.]}).into());
+    e.clips.push(c);
+    e.mode = 2;
+    frame(&mut e, vec![]);
+    frame(
+        &mut e,
+        vec![trim_key(egui::Key::ArrowRight, Modifiers::SHIFT)],
+    );
+    e.active_end = true;
+    frame(
+        &mut e,
+        vec![trim_key(egui::Key::ArrowLeft, Modifiers::SHIFT)],
+    );
+    assert_eq!((e.clips[0].start, e.clips[0].end), (2., 22.));
 }

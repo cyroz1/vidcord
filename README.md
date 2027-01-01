@@ -41,6 +41,8 @@ To import a folder and its subfolders, choose **Import folder in vidcord** on Wi
 | **GIF** | Make an animated GIF or WebP at 15, 30 or 50 fps with a 5, 10 or 20 MB target. |
 | **Batch** | Open multiple videos, reorder the queue and retry failed items. Desktop can trim every clip by the same offsets and encode two at once. |
 
+**Desktop trimming.** Drag the blue selection to move both cuts together, or drag the playhead to scrub. Tab to a trim handle and use Left or Right to adjust it. In Advanced and Lossless Trim, enter seconds or a clock time and press Enter to preview the cut. Shift+Left and Shift+Right adjust the last selected boundary. Lossless Trim uses keyframes. Clearing Batch or leaving one video in the queue restores your previous mode.
+
 **Picture and sound.** Zoom and pan the timeline, snap cuts into place, loop a selection, step through frames or undo a trim. Crop to landscape, square or portrait and save a full-resolution PNG. Choose audio tracks, keep them separate or mix them, normalize peaks, or mute the export.
 
 ## Desktop or browser?
