@@ -22,6 +22,8 @@ links the code. [Upgrade instructions](docs/UPGRADING.md) describe the 7.9 hando
 - `preview.rs` owns decoding and frame caching. Windows can use Media Foundation
   and D3D11. Preserve the FFmpeg fallback, audio clock, timestamp stepping,
   accurate final frame after a drag, source isolation and bounded cache use.
+  On Windows, the optional FFmpeg launch image is a temporary hint. Keep it
+  out of exact history and retire it on a seek, replacement or hardware result.
 - `media.rs` and `commands/compression.rs` prepare and execute exports. The
   system supplies FFmpeg and FFprobe. Preserve CPU fallback and job ownership.
 - `desktop.rs`, `integration.rs` and `macos.rs` handle OS integration. Verify

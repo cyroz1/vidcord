@@ -398,7 +398,9 @@ pub struct Preview {
     #[cfg(windows)]
     worker: Option<mf::Worker>,
     #[cfg(windows)]
-    warm: Option<(std::path::PathBuf, mf::Worker)>,
+    warm: Option<(std::path::PathBuf, mf::Worker, Option<mf::Poster>)>,
+    #[cfg(windows)]
+    poster: Option<Decoder>,
     pub hardware: bool,
     #[cfg(windows)]
     fallback: bool,
@@ -495,7 +497,7 @@ impl Preview {
     // Overlap creating the D3D device and opening a single local clip with
     // FFprobe. The worker cannot publish frames until the import is accepted.
     #[cfg(windows)]
-    pub fn prepare(&mut self, ctx: &Context, paths: &[std::path::PathBuf]) {
+    pub fn prepare(&mut self, ctx: &Context, paths: &[std::path::PathBuf], startup: bool) {
         let standby = self.standby.take();
         self.warm = None;
         if let [path] = paths {
@@ -509,10 +511,18 @@ impl Preview {
                 && path.is_absolute()
                 && path.symlink_metadata().is_ok_and(|m| m.is_file())
             {
-                let worker = standby
-                    .and_then(|s| s.take(path))
-                    .unwrap_or_else(|| mf::Worker::new(ctx.clone(), path.clone()));
-                self.warm = Some((path.clone(), worker));
+                let (worker, poster) = if startup && crate::gpu::decode_headroom() {
+                    let (worker, poster) = mf::Worker::cold(ctx, path);
+                    (worker, Some(poster))
+                } else {
+                    (
+                        standby
+                            .and_then(|s| s.take(path))
+                            .unwrap_or_else(|| mf::Worker::new(ctx.clone(), path.clone())),
+                        None,
+                    )
+                };
+                self.warm = Some((path.clone(), worker, poster));
             }
         }
     }
@@ -587,6 +597,10 @@ impl Preview {
     pub fn stop(&mut self) {
         self.paused = None;
         self.opening = false;
+        #[cfg(windows)]
+        {
+            self.poster = None;
+        }
         self.loop_audio = None;
         self.settle = None;
         self.steps.cancel();
@@ -731,6 +745,10 @@ impl Preview {
                     return;
                 }
                 self.opening = false;
+                #[cfg(windows)]
+                {
+                    self.poster = None;
+                }
                 // Share immutable pixels across the renderer, loop restart and seek history.
                 let image = Arc::new(image);
                 s.received = true;
@@ -815,10 +833,33 @@ impl Preview {
             }
             Err(mpsc::TryRecvError::Empty) => {
                 if let Some((stamp, image)) = self.hint.as_ref().and_then(|rx| rx.try_recv().ok()) {
-                    self.remember(stamp, &image);
+                    let opening = self.texture.is_none() && stamp == 0. && self.at == 0.;
+                    if !opening {
+                        self.remember(stamp, &image);
+                    }
+                    // A second drag can arrive before the decoder reaches the
+                    // first keyframe. Once it has made progress, a distant
+                    // target need not wait for the obsolete seek to finish.
+                    if let Some(target) = self
+                        .queued_drag
+                        .filter(|t| !opening && (t - self.at).abs() >= 0.75)
+                    {
+                        let shown = self.hint_time.or(self.last_frame);
+                        self.decode(ctx, clip, target, false, false, Seek::Drag);
+                        // Continued motion can supersede every seek. Still
+                        // display progress if it improves on the current image.
+                        if self.pending()
+                            && self.hint_time.is_none()
+                            && shown.is_none_or(|old| (target - stamp).abs() < (target - old).abs())
+                        {
+                            self.present(ctx, image);
+                            self.hint_time = Some(stamp);
+                        }
+                        return;
+                    }
                     let distance = (self.at - stamp).abs();
                     // Never replace a better image with a more distant keyframe.
-                    if self.texture.is_some()
+                    if (self.texture.is_some() || opening)
                         && self
                             .hint_time
                             .or(self.last_frame)
@@ -1016,11 +1057,18 @@ impl Preview {
         let warm = self.warm.take();
         #[cfg(windows)]
         if self.use_media_foundation(c) {
-            let worker = self.worker.get_or_insert_with(|| {
-                warm.filter(|(p, _)| p == &c.path)
-                    .map(|(_, w)| w)
-                    .unwrap_or_else(|| mf::Worker::new(ctx.clone(), c.path.clone()))
-            });
+            if let Some((_, worker, poster)) = warm.filter(|(path, _, _)| path == &c.path) {
+                self.worker = Some(worker);
+                if !play && t == 0. && self.texture.is_none() {
+                    if let Some((decoder, hint)) = poster.and_then(|p| p.accept(c)) {
+                        self.poster = Some(decoder);
+                        self.hint = Some(hint);
+                    }
+                }
+            }
+            let worker = self
+                .worker
+                .get_or_insert_with(|| mf::Worker::new(ctx.clone(), c.path.clone()));
             // A nearby thumbnail is already more precise than coarse preroll.
             let need_hint =
                 seek != Seek::Exact && self.hint_time.is_none_or(|stamp| (stamp - t).abs() > 0.14);
@@ -1613,6 +1661,70 @@ mod tests {
         assert!(p.hint_time.is_none());
         assert_eq!(p.cache.len(), 1);
     }
+    #[test]
+    fn opening_hint_never_enters_exact_history_and_is_retired_on_reset() {
+        let ctx = Context::default();
+        let clip = Clip::new(
+            "unused".into(),
+            serde_json::json!({"duration":20.,"frame_rate":60.}).into(),
+        );
+        let (tx, frames) = mpsc::sync_channel(1);
+        let (hint, rx) = mpsc::sync_channel(1);
+        let mut p = Preview {
+            hint: Some(rx),
+            session: Some(Session {
+                _decoder: None,
+                _audio: None,
+                audible: false,
+                frames,
+                received: false,
+            }),
+            ..Preview::default()
+        };
+        let image = ColorImage::filled([4, 4], egui::Color32::GREEN);
+        hint.send((0., image.clone())).unwrap();
+        p.poll(&ctx, &clip);
+        assert!(p.texture.is_some() && p.pending());
+        assert_eq!(p.hint_time, Some(0.));
+        assert!(p.last_frame.is_none() && p.cache.is_empty() && p.thumbnails.is_empty());
+        p.reset();
+        assert!(p.texture.is_none() && p.hint_time.is_none());
+        assert!(tx.send((0., image)).is_err());
+    }
+    #[test]
+    fn distant_drag_retargets_at_first_hint_before_old_seek_completes() {
+        let ctx = Context::default();
+        let clip = Clip::new(
+            "unused".into(),
+            serde_json::json!({"duration":20.,"frame_rate":60.}).into(),
+        );
+        let (old, frames) = mpsc::sync_channel(1);
+        let (hint, rx) = mpsc::sync_channel(1);
+        let mut p = Preview {
+            at: 1.,
+            hint: Some(rx),
+            session: Some(Session {
+                _decoder: None,
+                _audio: None,
+                audible: false,
+                frames,
+                received: false,
+            }),
+            ..Preview::default()
+        };
+        for t in [6., 9.] {
+            p.drag(&ctx, &clip, t);
+        }
+        assert_eq!(p.queued_drag, Some(9.));
+        let image = ColorImage::filled([4, 4], egui::Color32::GREEN);
+        p.cache_frame(p.key(&clip, 9.), Arc::new(image.clone()));
+        hint.send((0.2, image.clone())).unwrap();
+        p.poll(&ctx, &clip);
+        assert_eq!(p.last_frame, Some(9.));
+        assert!(p.queued_drag.is_none() && p.hint_time.is_none());
+        assert!(old.send((1., image)).is_err());
+    }
+
     #[test]
     fn cold_drag_dispatches_only_latest_target_without_another_pointer_event() {
         let ctx = Context::default();

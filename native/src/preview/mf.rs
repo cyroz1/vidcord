@@ -11,7 +11,134 @@ use windows::{
 };
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 const SECOND: f64 = 10_000_000.;
-struct Runtime;
+// On a cold CLI launch the first hardware frame can lag behind probing.
+// Decode one bounded NV12 hint in parallel. The probe must confirm geometry
+// and color before presentation. The hardware frame still owns exact state.
+struct PosterSpec {
+    width: usize,
+    height: usize,
+    size: [usize; 2],
+    tagged: bool,
+    frames: FrameSender,
+}
+pub(super) struct Poster {
+    decoder: Decoder,
+    params: mpsc::Sender<PosterSpec>,
+}
+
+impl Poster {
+    fn start(ctx: &Context, path: &std::path::Path, matrix: Receiver<bool>) -> Self {
+        let mut cmd = raw_command("ffmpeg");
+        cmd.args(["-nostdin", "-threads", "1", "-max_pixels", "8294400", "-i"])
+            .arg(path)
+            .args([
+                "-map",
+                "0:V:0",
+                "-an",
+                "-sn",
+                "-frames:v",
+                "1",
+                "-filter_threads",
+                "1",
+                "-threads",
+                "1",
+                "-pix_fmt",
+                "nv12",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            ]);
+        let (params, rx) = mpsc::channel::<PosterSpec>();
+        let decoder = launch(ctx, cmd, move |pipe, _, _| {
+            let mut bytes = Vec::with_capacity(1920 * 1080 * 3 / 2 + 1);
+            if pipe
+                .take(3840 * 2160 * 3 / 2 + 1)
+                .read_to_end(&mut bytes)
+                .is_err()
+            {
+                return;
+            }
+            let Ok(PosterSpec {
+                width,
+                height,
+                size,
+                tagged,
+                frames,
+            }) = rx.recv()
+            else {
+                return;
+            };
+            if bytes.len() != width * height * 3 / 2 {
+                return;
+            }
+            // Media Foundation can negotiate a different matrix from the
+            // container tag. Wait off-thread for its decision on tagged input.
+            let hd = if tagged {
+                let Ok(hd) = matrix.recv_timeout(Duration::from_millis(500)) else {
+                    return;
+                };
+                hd
+            } else {
+                false
+            };
+            let columns = sample_columns(width, size[0]);
+            let mut pixels = vec![egui::Color32::TRANSPARENT; size[0] * size[1]];
+            sample_nv12(
+                &bytes,
+                width,
+                height,
+                height,
+                size,
+                &columns,
+                &mut pixels,
+                Reader::color(hd, false),
+            );
+            let _ = frames.send((0., ColorImage::new(size, pixels)));
+        });
+        Self { params, decoder }
+    }
+    pub(super) fn accept(self, c: &Clip) -> Option<(Decoder, Receiver<(f64, ColorImage)>)> {
+        let w = c.data["width"].as_u64()? as usize;
+        let h = c.data["height"].as_u64()? as usize;
+        if c.data["codec"] != "h264"
+            || c.data["pix_fmt"] != "yuv420p"
+            || c.data["tone_map_preview"] == true
+            || matches!(
+                c.data["color_transfer"].as_str(),
+                Some("smpte2084" | "arib-std-b67")
+            )
+            || c.data["color_range"] == "pc"
+            || c.data["start_time"].as_f64() != Some(0.)
+            || w == 0
+            || h == 0
+            || w > 3840
+            || h > 2160
+            || (w | h) & 1 != 0
+            || c.dimensions() != (w as f64, h as f64)
+        {
+            return None;
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.params
+            .send(PosterSpec {
+                width: w,
+                height: h,
+                size: preview_size(c),
+                tagged: !c.data["color_space"].is_null(),
+                frames: tx,
+            })
+            .ok()?;
+        Some((self.decoder, rx))
+    }
+}
+
+fn sample_columns(width: usize, w: usize) -> Vec<usize> {
+    (0..w).map(|x| (2 * x + 1) * width / (2 * w)).collect()
+}
+
+struct Runtime {
+    radeon: bool,
+}
 impl Drop for Runtime {
     fn drop(&mut self) {
         // SAFETY: balanced on the thread that initialized both runtimes.
@@ -70,7 +197,7 @@ impl Reader {
                 CoUninitialize();
                 return Err(e);
             }
-            let runtime = Runtime;
+            let mut runtime = Runtime { radeon: false };
             let mut dev = None;
             D3D11CreateDevice(
                 None,
@@ -84,6 +211,13 @@ impl Reader {
                 None,
             )?;
             let dev = dev.unwrap();
+            // Use the adapter that actually owns the decoder on hybrid systems.
+            use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+            runtime.radeon = dev
+                .cast::<IDXGIDevice>()
+                .and_then(|dx| dx.GetAdapter())
+                .and_then(|a| a.GetDesc())
+                .is_ok_and(|desc| desc.VendorId == 0x1002);
             let _ = dev
                 .cast::<ID3D11Multithread>()?
                 .SetMultithreadProtected(true);
@@ -162,7 +296,7 @@ impl Reader {
         self.size = size;
         let [w, _] = size;
         if self.columns.len() != w {
-            self.columns = (0..w).map(|x| (2 * x + 1) * self.width / (2 * w)).collect();
+            self.columns = sample_columns(self.width, w);
         }
     }
     fn read_sample(&self) -> Result<(u32, i64, Option<IMFSample>)> {
@@ -632,16 +766,37 @@ impl Reader {
         out: &mut [T],
         convert: impl Fn([u8; 3]) -> T,
     ) {
-        let [w, h] = self.size;
-        let (y, uv) = pixels.split_at(rows * stride);
-        for (row, dst) in out.chunks_exact_mut(w).enumerate() {
-            let j = (2 * row + 1) * self.height / (2 * h);
-            let y = &y[j * stride..][..self.width];
-            let uv = &uv[(j / 2) * stride..][..self.width];
-            for (px, &i) in dst.iter_mut().zip(&self.columns) {
-                let k = i & !1;
-                *px = convert([y[i], uv[k], uv[k + 1]]);
-            }
+        sample_nv12(
+            pixels,
+            stride,
+            rows,
+            self.height,
+            self.size,
+            &self.columns,
+            out,
+            convert,
+        )
+    }
+}
+#[allow(clippy::too_many_arguments)]
+fn sample_nv12<T>(
+    pixels: &[u8],
+    stride: usize,
+    rows: usize,
+    height: usize,
+    [w, h]: [usize; 2],
+    columns: &[usize],
+    out: &mut [T],
+    convert: impl Fn([u8; 3]) -> T,
+) {
+    let (y, uv) = pixels.split_at(rows * stride);
+    for (row, dst) in out.chunks_exact_mut(w).enumerate() {
+        let j = (2 * row + 1) * height / (2 * h);
+        let y = &y[j * stride..][..stride];
+        let uv = &uv[(j / 2) * stride..][..stride];
+        for (px, &i) in dst.iter_mut().zip(columns) {
+            let k = i & !1;
+            *px = convert([y[i], uv[k], uv[k + 1]]);
         }
     }
 }
@@ -750,9 +905,9 @@ fn resume_from(keys: &[f64], target: f64, cursor: Option<f64>) -> bool {
 
 // Opening another decoder is expensive, especially at UHD. A cursor near
 // a keyframe either saves little preroll or has little usable range left.
-fn worth_parking(keys: &[f64], pos: f64, end: f64, uhd: bool) -> bool {
+fn worth_parking(keys: &[f64], pos: f64, end: f64, conservative: bool) -> bool {
     let i = keys.partition_point(|&k| k <= pos);
-    if !uhd {
+    if !conservative {
         return pos > 0.45;
     }
     let margin = 0.65;
@@ -783,16 +938,18 @@ fn select_reader(
         reader.resume = true;
         return;
     }
-    // At most three 1440p cursors or two at UHD. Avoid pooling on the
-    // Lock2D fallback, which can retain per-surface CPU allocations.
+    // A third concurrent source reader can stall Radeon hardware for
+    // seconds. Retain at most one useful spare, as for a UHD source.
+    let conservative = reader.runtime.radeon || reader.width * reader.height > 2560 * 1440;
+    let max_spares = if conservative { 1 } else { 2 };
+    // Lock2D fallback can retain per-surface CPU allocations.
     let mut next = if let Some(i) = spare.iter().position(usable) {
         let mut next = spare.remove(i);
         next.resume = true;
         next
     } else if reader.cursor.is_some_and(|t| {
-        worth_parking(keys, t, job.end, reader.width * reader.height > 2560 * 1440)
-            && !resume_from(keys, t, Some(job.t))
-    }) && spare.len() < 2
+        worth_parking(keys, t, job.end, conservative) && !resume_from(keys, t, Some(job.t))
+    }) && spare.len() < max_spares
         && (spare.len() + 2) * reader.width * reader.height <= 6 * 2560 * 1440
         && reader.staging.is_some()
         && keys.windows(2).any(|k| k[1] - k[0] > 0.75)
@@ -851,6 +1008,18 @@ impl Standby {
 }
 
 impl Worker {
+    pub(super) fn cold(ctx: &Context, path: &std::path::Path) -> (Self, Poster) {
+        let (tx, rx) = mpsc::channel();
+        let clip = path.to_owned();
+        let worker = Self::spawn(ctx.clone(), move || {
+            let reader = Reader::open(&clip, [1, 1]);
+            if let Ok(r) = &reader {
+                let _ = tx.send(r.hd);
+            }
+            Some((clip, reader))
+        });
+        (worker, Poster::start(ctx, path, rx))
+    }
     pub fn new(ctx: Context, path: std::path::PathBuf) -> Self {
         Self::spawn(ctx, move || {
             let reader = Reader::open(&path, [1, 1]);
@@ -882,6 +1051,7 @@ impl Worker {
                     reader.opening = Some(sample);
                 }
                 let mut first = true;
+                let mut pending_index = true;
                 let mut spare = Vec::new();
                 let (keys_tx, keys_rx) = mpsc::channel();
 
@@ -902,6 +1072,9 @@ impl Worker {
                     let Some(mut job) = incoming else { break };
                     if job.id != id.load(Ordering::Acquire) {
                         continue;
+                    }
+                    if first && job.end > 30. {
+                        pending_index = false;
                     }
                     if first
                         && job.clock.is_none()
@@ -931,12 +1104,19 @@ impl Worker {
                         && job.end <= 30.
                         && !reader.exact.as_ref().is_some_and(exact::Frames::rolling)
                         && !reader.scan_left.is_zero()
-                        && ((first && job.t == 0. && job.hint.is_none()) || reader.exact.is_some())
+                        && (pending_index || reader.exact.is_some())
                     {
                         job.index = Some(index.clone());
                     }
                     first = false;
                     let result = reader.stream(&job, &id, &ctx);
+                    // An immediate drag can supersede the opening frame before
+                    // stream allocates the index. Let the next still try then.
+                    if job.index.is_some()
+                        && (reader.exact.is_some() || job.id == id.load(Ordering::Acquire))
+                    {
+                        pending_index = false;
+                    }
                     if reader.cursor.is_none() {
                         spare.clear();
                     }
@@ -994,6 +1174,59 @@ impl Drop for Worker {
     fn drop(&mut self) {
         self.cancel()
     }
+}
+
+#[test]
+fn reject_ambiguous_opening_hints_before_delivery() {
+    let meta = serde_json::json!({"width":1920,"height":1080,"display_width":1920,"display_height":1080,
+        "codec":"h264","pix_fmt":"yuv420p","start_time":0.,"duration":5.});
+    for (field, value) in [
+        ("width", serde_json::json!(1080)),
+        ("display_height", serde_json::json!(1920)),
+        ("start_time", serde_json::json!(0.1)),
+        ("color_range", serde_json::json!("pc")),
+        ("color_transfer", serde_json::json!("smpte2084")),
+        ("pix_fmt", serde_json::json!("yuv420p10le")),
+        ("codec", serde_json::json!("hevc")),
+    ] {
+        let mut bad = meta.clone();
+        bad[field] = value;
+        let clip = Clip::new("unused.mp4".into(), bad.into());
+        let (params, rx) = mpsc::channel();
+        let poster = Poster {
+            decoder: Decoder::default(),
+            params,
+        };
+        assert!(poster.accept(&clip).is_none(), "{field}");
+        assert!(rx.try_recv().is_err());
+    }
+}
+
+#[test]
+#[ignore = "Requires a zero-start SDR H.264 VIDCORD_GPU_FIXTURE and hardware decoding"]
+fn startup_hint_matches_hardware_pixels() {
+    let _media = crate::ffmpeg::media_test_guard();
+    let Some(path) = std::env::var_os("VIDCORD_GPU_FIXTURE") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(path);
+    let meta =
+        ffmpeg::probe_video(&path.to_string_lossy(), ffmpeg::start_probe_generation()).unwrap();
+    let clip = Clip::new(path.clone(), meta);
+    let ctx = Context::default();
+    let (worker, poster) = Worker::cold(&ctx, &path);
+    let (_decoder, rx) = poster.accept(&clip).expect("supported startup clip");
+    let (_, hint) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    let frames = worker.request(0., clip.duration, None, preview_size(&clip), None, false);
+    let (_, exact) = frames.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(hint.size, exact.size);
+    assert!(
+        hint.pixels == exact.pixels,
+        "opening pixels differ ({:?} vs {:?})",
+        hint.pixels[0],
+        exact.pixels[0]
+    );
 }
 
 #[test]

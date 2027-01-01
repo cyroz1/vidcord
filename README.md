@@ -47,7 +47,7 @@ To import a folder and its subfolders, choose **Import folder in vidcord** on Wi
 
 ## Desktop or browser?
 
-**Desktop** runs offline. Version 8.1 brings a native Rust interface built with egui, cached previews for faster scrubbing, and HDR tone mapping with [compatible FFmpeg builds](docs/FFMPEG_SETUP.md).
+**Desktop** runs offline. Version 8.1 brings a native Rust interface built with egui, cached previews for faster scrubbing, and HDR tone mapping with [compatible FFmpeg builds](docs/FFMPEG_SETUP.md). On Windows, opening a compatible H.264 clip can show an early preview while the hardware decoder starts. Releasing the trim handle still requests the exact frame.
 
 - **Import** MP4, MOV, MKV, AVI, WebM, FLV or WMV files, or drop in a whole folder.
 - **Encode** H.264 or HEVC on the CPU or use NVIDIA NVENC, AMD AMF, Intel Quick Sync, VAAPI or VideoToolbox. Choose H.264 for wider playback support. Hover over the warning beside an H.265 encoder for details.

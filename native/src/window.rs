@@ -112,6 +112,7 @@ impl ApplicationHandler<Wake> for App {
                 .with_convert_tris_to_rects(true),
             first: true,
         });
+        #[cfg(not(windows))]
         window.set_visible(true);
         // Present immediately on Win32 and AppKit. Keep compositor-driven
         // initial sizing on Wayland, and retain the OS redraw on all backends.
@@ -230,9 +231,26 @@ impl View {
                 );
             }
         }
-        self.first = false;
         let mut viewport = info.clone();
-        let mut out = ctx.run_ui(raw, |ui| self.editor.draw(ui));
+        #[cfg(windows)]
+        let first = self.first;
+        self.first = false;
+        let editor = &mut self.editor;
+        let layout = || ctx.run_ui(raw, |ui| editor.draw(ui));
+        // Win32 activation and the first egui font/layout pass are independent.
+        // Keep the HWND, platform events and surface on the event-loop thread.
+        #[cfg(windows)]
+        let mut out = if first {
+            std::thread::scope(|scope| {
+                let pass = scope.spawn(layout);
+                window.set_visible(true);
+                pass.join().expect("first editor layout")
+            })
+        } else {
+            layout()
+        };
+        #[cfg(not(windows))]
+        let mut out = layout();
         if let Some(root) = out.viewport_output.remove(&ViewportId::ROOT) {
             if root
                 .commands

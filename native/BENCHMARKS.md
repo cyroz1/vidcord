@@ -5,6 +5,45 @@ Windows OBS and Apple M4 comparisons track improvements during 8.0 development.
 The historical WebView comparison uses a separate synthetic fixture. None of
 these figures is a general speedup over 7.9.
 
+## 8.1 Windows x64 startup and cold seeks
+
+Compared with [40672df](https://github.com/cyroz1/vidcord/commit/40672df)
+on a Radeon RX 7900 GRE with 16 logical processors and FFmpeg 9.1.
+Both builds used the release e2e harness. Launch numbers are medians from
+eight alternating runs per build with warm filesystem caches. They exclude
+the first execution of a newly linked executable. The direct-file flow
+measures from process launch through presentation. An opening image can
+be provisional until the hardware frame arrives.
+
+| H.264 input | Window before → after | First preview before → after |
+| --- | ---: | ---: |
+| 1080p60, 8 seconds | 56.9 → 51.4 ms | 118.9 → 74.8 ms |
+| 720p30, tagged | 56.8 → 50.2 ms | 116.8 → 103.1 ms |
+| 2160p30, tagged | 57.5 → 49.4 ms | 151.4 → 145.8 ms |
+
+The cold seek harness starts with an empty preview cache and makes 20
+jumps after import, waiting for each exact result. Cache entries can be
+reused during the sequence. Each cell shows the 95th percentile in ms
+from one paired run, measured at the editor. Feedback includes interim
+images. Nearby means within 750 ms of the target. Exact uses the final frame.
+
+| H.264 input | Feedback before → after | Nearby before → after | Exact before → after |
+| --- | ---: | ---: | ---: |
+| 1080p60, 8 s, GOP 120 | 4.4 → 3.9 | 47 → 29 | 183 → 125 |
+| 1080p60, 24 s, GOP 120 | 19.1 → 5.6 | 59 → 48 | 218 → 123 |
+| 1080p60, 12 s, GOP 250 | 16.2 → 5.1 | 85 → 99 | 189 → 158 |
+| 2160p60, 24 s, GOP 120 | 13.8 → 13.9 | 111 → 111 | 287 → 287 |
+
+The longer GOP showed a slower p95 for nearby images, though the worst
+nearby wait fell from 176 to 110 ms. UHD already used the smaller decoder
+pool. Decoding forward from a keyframe still dominates its slowest jumps.
+
+To repeat, build with the e2e feature and set `VIDCORD_BENCH_DIR` to a fresh
+temporary folder for each run. For launches, pass the file path and set
+`VIDCORD_BENCH_FLOW=1`, `VIDCORD_BENCH_ENCODER=libx264` and
+`VIDCORD_BENCH_TRIM=0,0.5`. For seeks, use `VIDCORD_BENCH_COLD=1` instead
+and place the input in the folder as `clip-0.mp4`. Read `events.csv`.
+
 ## 8.1 Windows x64 import and export
 
 Compared with [a0f48d2](https://github.com/cyroz1/vidcord/commit/a0f48d2)

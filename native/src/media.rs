@@ -781,8 +781,9 @@ pub fn import(handle: AppHandle, paths: Vec<PathBuf>, latest: bool, single_mode:
         }
 
         // Only regular files accepted by scan can start a speculative read.
-        // Windows already overlaps its Media Foundation reader with probing.
-        let preview = if !cfg!(windows)
+        // Windows normally starts Media Foundation instead. Explicit software
+        // preview can use the same early FFmpeg frame as other platforms.
+        let preview = if (!cfg!(windows) || std::env::var_os("VIDCORD_SOFTWARE_PREVIEW").is_some())
             && single_mode
             && files.len() == 1
             && files[0].extension().is_some_and(|ext| {

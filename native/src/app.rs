@@ -372,7 +372,7 @@ impl Editor {
         let mut preview = Preview::default();
         let generation = if importing {
             #[cfg(windows)]
-            preview.prepare(&app.1, &paths);
+            preview.prepare(&app.1, &paths, true);
             media::import(app.clone(), paths, false, true)
         } else {
             0
@@ -592,6 +592,7 @@ impl Editor {
             } else {
                 &paths
             },
+            false,
         );
         self.paste_request += 1;
         self.generation = media::import(self.app.clone(), paths, latest, self.mode != 4);
@@ -1234,7 +1235,7 @@ impl Editor {
                     self.pasted
                         .retain(|f| self.clips.iter().any(|c| c.path == f.path()));
                     #[cfg(windows)]
-                    self.preview.prepare(&self.app.1, &[]);
+                    self.preview.prepare(&self.app.1, &[], false);
                     if !msg.is_empty() {
                         self.message(msg)
                     }

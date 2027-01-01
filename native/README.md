@@ -115,6 +115,8 @@ and frame steps bypass this playback queue.
 
 During an uncached drag, the active seek can finish while the editor keeps
 only the latest pending pointer position. A cached hit can preempt the seek.
+When a decoder supplies an interim frame, a pending drag at least 750 ms
+away in the clip can take over before the old seek finishes.
 Releasing the pointer supersedes queued movement and resolves the final frame.
 
 The [Windows worker](src/preview/mf.rs) opens a Media Foundation source reader
@@ -123,6 +125,17 @@ overlaps probing. It verifies DXGI surfaces, handles padded NV12 rows, uses
 sample timestamps for playback and keeps the reader alive across seeks. Short
 forward movements continue decoding the current group of pictures. The editor
 reads back pixels and converts them at preview resolution on the CPU.
+On Radeon adapters it keeps at most one spare decoder and only parks
+positions with useful decoding work on both sides.
+
+On Windows, launching with one local MP4, MOV or M4V can also start a
+one-frame FFmpeg decode alongside Media Foundation when at least 2 GiB
+of RAM is available. The editor can show this interim image for a
+zero-start, limited-range 8-bit H.264 clip up to 3840 × 2160 with matching
+display geometry. Tagged clips wait for the reader's color matrix.
+The hardware frame replaces the hint and owns the exact cache entry.
+To check opening pixels, set `VIDCORD_GPU_FIXTURE` to an eligible clip
+and run the ignored `startup_hint_matches_hardware_pixels` test.
 
 The [portable path](src/preview.rs) handles unavailable devices and unsupported
 sources. macOS and Linux ask FFmpeg to select hardware automatically for
